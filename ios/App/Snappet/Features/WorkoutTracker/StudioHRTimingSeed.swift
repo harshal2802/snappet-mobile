@@ -173,6 +173,9 @@ enum StudioHRTimingSeed {
 final class StudioHRTimingDebug: @unchecked Sendable {
     static let shared = StudioHRTimingDebug()
 
+    /// On a launch with either Studio seed: the simulator's (prompt 306) or the device's (319).
+    static var isRecording: Bool { StudioHRTimingSeed.isActive || StudioDevicePhotosSeed.isActive }
+
     struct PlacedHR: Codable, Equatable, Sendable {
         var startSec: Double
         var durationSec: Double
@@ -213,7 +216,7 @@ final class StudioHRTimingDebug: @unchecked Sendable {
 
     /// The heart-rate tiles an export was given (`StudioComposer.placedHR`).
     func exportPlaced(_ placed: [PlacedClipHR]) {
-        guard StudioHRTimingSeed.isActive else { return }
+        guard Self.isRecording else { return }
         let records = placed.map { p in
             PlacedHR(startSec: p.startSec, durationSec: p.durationSec,
                      visibleStartSec: p.visibleStartSec, visibleEndSec: p.visibleEndSec,
@@ -228,7 +231,7 @@ final class StudioHRTimingDebug: @unchecked Sendable {
 
     /// One answer of the app's own Photos probe.
     func probed(_ localIdentifier: String, _ said: BakedAssetProbe) {
-        guard StudioHRTimingSeed.isActive else { return }
+        guard Self.isRecording else { return }
         let record = Probe(localIdentifier: localIdentifier, hasEditedRendition: said.hasEditedRendition,
                            currentDuration: said.currentDuration)
         lock.withLock {
@@ -239,7 +242,7 @@ final class StudioHRTimingDebug: @unchecked Sendable {
 
     /// One finished question to Photos.
     func checked(rows: Int, answered: Bool, reverted: Int, seconds: Double) {
-        guard StudioHRTimingSeed.isActive else { return }
+        guard Self.isRecording else { return }
         let record = Check(rows: rows, answered: answered, reverted: reverted, seconds: Self.rounded(seconds))
         lock.withLock { report.checks.append(record) }
     }
@@ -254,7 +257,7 @@ struct StudioHRTimingDebugView: View {
     let vm: StudioEditorViewModel
 
     var body: some View {
-        if StudioHRTimingSeed.isActive {
+        if StudioHRTimingDebug.isRecording {
             let tile = vm.previewTile
             let bpm = vm.canvasHRTile == nil ? nil : tile.values.bpm(atFraction: tile.fraction)
             VStack(spacing: 0) {
@@ -264,6 +267,8 @@ struct StudioHRTimingDebugView: View {
                 element("studioDebug.phase", Self.phase(vm.state.phase))
                 element("studioDebug.export", Self.export(vm.exportState))
                 element("studioDebug.report", Self.json(StudioHRTimingDebug.shared.current))
+                // Prompt 319: each clip on the timeline, with its row's baked state.
+                element("studioDebug.clips", Self.json(vm.debugClipSummaries))
             }
             .allowsHitTesting(false)
         }
@@ -298,10 +303,31 @@ struct StudioHRTimingDebugView: View {
         }
     }
 
-    static func json(_ report: StudioHRTimingDebug.Report) -> String {
+    static func json<Value: Encodable>(_ report: Value) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return (try? encoder.encode(report)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+}
+
+/// Prompt 319, device seed only: Photos' "Revert to Original" for the test-owned assets on the
+/// timeline (`StudioDevicePhotosSeed.revertTestAssets`). A small, nearly clear button in the
+/// bottom-left corner of the screen, over the Studio; its label is the last revert's status.
+struct StudioDevicePhotosDebugControl: View {
+    let vm: StudioEditorViewModel
+
+    var body: some View {
+        if StudioDevicePhotosSeed.isActive {
+            let ids = vm.clips.map(\.localIdentifier)
+            Button {
+                StudioDevicePhotosSeed.revertTestAssets(ids)
+            } label: {
+                Color.white.opacity(0.04).frame(width: 24, height: 24)
+            }
+            .accessibilityIdentifier("studioDebug.revertInPhotos")
+            .accessibilityLabel(StudioDevicePhotosSeed.RevertStatus.shared.word)
+            .ignoresSafeArea()
+        }
     }
 }
 #endif
