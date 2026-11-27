@@ -146,7 +146,7 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
     }
 
     private func waitForPreview(count: Int) {
-        let started = Date(), deadline = started.addingTimeInterval(420)
+        let started = Date(), deadline = started.addingTimeInterval(180)
         while Date() < deadline {
             if let r = try? reelReport(), r.previews >= count, !r.placements.isEmpty {
                 print(String(format: "REEL-DEVICE preview %d built in %.0f s", count, Date().timeIntervalSince(started)))
@@ -154,7 +154,7 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
             }
             sleep(2)
         }
-        XCTFail("the reel preview was not built in 7 minutes")
+        print(String(format: "REEL-DEVICE preview %d NOT built after %.0f s (still on Building your reel…)", count, Date().timeIntervalSince(started))); XCTFail("the reel preview was not built in 3 minutes")
     }
 
     // MARK: The app's record
