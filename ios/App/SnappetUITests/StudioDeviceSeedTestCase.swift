@@ -91,9 +91,18 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
 
     // MARK: Clean-up
 
-    private func deleteTestAssets() {
+    func deleteTestAssets() {
+        // The clean-up must run to its end whatever failed before it: a failure in here must not stop it.
+        continueAfterFailure = true
         if deleteInThisLaunch() { return }
         deleteInACleanUpLaunch()
+    }
+
+    /// The seed's status word, read from whichever delete button (or the marker) exists; "" when none does.
+    /// Never fails: an element that is gone (behind iOS's own prompt) is read as "".
+    private func statusWord(_ query: XCUIElementQuery) -> String {
+        let element = query.firstMatch
+        return element.exists ? element.label : ""
     }
 
     private func deleteInThisLaunch() -> Bool {
@@ -105,18 +114,18 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
             usleep(500_000)
         }
         let buttons = app.descendants(matching: .any).matching(identifier: "studioDevice.deleteTestAssets")
-        guard let button = buttons.allElementsBoundByIndex.first(where: { $0.isHittable }) else { return false }
+        guard let button = buttons.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) else { return false }
         button.tap()
         let deadline = Date().addingTimeInterval(60)
+        var result = ""
         while Date() < deadline {
-            let word = button.label   // the button's label is the seed's status word
-            if word.hasPrefix("cleaned") || word.hasPrefix("failed") { break }
             tapPhotosButton(["Delete"])
+            result = statusWord(buttons)   // the button's label is the seed's status word
+            if result.hasPrefix("cleaned") || result.hasPrefix("failed") { break }
             usleep(500_000)
         }
-        let result = button.label
-        print("STUDIO-DEVICE clean-up in the test's launch: \(result)")
-        observed("Clean-up: \(result)", screen: currentScreen)
+        print("STUDIO-DEVICE clean-up in the test's launch: \(result.isEmpty ? "no answer" : result)")
+        observed("Clean-up — \(result.isEmpty ? "no answer" : result)", screen: currentScreen)
         return result.hasPrefix("cleaned")
     }
 
@@ -129,14 +138,16 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
             return
         }
         observed("Clean-up: launch with -uiTestStudioDeviceCleanup", screen: "Home")
-        let seed = cleaner.descendants(matching: .any).matching(identifier: "studioDevice.seed").firstMatch
+        let marker = cleaner.descendants(matching: .any).matching(identifier: "studioDevice.seed")
         let deadline = Date().addingTimeInterval(90)
+        var result = ""
         while Date() < deadline {
-            if seed.exists, seed.label.hasPrefix("cleaned") || seed.label.hasPrefix("failed") { break }
             tapPhotosButton(["Delete"])
+            result = statusWord(marker)
+            if result.hasPrefix("cleaned") || result.hasPrefix("failed") { break }
             usleep(500_000)
         }
-        let result = seed.exists ? seed.label : "no marker"
+        if result.isEmpty { result = "no marker" }
         print("STUDIO-DEVICE clean-up launch: \(result)")
         observed("Clean-up: \(result)", screen: "Home")
         XCTAssertTrue(result.hasPrefix("cleaned"), "the test videos were deleted: \(result)")

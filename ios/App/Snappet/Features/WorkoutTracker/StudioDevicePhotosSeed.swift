@@ -346,17 +346,29 @@ enum StudioDevicePhotosSeed {
         status.word = "cleaning"
         Task { @MainActor in
             do {
-                let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
-                let count = found.count
-                if count > 0 {
-                    try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(found) }
-                }
+                let count = try await deleteAssets(ids)
                 forget(ids)
                 status.word = "cleaned \(count)"
             } catch {
                 status.word = "failed: \(error.localizedDescription)"
             }
         }
+    }
+
+    /// The Photos change itself, off the main actor: `performChanges` runs its block on Photos' own
+    /// queue, and a block made in a main-actor context traps there (Swift 6's isolation check).
+    nonisolated private static func deleteAssets(_ ids: [String]) async throws -> Int {
+        let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        let count = found.count
+        guard count > 0 else { return 0 }
+        let box = FetchBox(found)
+        try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(box.result) }
+        return count
+    }
+
+    private struct FetchBox: @unchecked Sendable {
+        let result: PHFetchResult<PHAsset>
+        init(_ result: PHFetchResult<PHAsset>) { self.result = result }
     }
 
     /// The fallback clean-up launch (`-uiTestStudioDeviceCleanup`), for a run that ended before
@@ -409,24 +421,30 @@ enum StudioDevicePhotosSeed {
         let targets = ids.filter { recorded.contains($0) && TestLaunchAssets.owned.contains($0) }
         status.word = "running"
         Task { @MainActor in
-            let assets = PHAsset.fetchAssets(withLocalIdentifiers: targets, options: nil)
-            var edited: [PHAsset] = []
-            assets.enumerateObjects { asset, _, _ in
-                if PHAssetResource.assetResources(for: asset).contains(where: { $0.type == .fullSizeVideo }) {
-                    edited.append(asset)
-                }
-            }
-            guard !edited.isEmpty else { status.word = "reverted 0"; return }
-            let box = AssetsBox(edited)
             do {
-                try await PHPhotoLibrary.shared().performChanges {
-                    for asset in box.assets { PHAssetChangeRequest(for: asset).revertAssetContentToOriginal() }
-                }
-                status.word = "reverted \(edited.count)"
+                let count = try await revertAssets(targets)
+                status.word = "reverted \(count)"
             } catch {
                 status.word = "failed: \(error.localizedDescription)"
             }
         }
+    }
+
+    /// Off the main actor, for the same reason as `deleteAssets`.
+    nonisolated private static func revertAssets(_ ids: [String]) async throws -> Int {
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        var edited: [PHAsset] = []
+        assets.enumerateObjects { asset, _, _ in
+            if PHAssetResource.assetResources(for: asset).contains(where: { $0.type == .fullSizeVideo }) {
+                edited.append(asset)
+            }
+        }
+        guard !edited.isEmpty else { return 0 }
+        let box = AssetsBox(edited)
+        try await PHPhotoLibrary.shared().performChanges {
+            for asset in box.assets { PHAssetChangeRequest(for: asset).revertAssetContentToOriginal() }
+        }
+        return edited.count
     }
 
     private struct AssetsBox: @unchecked Sendable {

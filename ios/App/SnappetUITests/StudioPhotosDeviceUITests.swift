@@ -296,8 +296,13 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
 
     /// Drag the selected clip's leading trim handle to the right.
     private func trimStart(points: CGFloat) {
-        let handle = app.descendants(matching: .any).matching(identifier: "timelineTrimLeading").firstMatch
-        XCTAssertTrue(handle.waitForExistence(timeout: 8), "the selected clip shows its trim handles")
+        // Every element of the timeline carries the timeline's identifier (the outer one wins), and the
+        // two trim handles are images labelled like their clip: the leading one is the left-most.
+        let handles = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Video clip' AND label CONTAINS 'selected'"))
+        XCTAssertTrue(handles.firstMatch.waitForExistence(timeout: 8), "the selected clip shows its trim handles")
+        guard let handle = handles.allElementsBoundByIndex.min(by: { $0.frame.minX < $1.frame.minX }) else {
+            XCTFail("no trim handle"); return
+        }
         let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         step("Drag the start trim handle \(Int(points)) points right", screen: "Studio editor") {
             from.press(forDuration: 0.15, thenDragTo: from.withOffset(CGVector(dx: points, dy: 0)),

@@ -60,15 +60,16 @@ final class StudioSelfCheckDeviceUITests: DeviceStepTestCase {
             let finished = expectation(for: NSPredicate(format: "value == 'pass' OR value == 'fail'"), evaluatedWith: status)
             wait(for: [finished], timeout: 900)
             let words = any("studioSelfCheck.results").value as? String ?? ""
-            // The list is lazy: the timed export's row exists only once it is scrolled to.
+            // Read the verdict now: the list is lazy, and its top row is gone once scrolled past.
+            let verdict = status.value as? String ?? "?", summary = status.label
             let timing = any("studioSelfCheck.timing")
             step("Scroll to the timed export", screen: "Studio render check") {
                 for _ in 0 ..< 10 where !(timing.exists && timing.isHittable) { app.swipeUp() }
             }
-            print("STUDIO-SELFCHECK run \(index): \(status.value as? String ?? "?") — \(status.label)")
+            print("STUDIO-SELFCHECK run \(index): \(verdict) — \(summary)")
             print("STUDIO-SELFCHECK run \(index) scenes: \(words)")
             print("STUDIO-SELFCHECK run \(index) timing: \(timing.label)")
-            observed("Wait: run \(index) \(status.value as? String ?? "?") — \(timing.label)", screen: "Studio render check")
+            observed("Wait: run \(index) \(verdict) — \(timing.label)", screen: "Studio render check")
             XCTAssertFalse(timing.label.contains("Not run yet") || timing.label.contains("Failed"),
                            "run \(index) timed its export: \(timing.label)")
         }

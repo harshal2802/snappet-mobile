@@ -105,7 +105,8 @@ AREAS = {
                   "ios/App/SnappetTests/GoldenFrames/*"],
         # The two *Device* classes (prompt 319) skip themselves on the simulator and without opt-in.
         "classes": ["StudioSelfCheckUITests", "StudioHRTimingUITests", "LiveWorkoutStudioWalkthroughTests",
-                    "StudioSelfCheckDeviceUITests", "StudioPhotosDeviceUITests", "ReelHRDeviceUITests"],
+                    "StudioSelfCheckDeviceUITests", "StudioPhotosDeviceUITests", "ReelHRDeviceUITests",
+                    "StudioDeviceCleanUpUITests"],
     },
     "kilter": {
         "paths": [f"{APP}/Features/Kilter/*", f"{APP}/Services/Kilter*", "ios/App/Shared/Kilter*"],
