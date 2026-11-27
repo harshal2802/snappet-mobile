@@ -88,6 +88,8 @@ enum StudioDevicePhotosSeed {
             case .replace: return 200
             }
         }
+        /// The sibling is long (240 s) so that its 4K export runs long enough to be cancelled.
+        var seconds: Double { self == .sibling ? 240 : StudioDevicePhotosSeed.clipSeconds }
     }
 
     // MARK: Status (read by the test through `StudioDevicePhotosSeedMarker`)
@@ -194,7 +196,7 @@ enum StudioDevicePhotosSeed {
         for clip in Clip.allCases {
             guard let id = ids[clip] else { continue }
             context.insert(SessionMedia(sessionID: session.id, localIdentifier: id, kind: .video,
-                                        offsetSec: clip.offsetSec, durationSec: clipSeconds,
+                                        offsetSec: clip.offsetSec, durationSec: clip.seconds,
                                         addedManually: false))
         }
         try? context.save()
@@ -225,10 +227,15 @@ enum StudioDevicePhotosSeed {
     private static func createAssets() async throws -> [Clip: String] {
         try requireAccess()
         let url = try await makeVideo()
-        defer { try? FileManager.default.removeItem(at: url) }
+        let long = try await makeVideo(seconds: Clip.sibling.seconds)
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: long)
+        }
         var ids: [Clip: String] = [:]
         for clip in Clip.allCases {
             let date = sessionStart.addingTimeInterval(clip.offsetSec)
+            let url = clip == .sibling ? long : url
             let box = IDBox()
             try await PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
@@ -312,9 +319,10 @@ enum StudioDevicePhotosSeed {
         try? context.save()
     }
 
-    /// The 540×960 overlay fixture of prompt 304 (drawn in code), played 40 times, written as one
-    /// .mov. Every second shows the same pattern; the test reads time from the app, not the picture.
-    private static func makeVideo() async throws -> URL {
+    /// The 540×960 overlay fixture of prompt 304 (drawn in code), looped for `seconds` (40 by
+    /// default), written as one .mov. Every second shows the same pattern; the test reads time from
+    /// the app, not the picture.
+    private static func makeVideo(seconds: Double = clipSeconds) async throws -> URL {
         let directory = StudioGoldenRenderer.newFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let fixture = try await Task.detached(priority: .userInitiated) {
@@ -322,7 +330,7 @@ enum StudioDevicePhotosSeed {
         }.value
         let unit = StudioGoldenSource.overlayBase.seconds
         let movie = try await StudioGoldenRenderer.looped(fixture.url(.overlayBase), seconds: unit,
-                                                          times: Int(clipSeconds / unit))
+                                                          times: Int(seconds / unit))
         guard let session = AVAssetExportSession(asset: movie, presetName: AVAssetExportPresetHighestQuality)
         else { throw SeedError.video("no export session") }
         let out = FileManager.default.temporaryDirectory

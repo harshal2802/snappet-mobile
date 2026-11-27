@@ -38,8 +38,12 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
         openSession(named: "Reel Efforts")
         let generate = app.buttons["generateHighlight"]
         for _ in 0 ..< 6 where !(generate.exists && generate.isHittable) { app.swipeUp() }
-        step("Tap the highlight reel", screen: "Reel editor") {
+        sleep(1)   // let the scroll settle: a tap during it is lost
+        step("Tap Make a Highlight Reel", screen: "Reel editor") {
             generate.tap()
+            if !any("reelDebug.report").waitForExistence(timeout: 8), generate.exists, generate.isHittable {
+                generate.tap()   // once more, if the first tap did not open the reel
+            }
             waitForPreview(count: 1)
         }
         let session = try checkPreview("session reel", expectClips: ["0@60", "0@200"], noHR: ["0@420"])
@@ -142,12 +146,15 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
     }
 
     private func waitForPreview(count: Int) {
-        let deadline = Date().addingTimeInterval(120)
+        let started = Date(), deadline = started.addingTimeInterval(420)
         while Date() < deadline {
-            if let r = try? reelReport(), r.previews >= count, !r.placements.isEmpty { return }
-            sleep(1)
+            if let r = try? reelReport(), r.previews >= count, !r.placements.isEmpty {
+                print(String(format: "REEL-DEVICE preview %d built in %.0f s", count, Date().timeIntervalSince(started)))
+                return
+            }
+            sleep(2)
         }
-        XCTFail("the reel preview was not built")
+        XCTFail("the reel preview was not built in 7 minutes")
     }
 
     // MARK: The app's record
