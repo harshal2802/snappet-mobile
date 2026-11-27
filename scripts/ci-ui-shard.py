@@ -103,10 +103,11 @@ AREAS = {
     "studio": {   # the Studio's render path; its golden frames are unit tests, these are the screens (prompt 304)
         "paths": [f"{WT}/Studio*", f"{APP}/Services/Studio*", f"{APP}/Features/Settings/StudioSelfCheck*",
                   "ios/App/SnappetTests/GoldenFrames/*"],
-        # The two *Device* classes (prompt 319) skip themselves on the simulator and without opt-in.
+        # The *Device* classes (prompt 319) skip themselves on the simulator and without opt-in.
+        # PhotosAccessGrantUITests skips itself here too; CI runs it for real in the SnappetTests leg (prompt 322).
         "classes": ["StudioSelfCheckUITests", "StudioHRTimingUITests", "LiveWorkoutStudioWalkthroughTests", "StudioTimelineTouchUITests",
                     "StudioSelfCheckDeviceUITests", "StudioPhotosDeviceUITests", "ReelHRDeviceUITests",
-                    "StudioDeviceCleanUpUITests"],
+                    "StudioDeviceCleanUpUITests", "PhotosAccessGrantUITests"],
     },
     "kilter": {
         "paths": [f"{APP}/Features/Kilter/*", f"{APP}/Services/Kilter*", "ios/App/Shared/Kilter*"],
