@@ -50,7 +50,8 @@ final class StudioSelfCheckDeviceUITests: DeviceStepTestCase {
         let status = any("studioSelfCheck.status")
         XCTAssertEqual(app.switches["studioSelfCheck.timedToggle"].value as? String, "1", "the timed export is on")
         for index in 1 ... 2 {
-            for _ in 0 ..< 4 where !run.isHittable { app.swipeDown(velocity: .slow) }
+            // Back to the top (stops as soon as Run is on screen: a swipe down at the top closes Settings).
+            for _ in 0 ..< 12 where !(run.exists && run.isHittable) { app.swipeDown(velocity: .slow) }
             step("Tap \"Run the check\" (run \(index), with the 20 s export)", screen: "Studio render check — running") {
                 run.tap()
                 let started = expectation(for: NSPredicate(format: "value == 'running'"), evaluatedWith: status)
@@ -59,7 +60,11 @@ final class StudioSelfCheckDeviceUITests: DeviceStepTestCase {
             let finished = expectation(for: NSPredicate(format: "value == 'pass' OR value == 'fail'"), evaluatedWith: status)
             wait(for: [finished], timeout: 900)
             let words = any("studioSelfCheck.results").value as? String ?? ""
+            // The list is lazy: the timed export's row exists only once it is scrolled to.
             let timing = any("studioSelfCheck.timing")
+            step("Scroll to the timed export", screen: "Studio render check") {
+                for _ in 0 ..< 10 where !(timing.exists && timing.isHittable) { app.swipeUp() }
+            }
             print("STUDIO-SELFCHECK run \(index): \(status.value as? String ?? "?") — \(status.label)")
             print("STUDIO-SELFCHECK run \(index) scenes: \(words)")
             print("STUDIO-SELFCHECK run \(index) timing: \(timing.label)")
