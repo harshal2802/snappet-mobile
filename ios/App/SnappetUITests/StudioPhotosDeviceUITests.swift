@@ -25,58 +25,16 @@ import XCTest
 ///
 ///     TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1 xcodebuild test-without-building … \
 ///       -destination 'id=<udid>' -only-testing:SnappetUITests/StudioPhotosDeviceUITests
-final class StudioPhotosDeviceUITests: DeviceStepTestCase {
-    var app: XCUIApplication!
-    private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
+final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
 
     private let sessionName = "Studio Device Check"
     private func ramp(_ seconds: Double) -> Double { 60 + seconds / 2 }
     /// Half a second of the ramp (prompt 306).
     private let bpmTolerance = 0.25
-
-    private var seededIDs: [String: String] = [:]
-    private var launchedOnTestStore = false
-
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        #if targetEnvironment(simulator)
-        throw XCTSkip("writes test videos into Photos — device only")
-        #else
-        guard ProcessInfo.processInfo.environment["SNAPPET_DEVICE_STUDIO"] == "1" else {
-            throw XCTSkip("opt-in: set TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1; writes three test videos into Photos and deletes them after")
-        }
-        continueAfterFailure = false
-        app = XCUIApplication()
-        app.launchArguments += ["-uiTestSeedStudioDevicePhotos"]
-        app.launchOnTestStore()
-        launchedOnTestStore = true
-        launched(screen: "Home")
-        let seed = any("studioDevice.seed")
-        XCTAssertTrue(seed.waitForExistence(timeout: 10))
-        let done = expectation(for: NSPredicate(format: "label == 'ready' OR label BEGINSWITH 'failed'"),
-                               evaluatedWith: seed)
-        wait(for: [done], timeout: 120)
-        observed("Wait: the seed wrote 3 test videos into Photos (\(seed.label))", screen: "Home")
-        XCTAssertEqual(seed.label, "ready", "the seed wrote its videos into Photos")
-        seededIDs = Dictionary(uniqueKeysWithValues: (seed.value as? String ?? "").split(separator: ";").compactMap { pair in
-            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            return parts.count == 2 ? (parts[0], parts[1]) : nil
-        })
-        XCTAssertEqual(seededIDs.count, 3, "three test-owned assets: \(seededIDs)")
-        print("STUDIO-DEVICE seeded \(seededIDs)")
-        #endif
-    }
-
-    /// The end shot first (`DeviceStepTestCase`), then the clean-up launch, also after a failure.
-    override func tearDownWithError() throws {
-        try super.tearDownWithError()
-        if launchedOnTestStore { deleteTestAssets() }
-    }
-
     // MARK: The test
 
     func testPhotosRoundTripsOnTestOwnedClips() throws {
-        try openSession()
+        openSession(named: sessionName)
 
         // 1. An edit on the sibling clip that the other clip's save must not touch.
         try openStudio(offset: 120)
@@ -414,68 +372,9 @@ final class StudioPhotosDeviceUITests: DeviceStepTestCase {
         return Reading(time: time, bpm: bpm)
     }
 
-    // MARK: Photos' own prompts
-
-    /// Taps the first of `labels` on a system (springboard) alert, if one is up. True when tapped.
-    @discardableResult
-    private func tapPhotosButton(_ labels: [String]) -> Bool {
-        let alert = springboard.alerts.firstMatch
-        guard alert.exists else { return false }
-        print("STUDIO-DEVICE system alert: \(alert.label) buttons: \(alert.buttons.allElementsBoundByIndex.map { $0.label })")
-        for label in labels where alert.buttons[label].exists {
-            step("Answer iOS \"\(alert.label)\": \(label)", screen: "Studio editor") {
-                alert.buttons[label].tap()
-                usleep(800_000)
-            }
-            return true
-        }
-        return false
-    }
-
-    private func answerPhotos(_ labels: [String], within seconds: TimeInterval) {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            if tapPhotosButton(labels) { return }
-            usleep(500_000)
-        }
-        XCTFail("iOS never asked (\(labels))")
-    }
-
-    /// The clean-up launch: deletes the assets the seed recorded, answering iOS's one prompt.
-    private func deleteTestAssets() {
-        let cleaner = XCUIApplication()
-        cleaner.launchArguments = ["-uiTestSeedStudioDevicePhotos", "-uiTestStudioDeviceCleanup"]
-        guard cleaner.launchCheckingTestStore() == nil else {
-            XCTFail("clean-up launch not on the test store; the test videos are still in Photos")
-            return
-        }
-        observed("Clean-up: launch with -uiTestStudioDeviceCleanup", screen: "Home")
-        let seed = cleaner.descendants(matching: .any).matching(identifier: "studioDevice.seed").firstMatch
-        let deadline = Date().addingTimeInterval(90)
-        while Date() < deadline {
-            if seed.exists, seed.label.hasPrefix("cleaned") || seed.label.hasPrefix("failed") { break }
-            tapPhotosButton(["Delete"])
-            usleep(500_000)
-        }
-        let result = seed.exists ? seed.label : "no marker"
-        print("STUDIO-DEVICE clean-up: \(result)")
-        observed("Clean-up: \(result)", screen: "Home")
-        XCTAssertTrue(result.hasPrefix("cleaned"), "the test videos were deleted: \(result)")
-        cleaner.terminate()
-    }
-
     // MARK: Getting there
 
-    private func any(_ id: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: id).firstMatch
-    }
-
     private func debug(_ name: String) -> String { any("studioDebug.\(name)").label }
-
-    private func waitFor(_ id: String, _ label: String, timeout: TimeInterval) {
-        let e = expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: any(id))
-        wait(for: [e], timeout: timeout)
-    }
 
     private func waitForLabel(_ element: XCUIElement, prefix: String, timeout: TimeInterval) {
         let e = expectation(for: NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH 'failed'", prefix),
@@ -483,21 +382,6 @@ final class StudioPhotosDeviceUITests: DeviceStepTestCase {
         wait(for: [e], timeout: timeout)
     }
 
-    /// App Library → Gym Tracker → History → the seeded session (the oldest, at the bottom).
-    private func openSession() throws {
-        XCTAssertTrue(app.tabBars.buttons["Apps"].waitForExistence(timeout: 10))
-        let card = app.buttons["moduleCard.workout-log"]
-        step("Tap the Apps tab", screen: "App Library", until: card, timeout: 8) { app.tabBars.buttons["Apps"].tap() }
-        let history = app.segmentedControls.buttons["History"]
-        step("Tap Gym Tracker", screen: "Gym Tracker", until: history, timeout: 8) { card.tap() }
-        let row = app.staticTexts[sessionName]
-        step("Tap History, scroll to the seeded session", screen: "Gym Tracker — History") {
-            history.tap()
-            for _ in 0 ..< 15 where !(row.exists && row.isHittable) { app.swipeUp() }
-        }
-        XCTAssertTrue(row.waitForExistence(timeout: 8), "the seeded session is in History")
-        step("Tap \"\(sessionName)\"", screen: "Session detail") { row.tap() }
-    }
 
     private func openStudio(offset: Int) throws {
         let thumb = app.descendants(matching: .any).matching(

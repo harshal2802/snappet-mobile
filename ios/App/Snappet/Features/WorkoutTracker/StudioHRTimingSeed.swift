@@ -319,13 +319,17 @@ struct StudioDevicePhotosDebugControl: View {
     var body: some View {
         if StudioDevicePhotosSeed.isActive {
             let ids = vm.clips.map(\.localIdentifier)
-            Button {
-                StudioDevicePhotosSeed.revertTestAssets(ids)
-            } label: {
-                Color.white.opacity(0.04).frame(width: 24, height: 24)
+            HStack(spacing: 8) {
+                Button {
+                    StudioDevicePhotosSeed.revertTestAssets(ids)
+                } label: {
+                    Color.white.opacity(0.04).frame(width: 24, height: 24)
+                }
+                .accessibilityIdentifier("studioDebug.revertInPhotos")
+                .accessibilityLabel(StudioDevicePhotosSeed.RevertStatus.shared.word)
+                // The test's clean-up, reachable while the Studio covers the app.
+                StudioDevicePhotosDeleteButton()
             }
-            .accessibilityIdentifier("studioDebug.revertInPhotos")
-            .accessibilityLabel(StudioDevicePhotosSeed.RevertStatus.shared.word)
             .ignoresSafeArea()
         }
     }

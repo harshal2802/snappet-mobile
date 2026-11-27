@@ -1,0 +1,168 @@
+import XCTest
+
+/// The launch, the system prompts and the clean-up shared by the device tests that put test videos
+/// into Photos (prompt 319): `StudioPhotosDeviceUITests` and `ReelHRDeviceUITests`.
+///
+/// `setUpWithError` skips on the simulator and without `TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1`, launches
+/// with `-uiTestSeedStudioDevicePhotos` plus `extraArguments`, waits until the seed has written its
+/// videos, and reads their identifiers (`seededIDs`). `tearDownWithError` takes the end screenshot
+/// (`DeviceStepTestCase`) and then deletes the videos: in the same launch through the seed's delete
+/// button (prompt 320's owned-asset rule allows exactly those), or, if that cannot be reached, with
+/// the fallback clean-up launch (only assets carrying the seed's 2001 date). The person's settings
+/// are put back at the end of the bundle by prompt 320's `PrefsRestoreAtEnd`.
+class StudioDeviceSeedTestCase: DeviceStepTestCase {
+    var app: XCUIApplication!
+    var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
+    /// `key=localIdentifier` pairs the seed reported (`save`/`sibling`/`replace`, or `<day>@<offset>`).
+    var seededIDs: [String: String] = [:]
+    private var launchedOnTestStore = false
+
+    /// Arguments added to the seed argument (e.g. `-uiTestStudioDeviceReels`).
+    var extraArguments: [String] { [] }
+    var expectedAssetCount: Int { 3 }
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        #if targetEnvironment(simulator)
+        throw XCTSkip("writes test videos into Photos — device only")
+        #else
+        guard ProcessInfo.processInfo.environment["SNAPPET_DEVICE_STUDIO"] == "1" else {
+            throw XCTSkip("opt-in: set TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1; writes test videos into Photos and deletes them after")
+        }
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments += ["-uiTestSeedStudioDevicePhotos"] + extraArguments
+        app.launchOnTestStore()
+        launchedOnTestStore = true
+        launched(screen: "Home")
+        let seed = any("studioDevice.seed")
+        XCTAssertTrue(seed.waitForExistence(timeout: 10))
+        let done = expectation(for: NSPredicate(format: "label == 'ready' OR label BEGINSWITH 'failed'"),
+                               evaluatedWith: seed)
+        wait(for: [done], timeout: 180)
+        observed("Wait: the seed wrote its test videos into Photos (\(seed.label))", screen: "Home")
+        XCTAssertEqual(seed.label, "ready", "the seed wrote its videos into Photos")
+        seededIDs = Dictionary(uniqueKeysWithValues: (seed.value as? String ?? "").split(separator: ";").compactMap { pair in
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        })
+        XCTAssertEqual(seededIDs.count, expectedAssetCount, "the test-owned assets: \(seededIDs)")
+        print("STUDIO-DEVICE seeded \(seededIDs)")
+        #endif
+    }
+
+    /// The end shot first, then the clean-up, also after a failure.
+    override func tearDownWithError() throws {
+        try super.tearDownWithError()
+        if launchedOnTestStore { deleteTestAssets() }
+    }
+
+    func any(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    // MARK: Photos' own prompts
+
+    /// Taps the first of `labels` on a system (springboard) alert, if one is up. True when tapped.
+    @discardableResult
+    func tapPhotosButton(_ labels: [String]) -> Bool {
+        let alert = springboard.alerts.firstMatch
+        guard alert.exists else { return false }
+        let title = alert.label
+        print("STUDIO-DEVICE system alert: \(title) buttons: \(alert.buttons.allElementsBoundByIndex.map { $0.label })")
+        for label in labels where alert.buttons[label].exists {
+            step("Answer iOS \"\(title)\" — \(label)", screen: currentScreen == "Photos permission alert" ? "Studio editor" : currentScreen) {
+                alert.buttons[label].tap()
+                usleep(800_000)
+            }
+            return true
+        }
+        return false
+    }
+
+    func answerPhotos(_ labels: [String], within seconds: TimeInterval) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if tapPhotosButton(labels) { return }
+            usleep(500_000)
+        }
+        XCTFail("iOS never asked (\(labels))")
+    }
+
+    // MARK: Clean-up
+
+    private func deleteTestAssets() {
+        if deleteInThisLaunch() { return }
+        deleteInACleanUpLaunch()
+    }
+
+    private func deleteInThisLaunch() -> Bool {
+        guard app.state == .runningForeground else { return false }
+        // An alert of the app's own may be up after a failure; close it with its last button.
+        for _ in 0 ..< 3 where app.alerts.firstMatch.exists {
+            let alert = app.alerts.firstMatch
+            alert.buttons.element(boundBy: max(0, alert.buttons.count - 1)).tap()
+            usleep(500_000)
+        }
+        let buttons = app.descendants(matching: .any).matching(identifier: "studioDevice.deleteTestAssets")
+        guard let button = buttons.allElementsBoundByIndex.first(where: { $0.isHittable }) else { return false }
+        button.tap()
+        let deadline = Date().addingTimeInterval(60)
+        while Date() < deadline {
+            let word = button.label   // the button's label is the seed's status word
+            if word.hasPrefix("cleaned") || word.hasPrefix("failed") { break }
+            tapPhotosButton(["Delete"])
+            usleep(500_000)
+        }
+        let result = button.label
+        print("STUDIO-DEVICE clean-up in the test's launch: \(result)")
+        observed("Clean-up: \(result)", screen: currentScreen)
+        return result.hasPrefix("cleaned")
+    }
+
+    /// The fallback clean-up launch: deletes the recorded assets that carry the seed's 2001 date.
+    private func deleteInACleanUpLaunch() {
+        let cleaner = XCUIApplication()
+        cleaner.launchArguments = ["-uiTestSeedStudioDevicePhotos", "-uiTestStudioDeviceCleanup"]
+        guard cleaner.launchCheckingTestStore() == nil else {
+            XCTFail("clean-up launch not on the test store; the test videos are still in Photos")
+            return
+        }
+        observed("Clean-up: launch with -uiTestStudioDeviceCleanup", screen: "Home")
+        let seed = cleaner.descendants(matching: .any).matching(identifier: "studioDevice.seed").firstMatch
+        let deadline = Date().addingTimeInterval(90)
+        while Date() < deadline {
+            if seed.exists, seed.label.hasPrefix("cleaned") || seed.label.hasPrefix("failed") { break }
+            tapPhotosButton(["Delete"])
+            usleep(500_000)
+        }
+        let result = seed.exists ? seed.label : "no marker"
+        print("STUDIO-DEVICE clean-up launch: \(result)")
+        observed("Clean-up: \(result)", screen: "Home")
+        XCTAssertTrue(result.hasPrefix("cleaned"), "the test videos were deleted: \(result)")
+        cleaner.terminate()
+    }
+
+    // MARK: Small helpers
+
+    func waitFor(_ id: String, _ label: String, timeout: TimeInterval) {
+        let e = expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: any(id))
+        wait(for: [e], timeout: timeout)
+    }
+
+    /// App Library → Gym Tracker → History → a session by name (the 2001 sessions are the oldest).
+    func openSession(named name: String) {
+        XCTAssertTrue(app.tabBars.buttons["Apps"].waitForExistence(timeout: 10))
+        let card = app.buttons["moduleCard.workout-log"]
+        step("Tap the Apps tab", screen: "App Library", until: card, timeout: 8) { app.tabBars.buttons["Apps"].tap() }
+        let history = app.segmentedControls.buttons["History"]
+        step("Tap Gym Tracker", screen: "Gym Tracker", until: history, timeout: 8) { card.tap() }
+        let row = app.staticTexts[name]
+        step("Tap History, scroll to \"\(name)\"", screen: "Gym Tracker — History") {
+            history.tap()
+            for _ in 0 ..< 15 where !(row.exists && row.isHittable) { app.swipeUp() }
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 8), "\(name) is in History")
+        step("Tap \"\(name)\"", screen: "Session detail") { row.tap() }
+    }
+}

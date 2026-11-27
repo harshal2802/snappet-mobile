@@ -55,7 +55,11 @@ class DeviceStepTestCase: XCTestCase {
 
     private func shoot(action: String, screen: String) {
         currentScreen = screen
-        let clean = { (s: String) in s.replacingOccurrences(of: "|", with: "/").replacingOccurrences(of: "\n", with: " ") }
+        // xcresulttool drops colons from attachment names: a dash says the same.
+        let clean = { (s: String) in
+            s.replacingOccurrences(of: "|", with: "/").replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: ": ", with: " — ").replacingOccurrences(of: ":", with: "-")
+        }
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         a.name = "\(stepTestName)|\(String(format: "%02d", stepNumber))|\(clean(action))|\(clean(screen))"
         a.lifetime = .keepAlways

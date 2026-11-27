@@ -62,6 +62,10 @@ struct ReelView: View {
                 content
             }
         }
+        #if DEBUG
+        // Invisible, and only on a launch with a Studio seed argument (prompt 319).
+        .background(alignment: .topLeading) { ReelHRDebugView() }
+        #endif
         // Cross-fade between the major reel phases (build / ready / export / done), gated.
         .animation(Snappet.snappetAnimation(SnappetMotion.standard, reduceMotion: reduceMotion), value: vm?.state)
         .navigationTitle(source.title)

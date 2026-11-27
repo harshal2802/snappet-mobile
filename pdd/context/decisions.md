@@ -13782,3 +13782,37 @@ or the `async` form of the API is used. Never inline in a `@MainActor` type or a
 what found the bug. Audit method, kept for next time: list the functions in the built dylib that
 call `swift_task_isCurrentExecutor` (`otool -tV` + `swift-demangle`) and check each one that a
 framework calls back.
+
+## 2026-11-26 — Device tests make their own videos in Photos, dated 2001, and delete them (prompt 319)
+
+The Photos round trips of the Studio ("Save to original", "Replace original", a revert in Photos) and
+the reel maker's heart rate on real footage can only be checked on a phone, and only on assets the
+test may change. `-uiTestSeedStudioDevicePhotos` writes generated 40 s videos into Photos as new
+assets and seeds sessions that point at them. They are dated February 2001, the sessions too, so the
+app's own search for media in a session's time window meets nothing of the person's even if the
+owned-asset list of prompt 320 were missing. Each asset is noted with `TestLaunchAssets.noteCreated`
+and also written to a record in the app's temporary folder. The test deletes them at its end from the
+SAME launch, through a debug button (prompt 320 lets a launch delete only what it made); a launch that
+made nothing deletes from the record only assets carrying the seed's 2001 date. The seed never asks for
+Photos access: an answer on a test launch would change the real app's permission.
+
+## 2026-11-26 — A device test takes a screenshot after every action, named for a report (prompt 319)
+
+`DeviceStepTestCase.step(_:screen:until:)` runs one user action, waits for the next expected element
+(not a fixed sleep) and attaches a screenshot named `Class.method|NN|action|screen`, plus one at launch
+and one at the end ("End — FAILED — <reason>" is taken at the first failure, not after the clean-up).
+`screen` names what the user sees, the same words for the same screen, so `scripts/device-test-report.py`
+can draw the screens as states and the actions as edges. `xcresulttool export attachments` adds
+`_<n>_<UUID>` before the last dot of a name (which can be inside the name) and drops colons, so the
+names carry no colons and the script strips the suffix wherever it is. The reports hold photos of the
+phone's screen: they are kept outside the repo, and the xcresults are deleted once exported.
+
+## 2026-11-26 — The reel maker's heart rate is read from a debug record, not from pixels (prompt 319)
+
+The reel's scorebug is drawn by Core Animation in the export and by SwiftUI in the preview; neither
+gives the test a number. `ReelHRDebug` records, on a seeded launch only, the plan's segments, where
+each was placed, the preview's scorebug stretches with their readings and the stretches the export
+burned. The device test checks each placed clip's first and last reading against the ramp at its own
+capture times, that a clip without heart rate has no stretch over it, and that the export burned the
+same stretches as the preview. The exported file is copied to the app's temporary folder so its frames
+can still be looked at on the Mac.

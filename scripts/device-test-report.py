@@ -34,7 +34,17 @@ import shutil
 import subprocess
 import sys
 
-STEP_NAME = re.compile(r"^(?P<test>[^|]+)\|(?P<n>\d+)\|(?P<action>[^|]*)\|(?P<screen>[^|]*?)(_\d+_[0-9A-F-]+)?$")
+STEP_NAME = re.compile(r"^(?P<test>[^|]+)\|(?P<n>\d+)\|(?P<action>[^|]*)\|(?P<screen>[^|]*)$")
+# What xcresulttool adds to an exported attachment's name: "_<n>_<UUID>", put before the LAST dot of the name
+# (which can be inside the name itself, between the class and the method) or at its end, plus an extension.
+# It also drops colons, so the tests write none (`DeviceStepTestCase` turns ": " into " — ").
+EXPORT_SUFFIX = re.compile(r"_\d+_[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+
+
+def clean_name(human):
+    """The attachment's name as the test gave it, from xcresulttool's suggested file name."""
+    name = EXPORT_SUFFIX.sub("", human)
+    return re.sub(r"\.(png|jpe?g|heic)$", "", name, flags=re.IGNORECASE)
 
 
 def read_manifest(folder):
@@ -104,7 +114,7 @@ def collect(folders, shots_dir):
                 if not os.path.exists(src):
                     continue
                 human = a.get("suggestedHumanReadableName", file_name)
-                base = os.path.splitext(human)[0]
+                base = clean_name(human)
                 m = STEP_NAME.match(base)
                 stem = re.sub(r"[^A-Za-z0-9]+", "-", f"{key}-{len(t['steps']) + len(t['extra'])}")[:80]
                 image = convert(src, shots_dir, stem)

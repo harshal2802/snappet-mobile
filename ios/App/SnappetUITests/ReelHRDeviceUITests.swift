@@ -1,0 +1,181 @@
+import XCTest
+
+/// Prompt 319, items 14–22 (prompt 309's "Owed on device"): the reel maker's heart rate on real
+/// videos in Photos, in the preview and in the exported file.
+///
+/// `-uiTestSeedStudioDevicePhotos -uiTestStudioDeviceReels` writes five 40 s test videos into Photos
+/// (dated February 2001) and seeds three sessions, one day apart, all with the ramp heart rate
+/// `bpm = 60 + seconds / 2` where they have one (`StudioDevicePhotosSeed.reelSessions`):
+///
+/// - "Reel Efforts" (day 0): clips at +60 s (≈ 90–110 bpm) and +200 s (≈ 160–180 bpm), and one at
+///   +420 s, two minutes after the heart rate ends at 300 s;
+/// - "Reel No Band" (day 1): one clip, no heart rate at all;
+/// - "Reel Baked 2x" (day 2): one clip whose row is a "Save to original" at 2× of an 80 s recording
+///   (reel time `t` of the clip ↔ second 60 + 2t of the session).
+///
+/// The test opens the session's highlight reel (item 14, 18) and the month reel from the Clips grid
+/// (items 15, 16), reads the scorebug's readings over each placed clip from the app's record
+/// (`reelDebug.report`, `ReelHRDebug`), checks them against the ramp, exports, and checks the
+/// burned scorebugs equal the preview's. The exported files stay in the app's `tmp/reel-debug/`
+/// for the frames to be looked at on the Mac. Opt-in, device only.
+final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
+    override var extraArguments: [String] { ["-uiTestStudioDeviceReels"] }
+    override var expectedAssetCount: Int { 5 }
+
+    private func ramp(_ seconds: Double) -> Double { 60 + seconds / 2 }
+    /// The seeded rows, restated (the test target cannot import the app): key → (offset, capture of media time).
+    private struct Clip { let key: String; let offset: Double; let capture: ((Double) -> Double)?; let name: String }
+    private let clips: [Clip] = [
+        Clip(key: "0@60", offset: 60, capture: { 60 + $0 }, name: "Efforts +60"),
+        Clip(key: "0@200", offset: 200, capture: { 200 + $0 }, name: "Efforts +200"),
+        Clip(key: "0@420", offset: 420, capture: nil, name: "Efforts +420 (band stopped)"),
+        Clip(key: "1@30", offset: 30, capture: nil, name: "No band"),
+        Clip(key: "2@60", offset: 60, capture: { 60 + 2 * $0 }, name: "Baked 2x"),
+    ]
+
+    func testReelScorebugPerClipInPreviewAndExport() throws {
+        // Items 14 and 18: the session's highlight reel.
+        openSession(named: "Reel Efforts")
+        let generate = app.buttons["generateHighlight"]
+        for _ in 0 ..< 6 where !(generate.exists && generate.isHittable) { app.swipeUp() }
+        step("Tap the highlight reel", screen: "Reel editor") {
+            generate.tap()
+            waitForPreview(count: 1)
+        }
+        let session = try checkPreview("session reel", expectClips: ["0@60", "0@200"], noHR: ["0@420"])
+        try exportAndCompare(session, exports: 1)
+        step("Close the reel", screen: "Session detail") {
+            let done = app.buttons["Done"].firstMatch
+            if done.exists { done.tap() } else { app.swipeDown(velocity: .fast) }
+            sleep(1)
+            if app.buttons["generateHighlight"].exists == false { app.swipeDown(velocity: .fast) }
+        }
+
+        // Items 15 and 16: the month reel (February 2001) from the Clips grid.
+        let grid = app.buttons["clips.grid.button"]
+        step("Tap the Clips tab", screen: "Clips", until: grid, timeout: 15) { app.tabBars.buttons["Clips"].tap() }
+        let monthReel = app.buttons["clips.grid.monthReel"].firstMatch
+        step("Tap the grid button", screen: "Clips grid", until: monthReel, timeout: 10) { grid.tap() }
+        step("Tap ✦ Make reel (February 2001)", screen: "Reel editor") {
+            monthReel.tap()
+            waitForPreview(count: 2)
+        }
+        let month = try checkPreview("month reel", expectClips: ["2@60"], noHR: ["1@30", "0@420"])
+        try exportAndCompare(month, exports: 2)
+    }
+
+    // MARK: Checks
+
+    private struct Placed {
+        let clip: Clip
+        let start: Double
+        let duration: Double
+        let startWithin: Double
+        let endWithin: Double
+    }
+
+    /// Every placed clip of the preview: a clip with heart rate is under exactly one stretch of
+    /// scorebug whose readings over it are the ramp at its own capture times; a clip without heart
+    /// rate is under none. Returns the preview's stretches.
+    private func checkPreview(_ what: String, expectClips: [String], noHR: [String]) throws -> [Run] {
+        let report = try reelReport()
+        let byID = Dictionary(uniqueKeysWithValues: clips.compactMap { c in seededIDs[c.key].map { ($0, c) } })
+        var placed: [Placed] = []
+        for p in report.placements {
+            guard let clip = byID[p.mediaItemId] else { XCTFail("\(what): a clip the test did not seed: \(p.mediaItemId)"); continue }
+            let segment = p.segmentIndex.flatMap { report.segments.indices.contains($0) ? report.segments[$0] : nil }
+                ?? report.segments.first { $0.mediaItemId == p.mediaItemId }
+            let seg = try XCTUnwrap(segment, "\(what): the segment of \(clip.name)")
+            placed.append(Placed(clip: clip, start: p.startSec, duration: p.durationSec,
+                                 startWithin: seg.startWithinMedia, endWithin: seg.endWithinMedia))
+        }
+        var lines: [String] = []
+        for p in placed {
+            let covering = report.previewRuns.filter { $0.start < p.start + p.duration - 0.05 && $0.end > p.start + 0.05 }
+            if let capture = p.clip.capture {
+                XCTAssertEqual(covering.count, 1, "\(what): one scorebug over \(p.clip.name), found \(covering.count)")
+                guard let run = covering.first else { continue }
+                let first = try bpm(in: run.samples, at: p.start - run.start)
+                let last = try bpm(in: run.samples, at: p.start + p.duration - run.start)
+                let want0 = ramp(capture(p.startWithin)), want1 = ramp(capture(p.endWithin))
+                lines.append(String(format: "%@ at %.2f–%.2f s (media %.2f–%.2f): %.2f → %.2f bpm, ramp %.2f → %.2f",
+                                    p.clip.name, p.start, p.start + p.duration, p.startWithin, p.endWithin,
+                                    first, last, want0, want1))
+                XCTAssertEqual(first, want0, accuracy: 0.6, "\(what): \(p.clip.name) starts on its own reading")
+                XCTAssertEqual(last, want1, accuracy: 0.6, "\(what): \(p.clip.name) ends on its own reading")
+            } else {
+                lines.append(String(format: "%@ at %.2f–%.2f s: %d scorebug(s) over it",
+                                    p.clip.name, p.start, p.start + p.duration, covering.count))
+                XCTAssertTrue(covering.isEmpty, "\(what): no scorebug over \(p.clip.name)")
+            }
+        }
+        let present = Set(placed.map(\.clip.key))
+        for key in expectClips { XCTAssertTrue(present.contains(key), "\(what): the reel uses \(key) — it has \(present.sorted())") }
+        for key in noHR where !present.contains(key) { lines.append("\(key): not in this reel") }
+        print("REEL-DEVICE \(what) preview:\n  " + lines.joined(separator: "\n  "))
+        observed("Read \(what) — " + lines.joined(separator: "; "), screen: "Reel editor")
+        return report.previewRuns
+    }
+
+    private func exportAndCompare(_ preview: [Run], exports: Int) throws {
+        let export = app.buttons["reelExport"]
+        XCTAssertTrue(export.waitForExistence(timeout: 10))
+        step("Tap Export", screen: "Reel exported") {
+            export.tap()
+            let deadline = Date().addingTimeInterval(300)
+            while Date() < deadline, (try? reelReport().exports) ?? 0 < exports { sleep(2) }
+            _ = app.buttons["reelShare"].waitForExistence(timeout: 120)
+        }
+        let report = try reelReport()
+        XCTAssertEqual(report.exports, exports, "the export ran")
+        XCTAssertEqual(report.exportRuns.count, preview.count, "as many burned scorebugs as preview stretches")
+        for (a, b) in zip(report.exportRuns, preview) {
+            XCTAssertEqual(a.start, b.start, accuracy: 0.05)
+            XCTAssertEqual(a.end, b.end, accuracy: 0.05)
+            XCTAssertEqual(a.samples.first?[1] ?? 0, b.samples.first?[1] ?? 0, accuracy: 0.01)
+            XCTAssertEqual(a.samples.last?[1] ?? 0, b.samples.last?[1] ?? 0, accuracy: 0.01)
+        }
+        print("REEL-DEVICE export \(exports): \(report.exportRuns.map { String(format: "%.2f–%.2f", $0.start, $0.end) }) "
+              + "file \(report.exportedFile ?? "none")")
+        observed("Read export \(exports) — burned stretches \(report.exportRuns.count), file \(report.exportedFile ?? "none")",
+                 screen: "Reel exported")
+    }
+
+    private func waitForPreview(count: Int) {
+        let deadline = Date().addingTimeInterval(120)
+        while Date() < deadline {
+            if let r = try? reelReport(), r.previews >= count, !r.placements.isEmpty { return }
+            sleep(1)
+        }
+        XCTFail("the reel preview was not built")
+    }
+
+    // MARK: The app's record
+
+    private struct Segment: Decodable { let mediaItemId: String; let startWithinMedia: Double; let endWithinMedia: Double }
+    private struct Placement: Decodable { let mediaItemId: String; let startSec: Double; let durationSec: Double; let segmentIndex: Int? }
+    private struct Run: Decodable { let start: Double; let end: Double; let samples: [[Double]] }
+    private struct Report: Decodable {
+        let previews: Int
+        let segments: [Segment]
+        let placements: [Placement]
+        let previewRuns: [Run]
+        let exports: Int
+        let exportRuns: [Run]
+        let exportedFile: String?
+    }
+
+    private func reelReport() throws -> Report {
+        let element = any("reelDebug.report")
+        guard element.exists else { throw NSError(domain: "reel", code: 1) }
+        return try JSONDecoder().decode(Report.self, from: Data(element.label.utf8))
+    }
+
+    private func bpm(in samples: [[Double]], at t: Double) throws -> Double {
+        XCTAssertFalse(samples.isEmpty)
+        guard let after = samples.firstIndex(where: { $0[0] >= t }) else { return samples.last?[1] ?? 0 }
+        guard after > 0 else { return samples[0][1] }
+        let a = samples[after - 1], b = samples[after]
+        return a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0])
+    }
+}
