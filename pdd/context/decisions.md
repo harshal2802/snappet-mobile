@@ -13782,3 +13782,22 @@ or the `async` form of the API is used. Never inline in a `@MainActor` type or a
 what found the bug. Audit method, kept for next time: list the functions in the built dylib that
 call `swift_task_isCurrentExecutor` (`otool -tV` + `swift-demangle`) and check each one that a
 framework calls back.
+
+## 2026-11-28 — The Studio timeline has one drag and one tap; where a drag starts decides what it does (prompt 324)
+
+The ruler did not scrub and the leading trim handle scrubbed under the playhead line (prompt 319's
+Found 4 and 5). Both came from leaving the choice to SwiftUI's hit testing: the clip strip was a
+`Button`, and a drag that starts on a view with its own gesture goes to that gesture, not to the
+timeline's `.gesture` — on the simulator no drag on the selected clip scrubbed, and the button's touch
+area reached ~13 pt up into the 18 pt ruler (a plain tap gesture on the strip did the same). The trim
+handle had its own drag, and the playhead line, drawn over everything with no gesture, sent a touch on
+it to the scrub. Rule: the timeline's drag and tap live on the timeline; the ruler, strips, handles and
+playhead line are `allowsHitTesting(false)`, and the pure `StudioTimelineTouch.target(at:selectedStrip:)`
+decides once, from the drag's start location, between trim-leading, trim-trailing and scrub (a tap picks
+the strip with `clip(tappedAt:strips:)`). Only the overlay bars keep gestures of their own (they are in
+their own row and win over the timeline's). Handle touch area: 44 pt wide centred on the clip's edge (so
+22 pt of it lies over the neighbouring clip or the gap) and the strip's full 56 pt height — at least
+Apple's 44 × 44 pt although the handle drawn is 12 × 44; on a clip under 44 pt the two areas meet in its
+middle. Trim handles win over scrubbing inside that area; everywhere else a drag scrubs through the same
+`vm.seek` (seek gate, clamping). A clip strip is no longer a button: it is one accessibility element with
+the button trait and a select action, so VoiceOver is unchanged.
