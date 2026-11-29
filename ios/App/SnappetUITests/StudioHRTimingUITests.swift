@@ -228,8 +228,9 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
     /// Drag the timeline to the left: the playhead moves forward by `points / 50` seconds.
     private func scrubForward(points: CGFloat) {
         // The playhead line stays in the middle of the timeline (everything else in it moves
-        // with the scrub). The drag is made in the empty lane under the clip, 40 points lower:
-        // on the simulator a drag that starts on the selected clip or in the ruler does not scrub.
+        // with the scrub). The drag is made in the empty lane under the clip, 40 points lower.
+        // (Until prompt 324 a drag that started on the selected clip or in the ruler did not
+        // scrub; `StudioTimelineTouchUITests` now drags from those.)
         let playhead = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Playhead'")).firstMatch
         XCTAssertTrue(playhead.waitForExistence(timeout: 5))
         let from = playhead.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

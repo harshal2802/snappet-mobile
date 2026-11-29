@@ -13802,6 +13802,32 @@ it has checked it plays. The tag sheet's looping rally took the tagging test fro
 5–11 min. Helper names in `UITestTaps.swift` avoid generic names (`waitUntil…`, not `wait(for:)` /
 `waitForLabel`), because `scripts/ci-ui-shard.py` selects a helper's users by grepping for its names.
 
+## 2026-11-28 — The Studio timeline has one drag and one tap; where a drag starts decides what it does (prompt 324)
+
+The ruler did not scrub and the leading trim handle scrubbed under the playhead line (prompt 319's
+Found 4 and 5). Both came from leaving the choice to SwiftUI's hit testing: the clip strip was a
+`Button`, and a drag that starts on a view with its own gesture goes to that gesture, not to the
+timeline's `.gesture` — on the simulator no drag on the selected clip scrubbed, and the button's touch
+area reached ~13 pt up into the 18 pt ruler (a plain tap gesture on the strip did the same). The trim
+handle had its own drag, and the playhead line, drawn over everything with no gesture, sent a touch on
+it to the scrub. Rule: the timeline has ONE gesture, on the timeline; the ruler, handles and playhead
+line are `allowsHitTesting(false)` and the strips have no gesture (still hit-testable, for VoiceOver).
+Each touch has one outcome (`StudioTimelineTouch.outcome`): after 3 pt it is a drag, and the pure
+`target(at:selectedStrip:)` decides once, from its start location, between trim-leading, trim-trailing and
+scrub; a touch that never moved 3 pt is a tap and picks the strip with `clip(tappedAt:strips:)` (a tap on
+the ruler or lane selects nothing). A drag is never also a tap (review of #506: a simultaneous tap gesture
+fired on short drags, so a trim nudge over the next clip could select it). What a drag claimed is held in
+`@State` with its start point and read and cleared in its own `onEnded`, never cleared by a
+`@GestureState` reset, so a trim commit cannot be skipped. Only the overlay bars keep gestures of their own (they are in
+their own row and win over the timeline's). Handle touch area: 44 pt wide centred on the clip's edge (so
+22 pt of it lies over the neighbouring clip or the gap) and the strip's full 56 pt height — at least
+Apple's 44 × 44 pt although the handle drawn is 12 × 44; on a clip under 44 pt the two areas meet in its
+middle. The outer 22 pt lies over the neighbouring clip: a drag starting there trims the SELECTED clip
+(intended — that is where the finger reaches for its handle). Trim handles win over scrubbing inside that area; everywhere else a drag scrubs through the same
+`vm.seek` (seek gate, clamping). A clip strip is no longer a button: it is one accessibility element with
+the button trait and a select action, so VoiceOver is unchanged. The timeline's identifier `studioTimeline` is on a container element
+(`children: .contain`): set on the plain view it was the identifier XCUITest saw on every element inside.
+
 ## 2026-11-28 — The phone's render-check limits: flat squares, edge squares, and brightness (prompt 327)
 
 This replaces the "Device" rows of "Golden-frame tolerances (prompt 304)", which were a first
@@ -13958,3 +13984,25 @@ since a button label alone ("Delete", "Allow") could belong to any alert. Device
 their own, `SnappetDevice`, with `systemAttachmentLifetime = keepNever`, so XCTest takes no automatic
 screenshot or UI snapshot at a failure (they could show another app); the simulator and CI keep
 theirs on the `Snappet` scheme. The report script shows named steps only.
+
+## 2026-11-29 — An exported scorebug changes at a cut, not at its next step (prompt 325)
+
+The export's live number (and zone, %HRR) is a step function: `HROverlayValues.segments` reads 60
+points over the tile and holds each until the next. A reel run is several clips of one session, so
+a cut between clips fell between two steps and the clip before's number held until the next one (on
+the phone: 109 at 40.5 s where the reading is 160, up to 0.9 s). A run now carries its cuts
+(`ReelHeartRate.Run.cutsSec` → `HROverlayValues(cutsSec:)`), and `segments` adds a step at each cut
+that reads the next clip's first reading. The step is put up `cutLeadSec` (2 ms) before the cut,
+far less than a frame, so the cut's own frame shows the new number however its time rounds. Inside a
+clip the 60 steps are unchanged (the preview reads every frame; making the burn as fine would mean
+many more layers for a number that already moves slowly). `readingFraction(atVideoFraction:)` is the
+one place a reading is read at, for the preview's tile and every export step, so both agree at a cut
+(the preview read the old clip's last reading on the cut's exact instant).
+
+`StudioOverlays`' opacity gates are half open, `[start, end)`: a window fades out over the last
+`eps` before its end (under a millisecond of the timeline) instead of after it. Before, at a
+boundary between two readings both were fully drawn at that instant, and a frame landing exactly on
+a cut would have shown both numbers on top of each other; the same holds for the Studio's two tiles
+at a transition's handover (prompt 303). The gauge's arc glides between steps as before but snaps at
+a cut (`gaugeKeyframes`). The Studio export and "Share with heart rate" never had the lag: each
+Studio clip is its own tile and the switch is the tile's gate; a share is one clip.
