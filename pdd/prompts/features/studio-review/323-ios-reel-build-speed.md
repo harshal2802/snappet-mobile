@@ -105,6 +105,20 @@ same clips, because the scene score is now known every 6–7 s, not every second
     reel, and the video is requested from Photos only for a clip that has a frame the cache lacks;
   - logs one line per reel (`SceneScorer` category: frames planned, decoded, from the cache, time,
     whether the limit was hit) and an `os_signpost` interval `sceneScores`.
+- **After review:**
+  - each Photos request and each frame decode has its own 1 s limit. A clip that runs over is
+    unavailable for the session (until relaunch or an edit of the asset), takes the mean, and is not
+    asked for again;
+  - clips are read three at a time in two passes (every middle frame, then the rest), at most one
+    reader per clip across reels, so one stuck clip cannot starve the others or every Regenerate;
+  - a failed decode is retried once on a later reel;
+  - the cache evicts the least recently used clip outside the current reel;
+  - scores are kept per clip (two clips with the same start offset no longer share);
+  - each call returns its own stats;
+  - the time-limit timer is cancelled when the read finishes.
+
+  After a reel that hit the 3 s limit, a Regenerate reads further and can pick different clips
+  (decisions.md).
 - **`AppModel.sceneSelector(for:)`** uses `visualScore(for:)`. The tuning gate is unchanged: no
   feedback, no scoring. The fusion weights still come only from the replayed log.
 - `HighlightEngine` is unchanged.
@@ -148,4 +162,9 @@ Results (2026-11-28/29, own simulator, a loaded Mac):
   `ReelHRDeviceUITests` (skips off a phone): 31 tests, 1 skipped. One failure,
   `testSessionDetailOpensPastClipsAndViewer`: a 6 s wait for the Apps tab's Gym Tracker card, before
   any reel code runs. It passed on rerun (50 s).
+- After the review fixes: `SnappetTests` 3838 tests, 0 failures, 14 skipped (new:
+  `testOneStuckClipDoesNotStarveTheOthers`, `testAStuckReelReturnsAtTheTimeLimit`,
+  `testAFailedFrameIsRetriedOnce`, `testTheCacheEvictsOutsideTheCurrentReel`, the per-clip lookup and
+  passes tests); the same nine UI classes, 31 tests, 0 failures, 1 skipped; device compile succeeded.
+  The picks are unchanged (same table as above).
 - The Scene* classes ran again after the last change: all pass. Device compile (`generic/platform=iOS`, fresh folder): BUILD SUCCEEDED.

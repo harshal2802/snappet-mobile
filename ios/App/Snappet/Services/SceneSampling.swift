@@ -20,14 +20,24 @@ enum SceneSampling {
         var perClip: Int
         /// Most frames read for one reel, over all its clips. Each clip gets at least one.
         var total: Int
-        /// Frames are never closer than this (a 3 s clip is read at most 3 times).
+        /// Frames are never closer than this: a clip of `d` seconds is read at most `floor(d / minSpacing) + 1`
+        /// times (a 3 s clip at most 4).
         var minSpacing: Double
-        /// Wall-clock seconds after which no NEW frame is decoded; what was read by then is used.
+        /// Wall-clock seconds after which the reel uses what was read by then.
         var seconds: Double
+        /// Limit for ONE request — loading a clip's video, decoding one frame. A clip that runs over is
+        /// unavailable for the session (until relaunch or an edit of the asset).
+        var requestSeconds: Double = 1
+        /// Clips read at the same time.
+        var width: Int = 3
 
         static let standard = Budget(perClip: 6, total: 36, minSpacing: 1, seconds: 3)
+        /// The standard plan with no time limits (tests that compare picks, on a busy machine).
+        static let unlimited = Budget(perClip: 6, total: 36, minSpacing: 1, seconds: .infinity,
+                                      requestSeconds: .infinity)
         /// The old behavior (one frame a second, no limits) — the reference the tests compare against.
-        static let everySecond = Budget(perClip: .max, total: .max, minSpacing: 1, seconds: .infinity)
+        static let everySecond = Budget(perClip: .max, total: .max, minSpacing: 1, seconds: .infinity,
+                                        requestSeconds: .infinity)
     }
 
     /// Frames per clip: `min(perClip, clips' room at minSpacing)`, then shrunk evenly (longest clips
@@ -75,7 +85,24 @@ enum SceneSampling {
         return first + rest
     }
 
-    /// One clip's version for the score cache: a Photos asset's id plus its modification date, so an edit
+    /// `readingOrder` as two passes of per-clip work: pass one is every clip's middle frame, pass two the
+    /// rest of each clip. Each pass's clips are read `Budget.width` at a time, so one slow clip does not
+    /// hold the others.
+    static func passes(_ plan: [[Double]]) -> [[(clip: Int, times: [Double])]] {
+        let order = readingOrder(plan)
+        let firstCount = plan.filter { !$0.isEmpty }.count
+        func grouped(_ items: ArraySlice<(clip: Int, time: Double)>) -> [(clip: Int, times: [Double])] {
+            var out: [(clip: Int, times: [Double])] = []
+            for item in items {
+                if let i = out.firstIndex(where: { $0.clip == item.clip }) { out[i].times.append(item.time) }
+                else { out.append((item.clip, [item.time])) }
+            }
+            return out
+        }
+        return [grouped(order.prefix(firstCount)), grouped(order.dropFirst(firstCount))].filter { !$0.isEmpty }
+    }
+
+    /// One clip's version for the cache key: a Photos asset's id plus its modification date, so an edit
     /// (a trim saved to the original, a filter) scores again; any other asset id + its own version string.
     static func cacheKey(id: String, modified: Date?) -> String {
         "\(id)|\(modified.map { String(format: "%.3f", $0.timeIntervalSince1970) } ?? "-")"
@@ -86,22 +113,29 @@ enum SceneSampling {
 
     /// Look up the scene score of a workout offset: the nearest frame read from the SAME clip. A clip
     /// with no frame read (time ran out, the video isn't on the phone) gets the mean of all scores — it
-    /// is neither helped nor hurt. An offset in no clip takes the nearest frame of any clip.
+    /// is neither helped nor hurt. An offset in no clip takes the nearest frame of any clip. Scores are
+    /// kept per clip, so clips that share offsets keep their own; when clips overlap, the first listed
+    /// that contains the offset answers (the engine asks by offset only).
     struct Lookup: Sendable {
+        struct Clip: Sendable {
+            let range: ClosedRange<Double>
+            let frames: [(offset: Double, score: Double)]
+        }
         private struct Span: Sendable { let range: ClosedRange<Double>; let offsets: [Double]; let scores: [Double] }
         private let spans: [Span]
-        private let all: [(offset: Double, score: Double)]
+        private let allOffsets: [Double]
+        private let allScores: [Double]
         private let mean: Double
 
-        init(scores: [(offset: Double, score: Double)], clips: [(range: ClosedRange<Double>, offsets: [Double])]) {
-            let byOffset = Dictionary(scores.map { (SceneSampling.timeKey($0.offset), $0.score) },
-                                      uniquingKeysWith: { a, _ in a })
+        init(clips: [Clip]) {
             spans = clips.map { clip in
-                let read = clip.offsets.sorted().filter { byOffset[SceneSampling.timeKey($0)] != nil }
-                return Span(range: clip.range, offsets: read, scores: read.map { byOffset[SceneSampling.timeKey($0)]! })
+                let sorted = clip.frames.sorted { $0.offset < $1.offset }
+                return Span(range: clip.range, offsets: sorted.map(\.offset), scores: sorted.map(\.score))
             }
-            all = scores.sorted { $0.offset < $1.offset }
-            mean = scores.isEmpty ? 0 : scores.map(\.score).reduce(0, +) / Double(scores.count)
+            let all = clips.flatMap(\.frames).sorted { $0.offset < $1.offset }
+            allOffsets = all.map(\.offset)
+            allScores = all.map(\.score)
+            mean = all.isEmpty ? 0 : allScores.reduce(0, +) / Double(all.count)
         }
 
         func score(at offset: Double) -> Double {
@@ -109,8 +143,8 @@ enum SceneSampling {
                 guard !span.offsets.isEmpty else { return mean }
                 return span.scores[Self.nearest(offset, in: span.offsets)]
             }
-            guard !all.isEmpty else { return 0 }
-            return all[Self.nearest(offset, in: all.map(\.offset))].score
+            guard !allOffsets.isEmpty else { return 0 }
+            return allScores[Self.nearest(offset, in: allOffsets)]
         }
 
         /// Index of the value nearest `x` in ascending `sorted` (binary search; ties go to the earlier).

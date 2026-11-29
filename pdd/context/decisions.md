@@ -13857,3 +13857,15 @@ in-memory cache already covers Regenerate); showing an untuned reel first and sw
 picks would change under the person's eyes). Not explained: why the phone was 40 times slower than
 the simulator, or stuck. The limit bounds both cases. Owed: time a weekly and a progress reel on
 the phone with the real log.
+
+After review (same day): one stuck clip must not starve the others. Each Photos request and each
+frame decode has its own 1 s limit (`Budget.requestSeconds`). A clip that runs over is unavailable
+until relaunch or until its modification date changes: it takes the reel's mean score and is never
+asked for again, so a Regenerate does not wait on it or leave another stuck request behind. Clips are
+read three at a time (`Budget.width`), every clip's middle frame first. At most one reader runs per
+clip, across reels. A frame that fails to decode is tried once more on a later reel, then left alone.
+The cache evicts the least recently used clip that is not in the current reel. Scores are kept per
+clip, so two clips with the same start offset keep their own. Consequence, accepted: after a reel
+that hit the 3 s limit (a slow phone, many clips), a Regenerate reads more frames from where the
+last one stopped. It can therefore pick different clips than the first reel did, until every planned
+frame is cached.

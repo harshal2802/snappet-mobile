@@ -78,11 +78,13 @@ final class SceneSamplingTests: XCTestCase {
 
     // MARK: Lookup
 
+    private func clip(_ range: ClosedRange<Double>, _ frames: [(Double, Double)]) -> SceneSampling.Lookup.Clip {
+        .init(range: range, frames: frames.map { (offset: $0.0, score: $0.1) })
+    }
+
     func testLookupUsesTheNearestFrameOfTheSameClip() {
         // Clip A 0…40 read at 10 and 30; clip B 50…90 read at 70.
-        let lookup = SceneSampling.Lookup(
-            scores: [(10, 0.2), (30, 0.8), (70, 0.5)],
-            clips: [(0 ... 40, [10, 30]), (50 ... 90, [70])])
+        let lookup = SceneSampling.Lookup(clips: [clip(0 ... 40, [(10, 0.2), (30, 0.8)]), clip(50 ... 90, [(70, 0.5)])])
         XCTAssertEqual(lookup.score(at: 0), 0.2)
         XCTAssertEqual(lookup.score(at: 21), 0.8)
         XCTAssertEqual(lookup.score(at: 40), 0.8, "A's end takes A's frame, not B's nearer start")
@@ -91,10 +93,34 @@ final class SceneSamplingTests: XCTestCase {
     }
 
     func testAClipWithNoFrameGetsTheMean() {
-        let lookup = SceneSampling.Lookup(scores: [(10, 0.2), (30, 0.8)],
-                                          clips: [(0 ... 40, [10, 30]), (100 ... 140, [120])])
+        let lookup = SceneSampling.Lookup(clips: [clip(0 ... 40, [(10, 0.2), (30, 0.8)]), clip(100 ... 140, [])])
         XCTAssertEqual(lookup.score(at: 120), 0.5, accuracy: 1e-9)
-        XCTAssertEqual(SceneSampling.Lookup(scores: [], clips: []).score(at: 3), 0)
+        XCTAssertEqual(SceneSampling.Lookup(clips: []).score(at: 3), 0)
+    }
+
+    /// Two clips with the same start offset (two cameras): each keeps its own scores at the same
+    /// offsets; the clip listed first answers inside both ranges, only the longer one past the shorter.
+    func testClipsSharingOffsetsKeepTheirOwnScores() {
+        let lookup = SceneSampling.Lookup(clips: [clip(0 ... 60, [(10, 0.5), (30, 0.4), (50, 0.9)]),
+                                                  clip(0 ... 40, [(10, 0.2), (30, 0.8)])])
+        XCTAssertEqual(lookup.score(at: 10), 0.5)
+        XCTAssertEqual(lookup.score(at: 30), 0.4)
+        XCTAssertEqual(lookup.score(at: 52), 0.9)
+        let reversed = SceneSampling.Lookup(clips: [clip(0 ... 40, [(10, 0.2), (30, 0.8)]),
+                                                    clip(0 ... 60, [(10, 0.5), (30, 0.4), (50, 0.9)])])
+        XCTAssertEqual(reversed.score(at: 30), 0.8)
+        XCTAssertEqual(reversed.score(at: 52), 0.9)
+    }
+
+    func testPassesReadEveryMiddleFrameFirstThenTheRestPerClip() {
+        let passes = SceneSampling.passes([[5, 15, 25, 35], [10, 30], [7]])
+        XCTAssertEqual(passes.count, 2)
+        XCTAssertEqual(passes[0].map(\.clip), [0, 1, 2])
+        XCTAssertEqual(passes[0].map(\.times), [[15], [10], [7]])
+        XCTAssertEqual(passes[1].map(\.clip), [0, 1])
+        XCTAssertEqual(passes[1].map(\.times), [[5, 25, 35], [30]])
+        XCTAssertEqual(SceneSampling.passes([[20]]).count, 1, "one frame per clip: one pass")
+        XCTAssertTrue(SceneSampling.passes([]).isEmpty)
     }
 
     func testNearestIndex() {

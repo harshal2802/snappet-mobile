@@ -28,45 +28,142 @@ final class SceneScorerTimingTests: XCTestCase {
         XCTAssertLessThan(run.sceneSeconds, SceneSampling.Budget.standard.seconds + 1.5,
                           "scene scoring of five 40 s clips took \(run.sceneSeconds) s")
 
-        let again = try await Self.pipeline(clips: clips, events: FeedbackLogFixture.synthetic(), scorer: run.scorer)
+        // The cache, without time limits: a loaded machine must not turn a partial first read into a
+        // "second reel decoded frames" failure.
+        let scorer = Self.scorer(clips, budget: .unlimited)
+        let first = try await Self.pipeline(clips: clips, events: FeedbackLogFixture.synthetic(), scorer: scorer)
+        let again = try await Self.pipeline(clips: clips, events: FeedbackLogFixture.synthetic(), scorer: scorer)
+        XCTAssertEqual(first.stats.framesDecoded, 30)
         XCTAssertEqual(again.stats.framesDecoded, 0, "the second reel of the same clips reads from the cache")
-        XCTAssertEqual(again.highlights, run.highlights)
+        XCTAssertEqual(again.stats.framesFromCache, 30)
+        XCTAssertEqual(again.highlights, first.highlights)
     }
 
     /// The tuning's effect survives the sampling: on the fixture clips the reel features the same clips
     /// as one frame a second (the old scorer) did, in full-length (session) and trimmed (week) reels.
+    /// No time limits here, so a busy machine cannot change the frames read.
     func testSampledScoresPickTheSameClipsAsEverySecond() async throws {
         let clips = try await Self.clips(count: 5, seconds: 40)
         let events = FeedbackLogFixture.synthetic()
+        let sampledScorer = Self.scorer(clips, budget: .unlimited)
         for trimmed in [false, true] {
             let dense = try await Self.pipeline(clips: clips, events: events, trimmed: trimmed,
                                                 scorer: Self.scorer(clips, budget: .everySecond))
-            let sampled = try await Self.pipeline(clips: clips, events: events, trimmed: trimmed)
+            let sampled = try await Self.pipeline(clips: clips, events: events, trimmed: trimmed, scorer: sampledScorer)
             print("PICKS trimmed=\(trimmed) everySecond=\(Self.describe(dense.highlights)) "
                   + "sampled=\(Self.describe(sampled.highlights))")
             XCTAssertEqual(Set(sampled.highlights.map(\.mediaItemId)), Set(dense.highlights.map(\.mediaItemId)),
                            "trimmed \(trimmed): \(Self.describe(sampled.highlights)) vs \(Self.describe(dense.highlights))")
         }
         // The scene term still moves the pick: with the tuning the session reel differs from without.
-        let tuned = try await Self.pipeline(clips: clips, events: events)
-        let untuned = try await Self.pipeline(clips: clips, events: [])
+        let tuned = try await Self.pipeline(clips: clips, events: events, scorer: sampledScorer)
+        let untuned = try await Self.pipeline(clips: clips, events: [], scorer: sampledScorer)
         XCTAssertNotEqual(Self.describe(tuned.highlights), Self.describe(untuned.highlights))
     }
 
-    /// A clip whose video never arrives (an asset that never resolves, a frame that never decodes) cannot
-    /// hold the reel: the scorer returns at its time limit with what it has.
-    func testAStuckClipReturnsAtTheTimeLimit() async throws {
+    /// One clip whose video never arrives (Photos never answers) neither holds the reel nor starves the
+    /// other clips: they are scored, the stuck clip is unavailable, and the next reel does not ask again.
+    func testOneStuckClipDoesNotStarveTheOthers() async throws {
+        let real = try await Self.clips(count: 3, seconds: 40, offset: 100)
+        let stuck = MediaItem(id: "stuck", kind: .video, startOffset: 0, duration: 40)
+        let calls = Counter()
+        let urls = Dictionary(uniqueKeysWithValues: real.map { ($0.media.id, $0.url) })
+        let scorer = SceneScorer(assetSource: { ids in
+            var out: [String: SceneScorer.Source] = [:]
+            for id in ids {
+                if id == "stuck" {
+                    out[id] = .init(version: nil, load: {
+                        calls.add()
+                        await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }   // never answers
+                        return nil
+                    })
+                } else if let url = urls[id] {
+                    out[id] = .init(version: nil, load: { AVURLAsset(url: url) })
+                }
+            }
+            return out
+        }, budget: .init(perClip: 6, total: 36, minSpacing: 1, seconds: 30, requestSeconds: 1))
+        let media = [stuck] + real.map(\.media)
+        let clock = ContinuousClock()
+
+        var start = clock.now
+        let first = await scorer.scene(for: media)
+        let firstTime = clock.now - start
+        XCTAssertNotNil(first.visualScore)
+        XCTAssertFalse(first.stats.hitTimeLimit, "the stuck clip's own limit ended it, not the reel's")
+        XCTAssertEqual(first.stats.framesRead, 18, "the three other clips: 6 frames each")
+        XCTAssertEqual(first.stats.requestsTimedOut, 1)
+        XCTAssertLessThan(firstTime, .seconds(20), "took \(firstTime)")
+
+        start = clock.now
+        let second = await scorer.scene(for: media)
+        XCTAssertLessThan(clock.now - start, .seconds(1), "the second reel waits on nothing")
+        XCTAssertEqual(second.stats.framesDecoded, 0)
+        XCTAssertEqual(second.stats.framesRead, 18)
+        XCTAssertGreaterThanOrEqual(second.stats.clipsUnavailable, 1)
+        XCTAssertEqual(calls.value, 1, "the stuck clip is not asked for again")
+    }
+
+    /// The whole read stops at the reel's limit even when every request ignores it.
+    func testAStuckReelReturnsAtTheTimeLimit() async throws {
         let clip = MediaItem(id: "stuck", kind: .video, startOffset: 0, duration: 40)
-        let scorer = SceneScorer(assetSource: { _ in
-            try? await Task.sleep(for: .seconds(60))
-            return nil
-        }, budget: .init(perClip: 6, total: 36, minSpacing: 1, seconds: 0.5))
+        let scorer = SceneScorer(assetSource: { ids in
+            Dictionary(uniqueKeysWithValues: ids.map { ($0, SceneScorer.Source(version: nil, load: {
+                await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+                return nil
+            })) })
+        }, budget: .init(perClip: 6, total: 36, minSpacing: 1, seconds: 0.5, requestSeconds: 30))
         let clock = ContinuousClock()
         let start = clock.now
-        let score = await scorer.visualScore(for: [clip])
-        XCTAssertNil(score)
+        let scene = await scorer.scene(for: [clip])
+        XCTAssertNil(scene.visualScore)
         XCTAssertLessThan(clock.now - start, .seconds(3))
-        XCTAssertTrue(scorer.lastStats.hitTimeLimit)
+        XCTAssertTrue(scene.stats.hitTimeLimit)
+    }
+
+    /// A frame that fails to decode is tried once more on a later reel, then left alone.
+    func testAFailedFrameIsRetriedOnce() async throws {
+        let bad = try Self.notAVideo("scene-not-a-video-1.mov")
+        let clip = MediaItem(id: "bad", kind: .video, startOffset: 0, duration: 4)
+        let scorer = SceneScorer(assetSource: { ids in
+            Dictionary(uniqueKeysWithValues: ids.map { ($0, SceneScorer.Source(version: nil, load: { AVURLAsset(url: bad) })) })
+        }, budget: .unlimited)
+        let first = await scorer.scene(for: [clip])
+        let second = await scorer.scene(for: [clip])
+        let third = await scorer.scene(for: [clip])
+        XCTAssertEqual(first.stats.framesFailed, 5, "a 4 s clip: 5 frames, none decodes")
+        XCTAssertEqual(second.stats.framesFailed, 5, "tried once more")
+        XCTAssertEqual(third.stats.framesFailed, 0, "then left alone")
+        XCTAssertNil(third.visualScore)
+    }
+
+    /// Over the cache's limit, the least recently used clip OUTSIDE the current reel goes; the current
+    /// reel's clips stay even when the reel alone is over the limit.
+    func testTheCacheEvictsOutsideTheCurrentReel() async throws {
+        let bad = try Self.notAVideo("scene-not-a-video-2.mov")
+        let scorer = SceneScorer(assetSource: { ids in
+            Dictionary(uniqueKeysWithValues: ids.map { ($0, SceneScorer.Source(version: nil, load: { AVURLAsset(url: bad) })) })
+        }, budget: .unlimited, maxCachedClips: 2)
+        func clips(_ ids: [String]) -> [MediaItem] {
+            ids.enumerated().map { MediaItem(id: $1, kind: .video, startOffset: Double($0) * 10, duration: 2) }
+        }
+        _ = await scorer.scene(for: clips(["a", "b", "c"]))
+        XCTAssertEqual(scorer.cachedClipCount, 3, "nothing of the current reel is evicted mid-reel")
+        _ = await scorer.scene(for: clips(["d"]))
+        XCTAssertEqual(scorer.cachedClipCount, 3, "one old clip made room for d")
+    }
+
+    private static func notAVideo(_ name: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try Data("not a video".utf8).write(to: url)
+        return url
+    }
+
+    final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func add() { lock.withLock { n += 1 } }
+        var value: Int { lock.withLock { n } }
     }
 
     // MARK: - Measuring (opt-in)
@@ -114,8 +211,10 @@ final class SceneScorerTimingTests: XCTestCase {
 
     static func scorer(_ clips: [Clip], budget: SceneSampling.Budget = .standard) -> SceneScorer {
         let urls = Dictionary(uniqueKeysWithValues: clips.map { ($0.media.id, $0.url) })
-        return SceneScorer(assetSource: { id in
-            urls[id].map { SceneScorer.Source(asset: AVURLAsset(url: $0), version: nil) }
+        return SceneScorer(assetSource: { ids in
+            var out: [String: SceneScorer.Source] = [:]
+            for id in ids { if let url = urls[id] { out[id] = .init(version: nil, load: { AVURLAsset(url: url) }) } }
+            return out
         }, budget: budget)
     }
 
@@ -145,9 +244,10 @@ final class SceneScorerTimingTests: XCTestCase {
         var stats = SceneScorer.Stats()
         if tuning != nil {
             // As `AppModel.sceneSelector(for:)` does.
-            if let score = await scorer.visualScore(for: media) { scene = SceneHighlightSelector(visualScore: score) }
-            stats = scorer.lastStats
-            frames = stats.framesDecoded + stats.framesFromCache
+            let result = await scorer.scene(for: media)
+            if let score = result.visualScore { scene = SceneHighlightSelector(visualScore: score) }
+            stats = result.stats
+            frames = stats.framesRead
         }
         let sceneTime = seconds(clock.now - t)
 
