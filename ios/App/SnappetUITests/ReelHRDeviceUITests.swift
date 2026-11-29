@@ -83,6 +83,10 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
     /// rate is under none. Returns the preview's stretches.
     private func checkPreview(_ what: String, expectClips: [String], noHR: [String]) throws -> [Run] {
         let report = try reelReport()
+        print("REEL-DEVICE \(what) placements: " + report.placements.map { String(format: "%.2f+%.2f", $0.startSec, $0.durationSec) }.joined(separator: ", "))
+        print("REEL-DEVICE \(what) runs: " + report.previewRuns.map { r in
+            String(format: "%.2f–%.2f (%d samples, %.1f → %.1f)", r.start, r.end, r.samples.count,
+                   r.samples.first?[1] ?? 0, r.samples.last?[1] ?? 0) }.joined(separator: "; "))
         let byID = Dictionary(uniqueKeysWithValues: clips.compactMap { c in seededIDs[c.key].map { ($0, c) } })
         var placed: [Placed] = []
         for p in report.placements {
@@ -99,17 +103,24 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
             if let capture = p.clip.capture {
                 XCTAssertEqual(covering.count, 1, "\(what): one scorebug over \(p.clip.name), found \(covering.count)")
                 guard let run = covering.first else { continue }
-                let first = try bpm(in: run.samples, at: p.start - run.start)
-                let last = try bpm(in: run.samples, at: p.start + p.duration - run.start)
-                let want0 = ramp(capture(p.startWithin)), want1 = ramp(capture(p.endWithin))
-                lines.append(String(format: "%@ at %.2f–%.2f s (media %.2f–%.2f): %.2f → %.2f bpm, ramp %.2f → %.2f",
-                                    p.clip.name, p.start, p.start + p.duration, p.startWithin, p.endWithin,
-                                    first, last, want0, want1))
+                // 0.05 s inside the clip: at a cut, one run holds the outgoing clip's last reading and the
+                // incoming clip's first at the same instant.
+                let inset = 0.05
+                let first = try bpm(in: run.samples, at: p.start + inset - run.start)
+                let last = try bpm(in: run.samples, at: p.start + p.duration - inset - run.start)
+                let want0 = ramp(capture(p.startWithin + inset)), want1 = ramp(capture(p.endWithin - inset))
+                let line = String(format: "%@ at %.2f–%.2f s (media %.2f–%.2f): %.2f → %.2f bpm, ramp %.2f → %.2f",
+                                  p.clip.name, p.start, p.start + p.duration, p.startWithin, p.endWithin,
+                                  first, last, want0, want1)
+                lines.append(line)
+                print("REEL-DEVICE \(what): \(line)")
                 XCTAssertEqual(first, want0, accuracy: 0.6, "\(what): \(p.clip.name) starts on its own reading")
                 XCTAssertEqual(last, want1, accuracy: 0.6, "\(what): \(p.clip.name) ends on its own reading")
             } else {
-                lines.append(String(format: "%@ at %.2f–%.2f s: %d scorebug(s) over it",
-                                    p.clip.name, p.start, p.start + p.duration, covering.count))
+                let line = String(format: "%@ at %.2f–%.2f s: %d scorebug(s) over it",
+                                  p.clip.name, p.start, p.start + p.duration, covering.count)
+                lines.append(line)
+                print("REEL-DEVICE \(what): \(line)")
                 XCTAssertTrue(covering.isEmpty, "\(what): no scorebug over \(p.clip.name)")
             }
         }

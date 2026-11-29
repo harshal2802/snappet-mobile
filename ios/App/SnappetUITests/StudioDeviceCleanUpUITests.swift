@@ -16,6 +16,7 @@ final class StudioDeviceCleanUpUITests: DeviceStepTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestSeedStudioDevicePhotos", "-uiTestStudioDeviceCleanup"]
         app.launchOnTestStore()
+        stepApp = app   // every step checks Snappet is in front before it acts (prompt 319)
         launched(screen: "Home")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let marker = app.descendants(matching: .any).matching(identifier: "studioDevice.seed")

@@ -13816,3 +13816,13 @@ burned. The device test checks each placed clip's first and last reading against
 capture times, that a clip without heart rate has no stretch over it, and that the export burned the
 same stretches as the preview. The exported file is copied to the app's temporary folder so its frames
 can still be looked at on the Mac.
+
+## 2026-11-28 — A device test never acts or photographs while another app is in front (prompt 319)
+
+On the second device pass a notification banner took a test's tap and opened the person's mail. Every
+`DeviceStepTestCase.step` now first waits out a notification banner, then requires the app under test
+(`stepApp`) to be in front; otherwise the test stops with "another app came to the front" instead of
+tapping. A screenshot is taken only while Snappet is in front, and never of the system share sheet
+(it lists the person's contacts): such a step is kept as a text note, and the report shows "screenshot
+removed". Screen recordings are deleted from the exported attachments. Device runs are made with
+Do Not Disturb on and Wi-Fi off.

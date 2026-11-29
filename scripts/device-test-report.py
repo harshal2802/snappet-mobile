@@ -108,16 +108,20 @@ def collect(folders, shots_dir):
             t = tests.setdefault(key, {"steps": [], "extra": [], "result": None, "messages": [], "run": folder})
             for a in entry.get("attachments", []):
                 file_name = a.get("exportedFileName")
-                if not file_name or not file_name.lower().endswith((".png", ".jpg", ".jpeg", ".heic")):
+                if not file_name:
+                    continue
+                human = a.get("suggestedHumanReadableName", file_name)
+                base = clean_name(re.sub(r"\.txt$", "", human))
+                m = STEP_NAME.match(base)
+                is_image = file_name.lower().endswith((".png", ".jpg", ".jpeg", ".heic"))
+                # A step recorded as text: its screenshot was not taken (another app, the share sheet).
+                if not is_image and not (m and file_name.lower().endswith(".txt")):
                     continue
                 src = os.path.join(folder, file_name)
                 if not os.path.exists(src):
                     continue
-                human = a.get("suggestedHumanReadableName", file_name)
-                base = clean_name(human)
-                m = STEP_NAME.match(base)
                 stem = re.sub(r"[^A-Za-z0-9]+", "-", f"{key}-{len(t['steps']) + len(t['extra'])}")[:80]
-                image = convert(src, shots_dir, stem)
+                image = convert(src, shots_dir, stem) if is_image else None
                 record = {"image": image, "time": a.get("timestamp", 0),
                           "failure": bool(a.get("isAssociatedWithFailure"))}
                 if m:
@@ -160,6 +164,7 @@ section{border-top:2px solid var(--line);margin-top:36px;padding-top:18px}
 .arrow{width:120px;padding:0 6px;font-size:11px;color:var(--muted);text-align:center}
 .arrow::after{content:"→";display:block;font-size:22px;color:var(--accent);line-height:1}
 .arrow.bad{color:var(--bad)}
+.noshot{aspect-ratio:9/19.5;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px;border-radius:6px;border:1px dashed var(--line);color:var(--muted);font-size:11px}
 #lb{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;z-index:9;cursor:zoom-out}
 #lb img{max-width:96vw;max-height:94vh}#lb.on{display:flex}
 @media (max-width:600px){.card{width:44vw}.arrow{width:100%;}.arrow::after{content:"↓"}}
@@ -238,9 +243,10 @@ def strip(steps):
         num = "" if s["n"] is None else f'{s["n"]:02d}'
         screen = s["screen"] or s["action"]
         note = f'<div class="fail" style="font-size:11px">{html.escape(s["action"])}</div>' if bad else ""
+        picture = (f'<img loading="lazy" src="shots/{html.escape(s["image"])}" alt="Step {num}: {html.escape(screen)}">'
+                   if s["image"] else '<div class="noshot">screenshot removed: showed another app or the share sheet</div>')
         parts.append(f'<div class="card{" bad" if bad else ""}"><span class="n">{num}</span>'
-                     f'<div class="s">{html.escape(screen)}</div>'
-                     f'<img loading="lazy" src="shots/{html.escape(s["image"])}" alt="Step {num}: {html.escape(screen)}">{note}</div>')
+                     f'<div class="s">{html.escape(screen)}</div>{picture}{note}</div>')
     parts.append("</div>")
     return "".join(parts)
 

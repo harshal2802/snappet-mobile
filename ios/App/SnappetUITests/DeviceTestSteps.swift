@@ -38,6 +38,7 @@ class DeviceStepTestCase: XCTestCase {
     func step(_ action: String, screen: String, until: XCUIElement? = nil, timeout: TimeInterval = 10,
               file: StaticString = #filePath, line: UInt = #line, _ body: () throws -> Void = {}) rethrows {
         if !stepsStarted { launched(screen: currentScreen) }
+        guard frontIsSnappet(before: action, file: file, line: line) else { return }
         try body()
         if let until, !until.waitForExistence(timeout: timeout) {
             XCTFail("after \"\(action)\": \(until) did not appear", file: file, line: line)
@@ -45,6 +46,32 @@ class DeviceStepTestCase: XCTestCase {
         stepNumber += 1
         shoot(action: action, screen: screen)
     }
+
+    /// The app under test. Set it once launched: every step then checks, before its action, that this
+    /// app is in front, so a tap can never land in another app (prompt 319: a stray notification banner
+    /// once took a tap and opened the person's mail).
+    var stepApp: XCUIApplication?
+
+    /// Waits out a notification banner (it could take the tap), then requires `stepApp` to be in front.
+    /// A system alert over Snappet leaves Snappet in front, so the prompts a test answers pass. On
+    /// failure the test stops with "another app came to the front", and no screenshot is taken.
+    private func frontIsSnappet(before action: String, file: StaticString, line: UInt) -> Bool {
+        guard let stepApp else { return true }
+        let banner = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            .otherElements.matching(identifier: "NotificationShortLookView").firstMatch
+        let bannerDeadline = Date().addingTimeInterval(12)
+        while banner.exists, Date() < bannerDeadline { usleep(500_000) }
+        guard stepApp.state == .runningForeground else {
+            frontLost = true
+            XCTFail("another app came to the front before \"\(action)\"; stopped instead of tapping",
+                    file: file, line: line)
+            return false
+        }
+        return true
+    }
+
+    /// True once another app was found in front: no more screenshots (they would show that app).
+    private(set) var frontLost = false
 
     /// A screenshot without an action of the test's own (a wait that ended, a system prompt).
     func observed(_ what: String, screen: String) {
@@ -59,6 +86,22 @@ class DeviceStepTestCase: XCTestCase {
         let clean = { (s: String) in
             s.replacingOccurrences(of: "|", with: "/").replacingOccurrences(of: "\n", with: " ")
                 .replacingOccurrences(of: ": ", with: " — ").replacingOccurrences(of: ":", with: "-")
+        }
+        // Never photograph another app (prompt 319): the step is still recorded, as text.
+        // The system share sheet lists the person's contacts: not photographed either.
+        if screen == "Share sheet" {
+            let note = XCTAttachment(string: "screenshot not taken: the share sheet shows the person's contacts")
+            note.name = "\(stepTestName)|\(String(format: "%02d", stepNumber))|\(clean(action))|Share sheet (not photographed)"
+            note.lifetime = .keepAlways
+            add(note)
+            return
+        }
+        if frontLost || (stepApp.map { $0.state != .runningForeground } ?? false) {
+            let note = XCTAttachment(string: "screenshot not taken: another app was in front")
+            note.name = "\(stepTestName)|\(String(format: "%02d", stepNumber))|\(clean(action))|screenshot removed — another app in front"
+            note.lifetime = .keepAlways
+            add(note)
+            return
         }
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         a.name = "\(stepTestName)|\(String(format: "%02d", stepNumber))|\(clean(action))|\(clean(screen))"

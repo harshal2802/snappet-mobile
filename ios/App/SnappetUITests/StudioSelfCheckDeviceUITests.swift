@@ -27,6 +27,7 @@ final class StudioSelfCheckDeviceUITests: DeviceStepTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-uiTestSeedRoutineHistory"]
         app.launchOnTestStore()
+        stepApp = app   // every step checks Snappet is in front before it acts (prompt 319)
         launched(screen: "Home")
         let hatch = app.buttons["buddy.hatch"]
         step("Tap the Home tab", screen: "Home", until: hatch, timeout: 8) { app.tabBars.buttons["Home"].tap() }

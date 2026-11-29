@@ -87,63 +87,67 @@ inherit from a `…TestCase` base of the UI tests, and treats such a base as a s
 
 ## The phone list, item by item
 
-Run on MrRobot (iPhone 13 Pro Max, iOS 27.2.1), Airplane Mode, 2026-11-26/27, one class per run,
-from this branch on `studio-v2` 76b47cb8 (307, 308, 321) and prompt 320 d1e6ce89. The run was stopped
-early by the safety rule (see "Found" 3); the overlay recapture (item 1) was not run.
+Two passes on MrRobot (iPhone 13 Pro Max, iOS 27.2.1), one class per `xcodebuild` run. Pass 1
+(2026-11-26/27, Airplane Mode) found the bugs in "Found" and was stopped by the safety rule. Pass 2
+(2026-11-28, Airplane Mode, Wi-Fi off, Do Not Disturb) ran on `studio-v2` `82b6c5f2` (307, 308, 320,
+321, 322) with this branch's tests. The report of each pass, with a screenshot after every action,
+is outside the repo (`~/SnappetPhoneBackups/device-test-reports/2026-11-28-studio-319/`).
 
 | # | Check | How | Result on the phone |
 |---|---|---|---|
-| 1 | Overlay reference capture | `StudioSelfCheckDeviceUITests.testCaptureOverlayReference` | not run (pass stopped) |
-| 2 | Self-check with the 20 s export, twice | `testCheckTwiceWithTheTimedExport` | test passes; check: 10 pass, 5 fail, 6 skipped, both runs. Every failure is the region-mean limit only (8.2–15.7 against 8 export / 10 preview; no pixel over its limit); the edges sit on the same columns as the golden images, the phone's are slightly sharper. Tolerance, not a real difference. Timed export 6.00 s / 5.52 s (3.3× / 3.6× real time), peak 253.4 / 255.2 MB (52.8 / 57.7 MB above the baseline): not slower, about the same memory |
+| 1 | Overlay reference capture | `StudioSelfCheckDeviceUITests.testCaptureOverlayReference` (pass 2, last) | pass: 12 files; every PNG looked at; committed as the reference (star and orange flame leaning left; "Second go" falls to the right; f021 still shows two tiles, as expected until prompt 311) |
+| 2 | Self-check with the 20 s export, twice | `testCheckTwiceWithTheTimedExport` (pass 1) | test passes; check: 10 pass, 5 fail, 6 skipped, both runs. Every failure is the region-mean limit only (8.2–15.7 against 8 export / 10 preview; no pixel over its limit); the edges sit on the same columns as the golden images, the phone's are slightly sharper. Tolerance, not a real difference. Timed export 6.00 s / 5.52 s (3.3× / 3.6× real time), peak 253.4 / 255.2 MB: not slower, about the same memory |
 | 3 | Brightness of an unedited export | the self-check's pass-through scenes | cut and trim-speed pass; export brightness 15–16, region mean ≈ 7 |
 | 4 | HDR preview vs export | user's eyes | not automated |
-| 5 | Text / climb tag / HR tile in an export | item 1's frames | not run |
-| 6 | Dissolve | the self-check's dissolve scene | passes (region mean 5.5); the tile frames wait for item 1 |
-| 7 | Save to original after a 10 s trim | `testPhotosRoundTripsOnTestOwnedClips` | **app crashes on "Save to original"** (Found 1); the trim (3.0 s and ≈ 10 s) works |
-| 8 | Other clips keep their edits | same test | blocked by Found 1 |
-| 9 | Replace original stays baked | same test | blocked by Found 1 (same code) |
-| 10 | Revert in Photos is noticed | same test | blocked by Found 1 |
+| 5 | Text / climb tag / HR tile in an export | item 1's frames | text, climb tag ("Pinch Me · V5 · 40°") and tile ("152 BPM", chart) are in the exported frames |
+| 6 | Dissolve | item 1's transition frames, the self-check's dissolve | one tile at frames 10 and 35; two at f021 only (the handover frame, the known Core Animation case); the dissolve scene passes (region mean 5.5) |
+| 7 | Save to original after a 10 s trim | `testPhotosRoundTripsOnTestOwnedClips` (pass 2) | pass: trim 10.000 s, saved, row baked with a map, clip 30.000 s; tile added after: 95.00 bpm at t = 0 (ramp at 70 s, exact), 97.00 at 4 s; the export got the window 92.5 → 125.0 bpm (5 s lead-in, 30 s tail) |
+| 8 | Other clips keep their edits | same test | pass: the sibling's 3.0 s trim is unchanged after the save |
+| 9 | Replace original stays baked | same test | pass: the clip points at the new video (38 s, offset 202, baked, map); reopened, still baked; the live tile stands down over the burned one |
+| 10 | Revert in Photos is noticed | same test | pass: "This clip was reverted in Photos. Check it and save again.", nothing saved, baked flag and map cleared, the video 40 s again; the second save works and reads 95.00 bpm at its start (iOS did not ask before the revert of an asset the app made) |
 | 11 | iCloud download panel | needs an iCloud-only clip | not automated |
-| 12 | Export progress + cancel | `testExportCancelAndScrubbing` (240 s clip at 4K) | pass: progress shown, Cancel unlocks the editor, Export on again, no alert |
+| 12 | Export progress + cancel | `testExportCancelAndScrubbing` (pass 1, 240 s clip at 4K) | pass: progress shown, Cancel unlocks the editor, Export on again, no alert |
 | 13 | Scrub from the clip strip and the ruler | same test | clip strip: 0 → 3.000 s, settles; lane under the clip: 3 → 6.000 s; **ruler: does not move the playhead** (Found 4) |
-| 14 | Reel scorebug per clip, preview and export | `ReelHRDeviceUITests` | blocked: the reel stays on "Building your reel…" over 7 minutes (Found 2) |
-| 15 | Month reel with a no-band day | same test | blocked by Found 2 |
-| 16 | Reel with a 2× baked clip | same test | blocked by Found 2 |
-| 17 | Feed Animate with and without HR | — | not automated (saves into Photos outside the seed's record) |
-| 18 | Clip two minutes after the band stopped | same test | blocked by Found 2 |
-| 19–22 | 309's surfaces, existing suites | `ClipsFeedUITests` 14/15, `FeedHRCardUITests` 1/1, `ActivityProgressUITests` 5/6, `LiveWorkoutStudioWalkthroughTests` 0/1, `StudioHRTimingUITests` 0/1 | the failures are the seeds' made-up clip identifiers on a phone ("This clip can't be found"; the 306 seed's video is now reported available on a phone, not yet re-run); not retried because the pass was stopped |
+| 14 | Reel scorebug per clip, preview and export | `ReelHRDeviceUITests` (pass 2) | pass: one stretch 0–80 s; +60 clip 90.03 → 109.97, +200 clip 160.02 → 179.97 (each its own ramp) across the cut; the export burned the same stretch. In the exported file the number lags the cut (Found 6) |
+| 15 | Month reel with a no-band day | same test | not exercised: the month reel did not pick the no-band day's clip (its 6 placements are from the two days with heart rate) |
+| 16 | Reel with a 2× baked clip | same test | pass: 98.05 → 107.95 bpm over 10 s (1 bpm a second, twice the ramp), as the map says |
+| 17 | Feed Animate with and without HR | — | not automated (it saves into Photos outside the seed's record) |
+| 18 | Clip two minutes after the band stopped | same test | pass: no scorebug over it (80–120 s of the session reel) |
+| 19–22 | 309's surfaces, existing suites | `StudioHRTimingUITests` (pass 2), `ClipsFeedUITests` 14/15, `FeedHRCardUITests` 1/1, `ActivityProgressUITests` 5/6 (pass 1) | HR timing passes on the phone, exact (A 90/92/94, B 170/172/174, C 120/124/128). The two failures repeat in pass 2 and come from the simulator-only set-up (no Photos access; made-up clip identifiers): they now skip on a phone with their reason, as does `LiveWorkoutStudioWalkthroughTests` |
 
 ## Found
 
-1. **"Save to original" crashes the app on a phone, every time** (and "Replace original" has the same
-   code). Crash: `EXC_BREAKPOINT` in `swift_task_checkIsolated` ← `closure #2 in
-   ClipBakeService.saveToOriginal` ← `PHPhotoLibrary _performCancellableChanges` on Photos' own queue.
-   `ClipBakeService` and `ClipBaking` are `@MainActor` (since prompt 117), so the `performChanges` blocks
-   are main-actor closures that Photos runs off the main thread, and Swift 6 traps. Repro: Studio → a
-   clip → trim → Export → "Save to original · revertible". Not fixed here. The test hooks of this prompt
-   had the same fault and now make their Photos changes in nonisolated functions.
-2. **A highlight reel never finishes building on the phone** with the seeded sessions (three or five
-   40 s 540×960 test videos): "Building your reel…" for over 7 minutes, twice. The likely place is the
-   Vision scene scoring (`SceneScorer`, one frame a second with three Vision requests), which runs only
-   when feedback tuning exists, and on a test launch that tuning is read from the person's own feedback
-   file (3).
-3. **A test launch writes the person's highlight feedback file.** `FeedbackStore` appends to
-   `Library/Application Support/highlight-feedback.jsonl` in the app's own container on every launch,
-   test launches included; prompt 320's gate does not cover it. This pass added 8 "shown" rows (4 from
-   `ClipsFeedUITests`' month reel at 00:13:55, 4 from `ActivityProgressUITests`' progress reel at
-   00:21:11). The device pass was stopped here.
+1. **"Save to original" and "Replace original" crashed the app on a phone, every time** (pass 1).
+   `ClipBakeService` is `@MainActor`, so its `performChanges` blocks were main-actor closures that
+   Photos ran on its own queue, and Swift 6 trapped. Fixed by prompt 322; pass 2 passes items 7–10.
+2. **A highlight reel never finished building** (pass 1, over 7 minutes twice): the Vision scene
+   scoring ran because a test launch read the person's own feedback file. With prompt 320's scratch
+   feedback log the reel builds at once (pass 2: 0 s).
+3. **A test launch wrote the person's highlight feedback file** (pass 1: 8 "shown" rows). Prompt 320
+   now keeps it in scratch on a test launch; pass 2 left the file unchanged (298 lines, same hash).
 4. **A drag that starts in the timeline's ruler does not scrub**, on the phone too (306 saw it on the
    simulator). A drag on the clip strip or under it does.
 5. **The leading trim handle is under the playhead line** when the playhead is at the clip's start: a
-   touch in the middle of the handle scrubs instead of trimming (the test drags from the handle's left
-   part).
+   touch in the middle of the handle scrubs instead of trimming.
+6. **In an exported reel the number lags a cut** between clips at different efforts: 109 at 40.5 s,
+   inside the +200 s clip where the reading is 160.25, and 160 from 40.9 s (109 at 39.5, 162 at 45,
+   170 at 60 are right). The chart's marker is on time. Up to about 0.9 s.
+7. **After a revert is noticed, the start trim made on the baked video stays on the restored one**
+   (5 s off a 40 s original, where it was made against a video that started 10 s later). Not
+   asserted; a question for the editor's revert handling.
+8. **A notification banner can take a test's tap** (pass 2: one opened the person's mail). Every
+   step now waits out a banner, stops the test if Snappet is not in front, and takes no screenshot
+   of another app or of the share sheet.
 
-The phone's settings (both domains) and `cloudBackup.lastManifest` were unchanged after the pass; the
-real store differed only in its history tables and one usage row from the person using the app at
-23:32 (no test was running then). Every test video was deleted (Recently Deleted).
+Pass 2's real data: identical before and after (49 tables, 37,987 rows including the history
+tables; both settings domains; `cloudBackup.lastManifest`; `highlight-feedback.jsonl` 298 lines,
+same hash); the settings restore ran after every class; every test video was deleted (one left by a
+"Replace original" was deleted by `StudioDeviceCleanUpUITests`).
 
 ## Still for the user's eyes
 
 - HDR: the preview of a real HDR clip next to its exported file (item 4).
 - The iCloud download panel on an iCloud-only clip (item 11).
 - How real footage looks after an export, and scroll feel.
+- Feed Animate with and without heart rate (item 17), and the no-band day in a weekly/month reel
+  (item 15), which the reel did not pick on its own.

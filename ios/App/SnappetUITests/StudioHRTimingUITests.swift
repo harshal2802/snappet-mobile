@@ -26,6 +26,7 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-uiTestSeedStudioHRTiming"]
         app.launchOnTestStore()
+        stepApp = app   // every step checks Snappet is in front before it acts (prompt 319)
         launched(screen: "Home")   // a screenshot after every action (prompt 319)
     }
 

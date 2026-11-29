@@ -381,9 +381,9 @@ enum StudioDevicePhotosSeed {
 
     /// The fallback clean-up launch (`-uiTestStudioDeviceCleanup`), for a run that ended before
     /// `deleteTestAssetsNow`. A new launch owns nothing, so this is stricter than the owned list: it
-    /// deletes only recorded assets whose creation date is inside the seed's 2001 session (the seed
-    /// set that date). A recorded asset with any other date (the new video of a "Replace original")
-    /// is left in Photos and named in the result.
+    /// deletes only recorded assets whose creation date is inside the seed's 2001 sessions (the seed
+    /// set that date), and the new video of a recorded "Replace original" if it was made in the last
+    /// day. Any other recorded asset is left in Photos and named in the result.
     private static func deleteLeftoverAssets() async throws -> String {
         try requireAccess()
         let ids = ownedIdentifiers()
@@ -394,6 +394,10 @@ enum StudioDevicePhotosSeed {
         var left: [String] = []
         found.enumerateObjects { asset, _, _ in
             if let date = asset.creationDate, window.contains(date) {
+                seeded.append(asset)
+            } else if let date = asset.creationDate, date > Date().addingTimeInterval(-86_400) {
+                // Recorded, so made by this seed or by a "Replace original" on a seeded launch
+                // (`createdByBake`), and made in the last day.
                 seeded.append(asset)
             } else {
                 left.append(asset.localIdentifier)
@@ -487,7 +491,6 @@ struct StudioDevicePhotosSeedMarker: View {
                     .accessibilityIdentifier("studioDevice.seed")
                     .accessibilityLabel(status.word)
                     .accessibilityValue(status.assets)
-                if !StudioDevicePhotosSeed.isCleanup { StudioDevicePhotosDeleteButton() }
             }
         }
     }

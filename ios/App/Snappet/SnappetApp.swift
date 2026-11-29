@@ -258,6 +258,12 @@ struct SnappetApp: App {
             #if DEBUG
             // Prompt 319, seed launches only; in the status-bar strip, clear of the navigation bars' buttons.
             .overlay(alignment: .topTrailing) { StudioDevicePhotosSeedMarker().ignoresSafeArea() }
+            // Its delete button, in the bottom-right corner (the status-bar strip takes no taps).
+            .overlay(alignment: .bottomTrailing) {
+                if StudioDevicePhotosSeed.isActive, !StudioDevicePhotosSeed.isCleanup {
+                    StudioDevicePhotosDeleteButton().ignoresSafeArea()
+                }
+            }
             #endif
         }
         .modelContainer(container)

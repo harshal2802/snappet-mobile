@@ -183,7 +183,12 @@ final class ActivityProgressUITests: XCTestCase {
         snap("10-reel")
     }
 
-    func testEffortCardAndGhostCompare() {
+    func testEffortCardAndGhostCompare() throws {
+        // The seeded clips have made-up Photos identifiers: on a phone they have no posters and
+        // Compare has no clip it can open (prompt 319). Simulator only.
+        if TestStoreGuard.isRealDevice {
+            throw XCTSkip("the seeded clips are not in this phone's Photos, so Compare has nothing to open (prompt 319)")
+        }
         openGymTracker()
         // Strength: the bench dashboard reads HR at the repeated load.
         app.segmentedControls.buttons["History"].tap()

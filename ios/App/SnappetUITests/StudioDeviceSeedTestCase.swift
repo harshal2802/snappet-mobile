@@ -33,6 +33,7 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-uiTestSeedStudioDevicePhotos"] + extraArguments
         app.launchOnTestStore()
+        stepApp = app   // every step checks Snappet is in front before it acts (prompt 319)
         launchedOnTestStore = true
         launched(screen: "Home")
         let seed = any("studioDevice.seed")
