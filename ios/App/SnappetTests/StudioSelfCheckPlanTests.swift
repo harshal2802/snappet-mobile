@@ -140,15 +140,12 @@ final class StudioSelfCheckPlanTests: XCTestCase {
                        StudioGoldenTolerance(luma: 10, chroma: 8, maxFraction: 0.002, maxCellFraction: 0.06, mean: 3))
         XCTAssertEqual(StudioSelfCheck.tolerance(for: .preview, on: .simulator),
                        StudioGoldenTolerance(luma: 24, chroma: 22, maxFraction: 0.005, maxCellFraction: 0.10, mean: 6))
-        XCTAssertNil(StudioSelfCheck.tolerance(for: .export, on: .simulator).edgeMean, "one region-mean limit")
-        XCTAssertNil(StudioSelfCheck.tolerance(for: .preview, on: .simulator).edgeMean)
         XCTAssertEqual(StudioSelfCheck.tolerance(for: .export, on: .device),
                        StudioGoldenTolerance(luma: 39, chroma: 22, maxFraction: 0.005, maxCellFraction: 0.05,
                                              mean: 6, edgeMean: 20, brightnessMean: 4))
         XCTAssertEqual(StudioSelfCheck.tolerance(for: .preview, on: .device),
                        StudioGoldenTolerance(luma: 39, chroma: 24, maxFraction: 0.005, maxCellFraction: 0.05,
                                              mean: 6, edgeMean: 20, brightnessMean: 4))
-        XCTAssertNil(StudioSelfCheck.tolerance(for: .export, on: .simulator).brightnessMean)
     }
 
     /// The phone's limits sit above the largest values measured on it (three runs, every scene;
@@ -198,6 +195,25 @@ final class StudioSelfCheckPlanTests: XCTestCase {
         }
     }
 
+    /// A known gap, pinned so it stays visible (prompt 327 review). The red (200, 60, 60) and
+    /// blue (60, 90, 200) quarters meet at y = 160 with almost the same brightness (89.7 and
+    /// 91.6). Moving that edge down one pixel changes colour only, along an edge, which is what
+    /// the phone itself does, so it passes at the phone's limits. The simulator's catch it.
+    func testAOnePixelShiftOfAnEdgeOfSimilarBrightnessPassesOnAPhoneOnly() {
+        let golden = StudioGoldenPattern.frame(.portraitA, index: 17)
+        var shifted = golden
+        shifted.fill(x: 0, y: 160, width: 90, height: 1, r: 200, g: 60, b: 60)
+        for path in StudioSelfCheck.RenderPath.allCases {
+            let phone = StudioGoldenCompare.compare(actual: shifted, golden: golden,
+                                                    tolerance: StudioSelfCheck.tolerance(for: path, on: .device))
+            XCTAssertTrue(phone.passed, "\(path): \(phone.summary)")
+            XCTAssertLessThan(phone.maxBrightnessMean, 1, "the brightness hardly moves")
+            let simulator = StudioGoldenCompare.compare(actual: shifted, golden: golden,
+                                                        tolerance: StudioSelfCheck.tolerance(for: path, on: .simulator))
+            XCTAssertFalse(simulator.passed, "\(path): \(simulator.summary)")
+        }
+    }
+
     /// What the phone does at a colour edge, made by hand: a band 4 pixels wide along the edge
     /// between the red and the green quarter, its colour moved (red +60, green −18) and its
     /// brightness kept — a region's mean is 15 off there, as measured on the phone. The phone's
@@ -210,8 +226,8 @@ final class StudioSelfCheckPlanTests: XCTestCase {
             for y in 0 ..< 140 {
                 for column in x ..< x + 4 {
                     let i = (y * 180 + column) * 4
-                    image.rgba[i] += 60
-                    image.rgba[i + 1] -= 18
+                    image.rgba[i] = UInt8(min(255, Int(image.rgba[i]) + 60))
+                    image.rgba[i + 1] = UInt8(max(0, Int(image.rgba[i + 1]) - 18))
                 }
             }
             return image

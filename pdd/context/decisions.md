@@ -13873,3 +13873,16 @@ a phone's flat squares are already up to 4.0 off. The simulator preview has the 
 A colour-only band 4 pixels wide along an edge (red +60, green −18, region mean 15, brightness
 unchanged) passes at the phone's tolerance and fails at the simulator's. The same band in a
 flat part of the picture fails at the phone's. A unit test checks both.
+
+**Where the phone limits stop (found in review).** These pass at the phone's limits and fail
+at the simulator's:
+- A 1-pixel shift of an edge between two colours of similar brightness, for example portraitA's
+  red and blue quarters at y = 160 (brightness 89.7 and 91.6). It changes only colour, only at an
+  edge, which is what the phone itself does. `StudioSelfCheckPlanTests` pins it as passing.
+- A thin wrong-colour element (about 4 pixels or less) at an edge, with similar brightness.
+- A 1-pixel stroke up to 38 levels too bright or too dark (the per-pixel brightness limit is 39).
+
+Read "caught on a phone" above as "caught on clean simulator frames at the phone's limits". The
+mutation tests render on the simulator, so the phone's own differences are not added, and some
+margins are thin. For example, a picture-in-picture a tenth too faint reaches a square brightness
+of 3.6 on frame 22, against a limit of 4. Fine detail at edges is left to the simulator's check.

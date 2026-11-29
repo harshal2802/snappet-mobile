@@ -155,3 +155,15 @@ the simulator's export check (3) catches it.
 1. Full `SnappetTests` on the simulator (own sim, iOS 26.5).
 2. `SnappetUITests/StudioSelfCheckUITests` (the render check on the simulator still passes every scene).
 3. Device compile (`generic/platform=iOS`).
+
+## Where the phone limits stop (review of #505)
+
+These pass on a phone and fail on the simulator:
+- A 1-pixel shift of an edge between two colours of similar brightness, such as red and blue at
+  y = 160. A unit test pins it.
+- A thin wrong-colour element (about 4 pixels or less) at an edge, with similar brightness.
+- A 1-pixel stroke up to 38 levels off in brightness.
+
+The mutation tests use clean simulator frames, so "caught on a phone" means "caught on clean
+frames at the phone's limits". Some margins are thin: 3.6 against 4 for the faint
+picture-in-picture.
