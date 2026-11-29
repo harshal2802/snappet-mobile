@@ -251,11 +251,13 @@ final class AppModel {
     /// Build the scene selector for a workout's media. Runs the Vision scorer ONLY when a replay-derived
     /// weighting exists (else the scene term wouldn't be added anyway — skip the cost). The resulting
     /// scalar `visualScore` is the only thing that crosses into the platform-free engine.
+    /// Bounded (prompt 323): a few frames per clip, a cap per reel and a wall-clock limit
+    /// (`SceneSampling.Budget.standard`), off the main actor, cached per asset version — a reel with
+    /// feedback tuning used to wait minutes here.
     func sceneSelector(for workout: Workout) async -> SceneHighlightSelector {
         guard feedbackTuning != nil else { return SceneHighlightSelector() }
-        let scores = await sceneScorer.sceneScores(for: workout.media)
-        guard !scores.isEmpty else { return SceneHighlightSelector() }
-        return SceneHighlightSelector(visualScore: SceneScorer.visualScore(from: scores))
+        guard let score = await sceneScorer.visualScore(for: workout.media) else { return SceneHighlightSelector() }
+        return SceneHighlightSelector(visualScore: score)
     }
 
     // MARK: - Apple Watch workouts → Clips (watch-workouts-clips)
