@@ -98,18 +98,51 @@ enum StudioOverlays {
     private static func gateSegmentOpacity(_ layer: CALayer, start: Double, end: Double,
                                            totalDuration: Double, level: Float = 1) {
         if start <= 0.0001 && end >= 0.9999 { layer.opacity = level; return }   // static → always on (at `level`)
-        let s = min(1, max(0, start)), e = min(1, max(s, end))
         layer.opacity = 0
         let anim = CAKeyframeAnimation(keyPath: "opacity")
-        // 0 before the window, `level` across it, 0 after — tiny epsilons keep keyTimes strictly increasing.
-        let eps = 1e-4
-        anim.values = [0, 0, level, level, 0] as [Float]
-        anim.keyTimes = [0, max(0, s - eps), s, e, min(1, e + eps)].map { NSNumber(value: $0) }
+        let plan = gateKeyframes(start: start, end: end, totalDuration: totalDuration, level: level)
+        anim.values = plan.values
+        anim.keyTimes = plan.keyTimes.map { NSNumber(value: $0) }
         anim.beginTime = AVCoreAnimationBeginTimeAtZero
         anim.duration = max(0.01, totalDuration)
         anim.isRemovedOnCompletion = false
         anim.fillMode = .both
         layer.add(anim, forKey: "hrSegment")
+    }
+
+    /// The opacity keyframes of a gate: shown (at `level`) over `[start, end)`, fractions of the
+    /// timeline. Pure. The window is half open (prompt 325): at `end` the layer is already gone, so
+    /// where one reading's window ends and the next one's starts (a stepped number, a cut, two
+    /// clips' tiles at a transition) one of them is drawn at that instant, never both. The fade
+    /// in and the fade out each take `eps`, under a millisecond of the timeline, so no frame lands
+    /// in one. (Before, a window stayed fully shown AT its end and faded after it, so the frame at
+    /// a boundary drew the old reading over the new one.) A window that reaches the timeline's
+    /// end stays shown to the end.
+    static func gateKeyframes(start: Double, end: Double, totalDuration: Double,
+                              level: Float = 1) -> (values: [Float], keyTimes: [Double]) {
+        let s = min(1, max(0, start)), e = min(1, max(s, end))
+        guard e > s else { return ([0, 0], [0, 1]) }
+        let eps = min(1e-4, 0.0005 / max(0.01, totalDuration))
+        var values: [Float] = [], keyTimes: [Double] = []
+        func key(_ t: Double, _ v: Float) {
+            guard keyTimes.last.map({ t > $0 }) ?? true else { return }
+            keyTimes.append(t); values.append(v)
+        }
+        if s <= 0.0001 {
+            key(0, level)
+        } else {
+            key(0, 0)
+            key(s - eps, 0)
+            key(s, level)
+        }
+        if e >= 0.9999 {
+            key(1, level)
+        } else {
+            key(e - eps, level)
+            key(e, 0)
+            key(1, 0)
+        }
+        return (values, keyTimes)
     }
 
     // MARK: - Unified HR stat tile (the overlay redesign)
@@ -500,19 +533,11 @@ enum StudioOverlays {
         sweep.shadowColor = color0.cgColor; sweep.shadowRadius = 3; sweep.shadowOpacity = 0.6; sweep.shadowOffset = .zero
 
         // Strictly-increasing keyTimes from the segment starts (mapped onto the clip slot).
-        var kts: [NSNumber] = [], ends: [NSNumber] = [], cols: [CGColor] = []
-        var last = -1.0; let eps = 1e-4
-        for s in segs {
-            let kt = min(1, max(0, (slotStartSec + s.start * slotDur) / total))
-            if kt > last + eps {
-                kts.append(NSNumber(value: kt))
-                ends.append(NSNumber(value: Double(max(0.02, min(1, s.reading.fraction ?? 1)))))
-                cols.append(uiColor(s.reading.hex).cgColor)
-                last = kt
-            }
-        }
+        let keys = gaugeKeyframes(segs, slotStartSec: slotStartSec, slotDur: slotDur, total: total)
+        let kts = keys.map { NSNumber(value: $0.t) }
+        let ends = keys.map { NSNumber(value: $0.fraction) }
+        let cols = keys.map { uiColor($0.hex).cgColor }
         if kts.count >= 2 {
-            kts[0] = 0; kts[kts.count - 1] = 1
             func anim(_ key: String, _ values: [Any]) -> CAKeyframeAnimation {
                 let a = CAKeyframeAnimation(keyPath: key)
                 a.values = values; a.keyTimes = kts; a.calculationMode = .linear
@@ -526,6 +551,37 @@ enum StudioOverlays {
         }
         container.addSublayer(sweep)
         return container
+    }
+
+    /// The gauge arc's keyframes (timeline fraction, arc extent, colour), linearly interpolated:
+    /// a key at each segment's start, the first moved to 0 and the last to 1. Pure.
+    ///
+    /// At a cut (prompt 325) the arc snaps to the new clip's reading instead of gliding into it:
+    /// the reading before holds until just before the cut, and a last key at a cut is held to the
+    /// end instead of being moved to 1 (which would glide across the whole of the last clip).
+    static func gaugeKeyframes(_ segs: [HROverlayValues.Segment], slotStartSec: Double, slotDur: Double,
+                               total: Double) -> [(t: Double, fraction: Double, hex: String)] {
+        var keys: [(t: Double, fraction: Double, hex: String)] = []
+        var last = -1.0; let eps = 1e-4
+        let cutHold = min(1e-4, 0.0005 / max(0.01, total))
+        for s in segs {
+            let kt = min(1, max(0, (slotStartSec + s.start * slotDur) / total))
+            if s.atCut, let prev = keys.last, kt - cutHold > last {
+                keys.append((kt - cutHold, prev.fraction, prev.hex))
+                last = kt - cutHold
+            }
+            if kt > last + eps || (s.atCut && kt > last) {
+                keys.append((kt, Double(max(0.02, min(1, s.reading.fraction ?? 1))), s.reading.hex))
+                last = kt
+            }
+        }
+        if segs.last?.atCut == true, keys.count >= 2, let end = keys.last, end.t < 1 {
+            keys.append((1, end.fraction, end.hex))
+        }
+        if keys.count >= 2 {
+            keys[0].t = 0; keys[keys.count - 1].t = 1
+        }
+        return keys
     }
 
     /// The segmented zone bar — 5 cells (Z1…Z5) tinted their zone colours, dimmed, with the **current
