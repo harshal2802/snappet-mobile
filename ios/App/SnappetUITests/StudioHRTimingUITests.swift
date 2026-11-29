@@ -62,6 +62,53 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
         try clipBakedAtDoubleSpeedReadsTwoSecondsPerSecond()
     }
 
+    /// Prompt 326. Clip D was saved to its original with the first 4 s cut (recording filmed from
+    /// second 30). A start trim of about 2 s is made on the baked video, and the tile at the
+    /// start reads second 30 + 4 + trim. Then the seed's stand-in for Photos' "Revert to
+    /// Original" (the probe says "no edited video", and the check runs as when the app comes
+    /// back): the clip is no longer baked, its trim is 4 s later in the recording, and the tile
+    /// at the start reads the same second as before the revert. No note: the trim was kept.
+    func testATrimOnABakedClipKeepsItsMomentAfterARevert() throws {
+        try openSession()
+        let clipD = SeededClip(name: "D", offset: 30) { 30 + 4 + $0 }
+        try openStudio(for: clipD)
+        addHeartRateTile()
+        try trimStart(by: 2)
+        let trimmed = try XCTUnwrap(visibleClip())
+        XCTAssertEqual(trimmed.rowBaked, true)
+        XCTAssertEqual(trimmed.trimStart, 2, accuracy: 0.6, "about 2 s trimmed off the baked video")
+        seekToStart()
+        let before = try reading()
+        XCTAssertEqual(before.bpm, ramp(clipD.capture(trimmed.trimStart + before.time)), accuracy: bpmTolerance,
+                       "before the revert the tile reads through the bake's map")
+
+        let revert = any("studioDebug.simulateRevert")
+        XCTAssertTrue(revert.waitForExistence(timeout: 5))
+        step("Tap the debug \"Revert to Original\" stand-in", screen: "Studio editor") { revert.tap() }
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline, try XCTUnwrap(visibleClip()).rowBaked == true { usleep(300_000) }
+        let ready = expectation(for: NSPredicate(format: "label == 'ready'"), evaluatedWith: any("studioDebug.phase"))
+        wait(for: [ready], timeout: 30)
+        let restored = try XCTUnwrap(visibleClip())
+        print("StudioHRTiming revert: \(trimmed.trimStart) on the baked video → \(restored.trimStart) "
+              + "on the recording; rowBaked \(String(describing: restored.rowBaked)), map \(String(describing: restored.rowHasMap))")
+        XCTAssertNotEqual(restored.rowBaked, true, "the revert was noticed")
+        XCTAssertEqual(restored.rowHasMap, false, "the map went with the flag")
+        XCTAssertEqual(restored.trimStart, trimmed.trimStart + 4, accuracy: 0.001,
+                       "the trim keeps its moment of the recording")
+        XCTAssertNil(restored.trimEnd)
+        XCTAssertEqual(app.alerts.count, 0, "the trim was kept: no note")
+
+        seekToStart()
+        let after = try reading()
+        observed(String(format: "Read: trim %.3f → %.3f; start bpm %.2f before, %.2f after",
+                        trimmed.trimStart, restored.trimStart, before.bpm, after.bpm), screen: "Studio editor")
+        XCTAssertEqual(after.bpm, before.bpm, accuracy: bpmTolerance,
+                       "after the revert the tile at the start reads the same second of the session")
+        XCTAssertEqual(after.bpm, ramp(30 + restored.trimStart + after.time), accuracy: bpmTolerance)
+        closeStudio()
+    }
+
     private func unbakedClipReadsOffsetPlusTime() throws {
         try openStudio(for: clipA)
         XCTAssertEqual(debug("previewBPM"), "none", "a new project has no heart-rate tile")
@@ -124,14 +171,15 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
         // The check before the export: Photos was asked again, answered at once, found nothing.
         XCTAssertGreaterThan(after.checks.count, before.checks.count, "the export asked Photos first")
         for check in after.checks {
-            XCTAssertEqual(check.rows, 2, "the two baked rows")
+            XCTAssertEqual(check.rows, 3, "the three baked rows (B, C and D)")
             XCTAssertTrue(check.answered, "the probe answers on the simulator")
             XCTAssertEqual(check.reverted, 0, "nothing is taken for reverted")
             XCTAssertLessThan(check.seconds, 4, "well inside the 4 s wait")
         }
         // What the app's own probe says about a seeded row: Photos does not know the asset.
         XCTAssertEqual(Set(after.probes.map(\.localIdentifier)),
-                       ["uitest-generated://studio-hr-timing/b", "uitest-generated://studio-hr-timing/c"])
+                       ["uitest-generated://studio-hr-timing/b", "uitest-generated://studio-hr-timing/c",
+                        "uitest-generated://studio-hr-timing/d"])
         for probe in after.probes {
             XCTAssertNil(probe.hasEditedRendition, "\(probe.localIdentifier): asset not found, so no answer")
             XCTAssertNil(probe.currentDuration, probe.localIdentifier)
@@ -238,6 +286,50 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
         let to = from.withOffset(CGVector(dx: -points, dy: 0))
         from.press(forDuration: 0.15, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.4)
         usleep(400_000)
+    }
+
+    /// Drag the playhead back to 0 (prompt 326; the device test's way).
+    private func seekToStart() {
+        for _ in 0 ..< 6 {
+            guard let t = Double(debug("playhead")), t > 0.001 else { return }
+            step("Drag the timeline back to the start", screen: "Studio editor") {
+                scrubForward(points: -min(380, CGFloat(t) * 50 + 20))
+            }
+        }
+    }
+
+    /// Move the selected clip's start trim by about `seconds` with its leading handle (prompt 326;
+    /// the device test's way). The clip opened with "Edit this clip" is selected.
+    private func trimStart(by seconds: Double) throws {
+        let target = try XCTUnwrap(visibleClip()).trimStart + seconds
+        for _ in 0 ..< 6 {
+            let missing = target - (try XCTUnwrap(visibleClip()).trimStart)
+            if abs(missing) < 0.5 { return }
+            let handles = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Video clip' AND label CONTAINS 'selected'"))
+            XCTAssertTrue(handles.firstMatch.waitForExistence(timeout: 8), "the selected clip shows its trim handles")
+            let handle = try XCTUnwrap(handles.allElementsBoundByIndex.min { $0.frame.minX < $1.frame.minX })
+            // Not its centre: the playhead line is drawn over the handle's middle at the start.
+            let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5))
+            let points = CGFloat(min(200, max(-200, missing * 50)))
+            step("Drag the start trim handle \(Int(points)) points right", screen: "Studio editor") {
+                from.press(forDuration: 0.15, thenDragTo: from.withOffset(CGVector(dx: points, dy: 0)),
+                           withVelocity: .slow, thenHoldForDuration: 0.2)
+                usleep(600_000)
+            }
+        }
+    }
+
+    private struct ClipSummary: Decodable {
+        let localIdentifier: String
+        let visible: Bool
+        let trimStart: Double
+        let trimEnd: Double?
+        let rowBaked: Bool?
+        let rowHasMap: Bool?
+    }
+
+    private func visibleClip() throws -> ClipSummary? {
+        try JSONDecoder().decode([ClipSummary].self, from: Data(debug("clips").utf8)).first { $0.visible }
     }
 
     /// The texts drawn over the preview, in the tile's own order.

@@ -186,6 +186,12 @@ enum BakedCheckOutcome: Equatable, Sendable {
     case changedInProject
 
     var changedAny: Bool { self != .unchanged }
+
+    /// Two checks run one after the other, as one finding: the one that changed the most.
+    func merged(with other: BakedCheckOutcome) -> BakedCheckOutcome {
+        if self == .changedInProject || other == .changedInProject { return .changedInProject }
+        return changedAny ? self : other
+    }
 }
 
 // MARK: - Editor state
@@ -213,7 +219,22 @@ struct StudioEditorState: Equatable {
             case .export: return "This clip was reverted in Photos. Check it and export again."
             }
         }
+
+        /// The same stop when the clip's trim could not be kept as it was (prompt 326).
+        var revertedInPhotosMovedTrimMessage: String {
+            let moved = StudioEditorState.movedTrimSentence
+            switch self {
+            case .bake: return "This clip was reverted in Photos. \(moved) Check it and save again."
+            case .export: return "This clip was reverted in Photos. \(moved) Check it and export again."
+            }
+        }
     }
+
+    /// Why a clip's trim changed when its bake was reverted in Photos (prompt 326).
+    static let movedTrimSentence = "Its trim was made on the saved video and could not be kept, so the whole clip is back."
+    /// The note for that when no render is waiting (the Studio opened, or the app came back).
+    static let revertMovedTrimTitle = "Reverted in Photos"
+    static let revertMovedTrimMessage = "This clip was reverted in Photos. \(movedTrimSentence) Check the trim."
 
     /// What a finished render left.
     enum Finish: Equatable {
@@ -264,6 +285,10 @@ struct StudioEditorState: Equatable {
         /// A baked clip was reverted in Photos: the render does not begin, and the lane's
         /// failure alert says why.
         case checkFoundRevert
+        /// A revert in Photos cleared a trim made on the baked video (prompt 326). With a render
+        /// waiting, the stop message says so; otherwise a note does.
+        case revertMovedTrim
+        case revertNoteDismissed
         /// The render was asked for and cannot begin, for the reason given (the baked videos'
         /// records could not be read). Nothing was rendered; the lane's failure alert says why.
         case renderRefused(RenderKind, String)
@@ -316,6 +341,12 @@ struct StudioEditorState: Equatable {
     /// The export's task is still alive. A cancelled export is idle at once, but its session may
     /// still be stopping (prompt 298); no other render may start until it has.
     var exportTaskRunning = false
+    /// A revert in Photos cleared a trim made on the baked video (prompt 326). Shown
+    /// as a note once no check is running; a render stopped by the same check says it instead.
+    var revertMovedTrim = false
+    /// The note is up: a revert moved a trim and no render was waiting for the check.
+    /// Never during a check or a render: a render's own alert comes first.
+    var showsRevertNote: Bool { revertMovedTrim && checkingFor == nil && !isRendering }
 
     /// The first preview build has ended (with or without a player).
     var previewLoaded = false
@@ -446,10 +477,16 @@ struct StudioEditorState: Equatable {
         case .checkFoundRevert:
             guard let kind = checkingFor else { return self }
             s.checkingFor = nil
+            let message = revertMovedTrim ? kind.revertedInPhotosMovedTrimMessage : kind.revertedInPhotosMessage
+            s.revertMovedTrim = false      // the stop message says it; no second note
             switch kind {
-            case .bake: s.bake = .failed(kind.revertedInPhotosMessage)
-            case .export: s.export = export.failed(kind.revertedInPhotosMessage)
+            case .bake: s.bake = .failed(message)
+            case .export: s.export = export.failed(message)
             }
+        case .revertMovedTrim:
+            s.revertMovedTrim = true
+        case .revertNoteDismissed:
+            s.revertMovedTrim = false
         case .renderRefused(let kind, let message):
             guard canExport else { return self }
             switch kind {

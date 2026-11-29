@@ -97,6 +97,47 @@ final class StudioEditorStateTests: XCTestCase {
         XCTAssertEqual(loaded.reducing(.checkFoundRevert), loaded)
     }
 
+    /// Prompt 326: a revert that cleared a trim made on the baked video says so — in the stop
+    /// message when a render waited for the check, else in a note of its own.
+    func testARevertThatClearedATrimSaysSo() {
+        let moved = "Its trim was made on the saved video and could not be kept, so the whole clip is back."
+        for kind in [StudioEditorState.RenderKind.bake, .export] {
+            let checking = loaded.reducing(.checkBegan(kind)).reducing(.revertMovedTrim)
+            XCTAssertFalse(checking.showsRevertNote, "no note while the check runs")
+            let stopped = checking.reducing(.checkFoundRevert)
+            XCTAssertFalse(stopped.showsRevertNote, "the stop message says it; no second note")
+            switch kind {
+            case .bake:
+                XCTAssertEqual(stopped.bake, .failed("This clip was reverted in Photos. \(moved) Check it and save again."))
+            case .export:
+                XCTAssertEqual(stopped.export, .failed("This clip was reverted in Photos. \(moved) Check it and export again."))
+            }
+        }
+        // no render waiting: the note, until it is closed
+        let noted = loaded.reducing(.revertMovedTrim)
+        XCTAssertTrue(noted.showsRevertNote)
+        XCTAssertEqual(StudioEditorState.revertMovedTrimMessage, "This clip was reverted in Photos. \(moved) Check the trim.")
+        XCTAssertEqual(noted.reducing(.revertNoteDismissed), loaded)
+        XCTAssertTrue(noted.canEdit, "the note locks nothing")
+        // never over a render (its own alert comes first)
+        let rendering = noted.reducing(.bakeBegan)
+        XCTAssertTrue(rendering.isBaking)
+        XCTAssertFalse(rendering.showsRevertNote)
+        XCTAssertFalse(noted.reducing(.exportBegan).showsRevertNote)
+    }
+
+    /// Two checks run one after the other report the bigger finding (prompt 326).
+    func testTwoChecksMergeToTheBiggerFinding() {
+        let all: [BakedCheckOutcome] = [.unchanged, .changedElsewhere, .changedInProject]
+        for a in all {
+            for b in all {
+                let expected: BakedCheckOutcome = (a == .changedInProject || b == .changedInProject)
+                    ? .changedInProject : (a.changedAny || b.changedAny ? .changedElsewhere : .unchanged)
+                XCTAssertEqual(a.merged(with: b), expected, "\(a) then \(b)")
+            }
+        }
+    }
+
     /// Events that can arrive while Photos is asked, and the refusal that needs no check.
     func testStrayEventsAroundTheCheck() {
         let checking = loaded.reducing(.checkBegan(.bake))

@@ -137,6 +137,29 @@ struct BakedTimeMap: Codable, Sendable, Hashable {
         return (lo, hi)
     }
 
+    // MARK: Source time → rendition time (prompt 326)
+
+    /// Where THIS rendition plays source time `s`, or `nil` when it does not hold that moment
+    /// (footage it left out: before its first kept frame, or a cut between two joined parts).
+    /// The last segment runs on past the planned end, as in `sourcePieces`. A segment holds its
+    /// source start and not its source end when `s` is the START of a range, and the other way
+    /// round for an END (`asEnd`), so a range that ends where a cut begins ends in the part
+    /// before the cut. Used when a bake is reverted: a moment of the reverted video is looked for
+    /// in the video Photos brought back. The first segment that holds it wins.
+    func renditionTime(sourceTime s: Double, asEnd: Bool = false) -> Double? {
+        for (i, seg) in segments.enumerated() {
+            let speed = max(seg.speed, Self.tolerance)
+            let isLast = i + 1 == segments.count
+            let sourceEnd = isLast ? Double.infinity
+                : seg.sourceStartSec + (renditionEnd(ofSegment: i) - seg.renditionStartSec) * speed
+            let holds = asEnd
+                ? s > seg.sourceStartSec + Self.tolerance && s <= sourceEnd + Self.tolerance
+                : s >= seg.sourceStartSec - Self.tolerance && s < sourceEnd - Self.tolerance
+            if holds { return seg.renditionStartSec + (s - seg.sourceStartSec) / speed }
+        }
+        return nil
+    }
+
     // MARK: Shape
 
     /// The earliest source time any segment starts at.

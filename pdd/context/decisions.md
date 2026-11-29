@@ -13985,6 +13985,36 @@ their own, `SnappetDevice`, with `systemAttachmentLifetime = keepNever`, so XCTe
 screenshot or UI snapshot at a failure (they could show another app); the simulator and CI keep
 theirs on the `Snappet` scheme. The report script shows named steps only.
 
+## 2026-11-29 — After "Revert to Original", a trim made on the baked video keeps its moment (prompt 326)
+
+A trim made on a "Save to original" video is in seconds of that video. When the revert check finds
+the bake reverted:
+- a clip with NEITHER edge moved after its bake gets the whole restored video, as before: the revert
+  is how the user undoes the bake, and keeping 10…40 of an untouched bake would leave the bake's cut
+  in the Studio and the feed after the user reverted it in Photos;
+- once EITHER edge moved, BOTH edges are carried through the bake's time map to the same moments of
+  the recording (or of the replaced video, for `backToReplaced`), an unmoved start as the baked
+  video's first moment and an unmoved end as its last: a 5 s start trim on a video baked from
+  second 10 becomes 15…40; an end trim alone to 20 s becomes 10…30. (Review of #510: sending an
+  unmoved start to the restored start gave 0…30 there, 10 s longer with every later slot shifted,
+  and made a 0.02 s start land 10 s away from a 0 s one.)
+- the bake's speed and the footage it left out between the edges come back. So after a revert of a
+  sped-up or a joined bake the clip is longer or shorter and overlays at fixed output times are over
+  other moments, by design. On a plain start-trim bake the clip's length and slot are unchanged and
+  every overlay stays over the same moment.
+Clearing every trim instead loses an edit that can be kept. Only when an edge's moment is not in the
+restored video (cut from a replaced video, or past the end of a restored video shorter than
+recorded), or the two edges end up less than 0.1 s apart, is the trim cleared, and the Studio says so
+(in the render's stop message, or a "Reverted in Photos" note, never shown during a render). The
+baked length is the map's planned length. Overlays, transitions, the HR window and the clip's own
+speed are not changed (the editor never ripples overlays on a trim, prompt 297). The move is part of
+the revert's undo barrier. A render chained onto a check that had already asked Photos before the tap
+takes that check's finding too (`BakedCheckOutcome.merged`): a trim it moved stops the render, so
+nothing is saved or exported on a trim the user has not seen. The pure rule is `ClipBakePlan.trimAfterRevert` /
+`revertingTrims`, with `BakedTimeMap.renditionTime(sourceTime:asEnd:)` (a start at a join belongs to
+the part after it, an end to the part before). The simulator UI test stands in for Photos' revert
+with a DEBUG-only probe answer on a seeded clip (`StudioHRTimingDebug.simulateRevert`).
+
 ## 2026-11-28 — The scene scorer reads a few frames a clip, within a time limit, and keeps them (prompt 323)
 
 With a person's highlight feedback (a replayed log that gives a `TunedWeighting`), every reel and

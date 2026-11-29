@@ -39,6 +39,13 @@ struct StudioEditorView: View {
     }
 
     var body: some View {
+        // Three pieces, each type-checked on its own: one long modifier chain could not be
+        // type-checked in reasonable time on CI (prompt 326).
+        withResultAlerts(withEditorSheets(editorLayout))
+    }
+
+    /// The editor itself, its lifecycle and the checks on return from another app.
+    private var editorLayout: some View {
         VStack(spacing: 0) {
             topBar
             preview
@@ -65,6 +72,8 @@ struct StudioEditorView: View {
         .background(alignment: .topLeading) { StudioHRTimingDebugView(vm: vm) }
         // A revert-in-Photos control, only on a launch with the device Photos seed (prompt 319).
         .overlay(alignment: .bottomLeading) { StudioDevicePhotosDebugControl(vm: vm) }
+        // Its stand-in on the simulator seed (prompt 326).
+        .overlay(alignment: .bottomLeading) { StudioHRTimingRevertControl(vm: vm) }
         #endif
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
@@ -104,6 +113,11 @@ struct StudioEditorView: View {
             for: UIApplication.didBecomeActiveNotification)) { _ in
             vm.reconcileBakedFlags()
         }
+    }
+
+    /// The tool sheets, text prompts, music importer and picture-in-picture chooser.
+    private func withEditorSheets<Content: View>(_ content: Content) -> some View {
+        content
         .sheet(item: toolBinding) { tool in
             StudioToolSheet(tool: tool, vm: vm)
                 .presentationDetents([(tool == .adjust || tool == .hr || tool == .grid) ? .height(380) : .height(260)])
@@ -138,6 +152,11 @@ struct StudioEditorView: View {
                 Button(src.label) { vm.addPiP(localIdentifier: src.localIdentifier) }
             }
         } message: { Text("Pick a clip to overlay on top of the video.") }
+    }
+
+    /// The replace confirmation and the save / export / revert result alerts.
+    private func withResultAlerts<Content: View>(_ content: Content) -> some View {
+        content
         // Destructive-bake confirm (prompt 117): the honest storage/undo story BEFORE committing.
         // iOS shows its own deletion dialog after this one.
         .alert("Replace the original video?", isPresented: isPresented(.confirmReplace)) {
@@ -177,6 +196,19 @@ struct StudioEditorView: View {
         } message: {
             if case .failed(let msg) = vm.exportState { Text(msg) }
         }
+        // A revert in Photos cleared a trim made on the baked video (prompt 326).
+        .alert(StudioEditorState.revertMovedTrimTitle, isPresented: revertNoteBinding) {
+            Button("OK") { vm.dismissRevertNote() }
+        } message: {
+            Text(StudioEditorState.revertMovedTrimMessage)
+        }
+    }
+
+    /// The "Reverted in Photos" note (prompt 326). A named binding, like the other alerts', keeps the
+    /// body's modifier chain cheap enough to type-check (an inline `Binding(get:set:)` here timed out on CI).
+    private var revertNoteBinding: Binding<Bool> {
+        Binding(get: { vm.state.showsRevertNote },
+                set: { if !$0 { vm.dismissRevertNote() } })
     }
 
     /// A Bool binding for one case of `presented`. Closing only clears the case it is bound to,

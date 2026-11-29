@@ -222,7 +222,7 @@ struct SnappetApp: App {
         }
         RunningWorkoutSeed.seedIfRequested(into: container.mainContext)   // prompt 279; no-op without its argument
         #if DEBUG
-        // `-uiTestSeedStudioHRTiming` (prompt 306): a ramp heart rate and three clips, two of them baked.
+        // `-uiTestSeedStudioHRTiming` (prompt 306): a ramp heart rate and four clips, three of them baked (D, prompt 326).
         StudioHRTimingSeed.seedIfRequested(into: container.mainContext)   // no-op without its argument
         // `-uiTestSeedStudioDevicePhotos` (prompt 319): test-owned videos in Photos, real device only.
         StudioDevicePhotosSeed.seedIfRequested(into: container.mainContext)   // no-op without its argument

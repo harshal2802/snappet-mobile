@@ -51,6 +51,25 @@ final class StudioHRTimingSeedTests: XCTestCase {
         XCTAssertEqual(window.span, 20, accuracy: 1e-9)
     }
 
+    /// Prompt 326: D's recording is the generated video itself, 4 s trimmed off its start. A 2 s
+    /// start trim on the baked video is second 6 of the recording after a revert.
+    func testTheRevertClipIsAStartTrimOfTheGeneratedVideo() throws {
+        let d = try XCTUnwrap(rows()[.d])
+        XCTAssertTrue(d.isBaked)
+        XCTAssertEqual(d.offsetSec, 30)
+        XCTAssertEqual(d.durationSec, StudioHRTimingSeed.videoSeconds)
+        let map = try XCTUnwrap(d.bakeTimeMap)
+        XCTAssertEqual(map.segments, [.init(renditionStartSec: 0, sourceStartSec: 4, speed: 1)])
+        XCTAssertEqual(ClipBakePlan.revertFinding(map: map), .backToRecording)
+        XCTAssertEqual(d.captureClock.captureTime(renditionTime: 2), 36)
+        let t = ClipBakePlan.trimAfterRevert(trimStart: 2, trimEnd: nil, bakedMap: map,
+                                             bakedLengthSec: d.durationSec,
+                                             restoredLengthSec: StudioHRTimingSeed.videoSeconds)
+        XCTAssertEqual(t, .init(trimStart: 6, trimEnd: nil, fit: .kept))
+        // the simulated revert is off for every identifier until the UI test asks
+        XCTAssertNil(StudioHRTimingDebug.shared.simulatedRevert(of: d.localIdentifier))
+    }
+
     func testTheRampNamesItsSecondAndCoversEveryClipsWindow() {
         let series = StudioHRTimingSeed.rampSeries()
         XCTAssertEqual(series.first?.bpm, 60)
