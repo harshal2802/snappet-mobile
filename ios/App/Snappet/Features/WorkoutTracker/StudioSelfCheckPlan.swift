@@ -23,7 +23,7 @@ enum StudioSelfCheck {
     }
 
     /// The tolerance for one comparison. Measured values and the reasons are in
-    /// `pdd/context/decisions.md` (2026-11-25, prompt 304).
+    /// `pdd/context/decisions.md` (2026-11-25, prompt 304; device: 2026-11-28, prompt 327).
     ///
     /// - Simulator, export: the golden images were made this way. Two runs on one Mac gave the
     ///   same bytes, so this only leaves room for another Mac's encoder. A region's mean colour
@@ -33,9 +33,18 @@ enum StudioSelfCheck {
     ///   export frames over every scene: brightness up to 25 apart on single pixels, averaged
     ///   colour up to 18, a region's mean colour up to 4.2 (where a colour edge crosses it).
     /// - Device: another encoder and decoder made the source files and the export, and another
-    ///   GPU drew the frames. NOT MEASURED: these are a first guess, loose enough to pass a
-    ///   frame that is a pixel off. The report lists each scene's largest differences so the
-    ///   first run on a phone can set real numbers; tighten these then.
+    ///   GPU drew the frames. Measured on an iPhone 13 Pro Max (iOS 27.2.1), three runs, every
+    ///   scene: brightness up to 31 on single pixels, averaged colour up to 17 (export) and 19
+    ///   (preview), a region's mean colour up to 15.7 where the golden image has a colour edge
+    ///   (the phone places colour differently along it) and up to 4.0 where it is flat.
+    ///   Brightness and colour are the largest measured × 1.25, so no measured pixel counts as
+    ///   differing; that lets one square be held to 5 %, under the 6.25 % of a line one pixel
+    ///   wide across it (an element one pixel out of place). Edge squares get the largest
+    ///   measured mean × 1.25; flat squares get 6, the simulator preview's own limit (4.0 × 1.5:
+    ///   the scenes that passed did not save their frames, so their flat squares are not known).
+    ///   At an edge the phone moves colour, not brightness (a square's mean brightness at most
+    ///   3.0 off), so every square's mean brightness is held to 4: that is what catches a
+    ///   picture-in-picture a tenth too faint, whose every square is an edge square.
     static func tolerance(for path: RenderPath, on machine: Machine) -> StudioGoldenTolerance {
         switch (machine, path) {
         case (.simulator, .export):
@@ -43,9 +52,11 @@ enum StudioSelfCheck {
         case (.simulator, .preview):
             return StudioGoldenTolerance(luma: 24, chroma: 22, maxFraction: 0.005, maxCellFraction: 0.10, mean: 6)
         case (.device, .export):
-            return StudioGoldenTolerance(luma: 28, chroma: 24, maxFraction: 0.01, maxCellFraction: 0.15, mean: 8)
+            return StudioGoldenTolerance(luma: 39, chroma: 22, maxFraction: 0.005, maxCellFraction: 0.05,
+                                         mean: 6, edgeMean: 20, brightnessMean: 4)
         case (.device, .preview):
-            return StudioGoldenTolerance(luma: 32, chroma: 26, maxFraction: 0.015, maxCellFraction: 0.20, mean: 10)
+            return StudioGoldenTolerance(luma: 39, chroma: 24, maxFraction: 0.005, maxCellFraction: 0.05,
+                                         mean: 6, edgeMean: 20, brightnessMean: 4)
         }
     }
 
@@ -117,6 +128,9 @@ enum StudioSelfCheck {
                 worst.fraction = max(worst.fraction, result.fraction)
                 worst.cellFraction = max(worst.cellFraction, result.cellFraction)
                 worst.mean = max(worst.mean, result.maxMean)
+                worst.flatMean = max(worst.flatMean, result.maxFlatMean)
+                worst.edgeMean = max(worst.edgeMean, result.maxEdgeMean)
+                worst.brightnessMean = max(worst.brightnessMean, result.maxBrightnessMean)
             }
             return any ? worst : nil
         }
@@ -131,11 +145,19 @@ enum StudioSelfCheck {
         var fraction = 0.0
         var cellFraction = 0.0
         var mean = 0.0
+        /// `mean` over the squares where the golden image is flat, and where it has an edge.
+        var flatMean = 0.0
+        var edgeMean = 0.0
+        /// The largest difference of one square's mean brightness.
+        var brightnessMean = 0.0
 
         var line: String {
             "brightness \(luma), colour \(chroma), frame \(StudioGoldenCompare.Result.percent(fraction)), "
                 + "one region \(StudioGoldenCompare.Result.percent(cellFraction)), "
-                + "region mean \(StudioGoldenCompare.Result.decimal(mean))"
+                + "region mean \(StudioGoldenCompare.Result.decimal(mean)) "
+                + "(flat \(StudioGoldenCompare.Result.decimal(flatMean)), "
+                + "at an edge \(StudioGoldenCompare.Result.decimal(edgeMean))), "
+                + "region brightness \(StudioGoldenCompare.Result.decimal(brightnessMean))"
         }
     }
 
@@ -218,6 +240,10 @@ enum StudioSelfCheck {
 
     // MARK: Report
 
+    /// Under the device tolerances in the report: where they come from, and what to do on a fail.
+    static let deviceToleranceNote = "The device tolerances were measured on an iPhone 13 Pro Max (iOS 27.2.1, "
+        + "prompt 327). If a scene fails, look at its difference pictures before changing a number."
+
     /// The plain-text report behind "Copy report". `header` is whatever identifies the run (the
     /// device, the system version, the build); it is passed in so this stays a pure function.
     static func report(header: [String], machine: Machine, results: [SceneResult],
@@ -231,10 +257,12 @@ enum StudioSelfCheck {
             lines.append("Tolerance, \(path.rawValue) on \(machine.rawValue): brightness \(t.luma), colour \(t.chroma), "
                 + "frame \(StudioGoldenCompare.Result.percent(t.maxFraction)), "
                 + "one region \(StudioGoldenCompare.Result.percent(t.maxCellFraction)), "
-                + "region mean \(StudioGoldenCompare.Result.decimal(t.mean))")
+                + "region mean \(StudioGoldenCompare.Result.decimal(t.mean))"
+                + (t.edgeMean.map { ", at an edge \(StudioGoldenCompare.Result.decimal($0))" } ?? "")
+                + (t.brightnessMean.map { ", region brightness \(StudioGoldenCompare.Result.decimal($0))" } ?? ""))
         }
         if machine == .device {
-            lines.append("The device tolerances are a first guess. Set them from the measured lines below.")
+            lines.append(deviceToleranceNote)
         }
         lines.append("")
         for result in results {

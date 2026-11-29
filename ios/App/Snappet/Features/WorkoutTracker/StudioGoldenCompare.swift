@@ -55,6 +55,15 @@ struct StudioGoldenImage: Equatable, Sendable {
 ///   above ask "is any pixel far off?", so a small change everywhere (a filter at the wrong
 ///   strength, an opacity a tenth off, a faint glass tile missing) stays under them. A mean
 ///   over 256 pixels has almost no encoder noise in it, so it can be held to a few levels.
+/// - `edgeMean`: the same limit for a square where the GOLDEN image has an edge (a colour that
+///   varies by more than `StudioGoldenCompare.edgeRange` in or around it). `nil`: the same as
+///   `mean`. A phone places colour differently along a colour edge (prompt 327: up to 15.7 at an
+///   edge, 4.0 in flat squares). An edge needs that room; a flat square must not get it, because
+///   a wrong filter or opacity shows there.
+/// - `brightnessMean`: how far the mean BRIGHTNESS of one square may be off, flat or edge;
+///   `nil`: not checked. What a phone does at an edge moves colour and keeps brightness (prompt
+///   327: at most 3.0 off), while a small element that is too faint or too opaque, or one pixel
+///   out of place, changes brightness. So this catches at an edge what `edgeMean` must let by.
 struct StudioGoldenTolerance: Equatable, Sendable {
     /// A pixel differs when its brightness is further than this from the golden's (0…255).
     var luma: Int
@@ -66,6 +75,13 @@ struct StudioGoldenTolerance: Equatable, Sendable {
     var maxCellFraction: Double
     /// The largest difference between the two frames' mean R, G or B over one such square.
     var mean: Double
+    /// The same, for a square where the golden image has an edge; `nil` means `mean`.
+    var edgeMean: Double? = nil
+    /// The largest difference between the two frames' mean brightness over one square; `nil`: none.
+    var brightnessMean: Double? = nil
+
+    /// The region-mean limit for a square where the golden image has an edge.
+    var meanAtEdges: Double { edgeMean ?? mean }
 }
 
 /// The pure comparison of a rendered frame with its golden image (prompt 304).
@@ -77,6 +93,10 @@ enum StudioGoldenCompare {
     private static let half = cell / 2
     /// Colour is averaged over a square of this many pixels a side before it is compared.
     static let chromaBlock = 8
+    /// A square holds an edge when, in the golden image, some channel varies by more than this
+    /// over the square and the half-square around it (a 32 × 32 window). Flat fixture colour
+    /// varies by a few levels after the encoder; a colour edge by 50 or more (prompt 327).
+    static let edgeRange = 16
 
     struct Region: Equatable, Sendable {
         /// The square, cut to the image.
@@ -105,6 +125,14 @@ enum StudioGoldenCompare {
         /// The largest difference of a square's mean R, G or B, and that square (`differing` is 0).
         let maxMean: Double
         let meanRegion: Region?
+        /// The same over the squares where the golden image is flat, and where it has an edge.
+        var maxFlatMean: Double = 0
+        var flatMeanRegion: Region? = nil
+        var maxEdgeMean: Double = 0
+        var edgeMeanRegion: Region? = nil
+        /// The largest difference of a square's mean brightness (BT.709), and that square.
+        var maxBrightnessMean: Double = 0
+        var brightnessMeanRegion: Region? = nil
         let tolerance: StudioGoldenTolerance
 
         var fraction: Double { total > 0 ? Double(differing) / Double(total) : 0 }
@@ -113,7 +141,8 @@ enum StudioGoldenCompare {
             guard sizeMatches else { return false }
             if fraction > tolerance.maxFraction { return false }
             if let worst, worst.fraction > tolerance.maxCellFraction { return false }
-            if maxMean > tolerance.mean { return false }
+            if maxFlatMean > tolerance.mean || maxEdgeMean > tolerance.meanAtEdges { return false }
+            if let limit = tolerance.brightnessMean, maxBrightnessMean > limit { return false }
             return true
         }
 
@@ -133,10 +162,23 @@ enum StudioGoldenCompare {
                     + "y \(worst.y)–\(worst.y + worst.height - 1): \(worst.differing) pixels "
                     + "(\(Self.percent(worst.fraction)), allowed \(Self.percent(tolerance.maxCellFraction)))"
             }
-            text += "; largest region mean difference \(Self.decimal(maxMean)) (allowed \(Self.decimal(tolerance.mean)))"
-            if let meanRegion, maxMean > tolerance.mean {
-                text += " at x \(meanRegion.x)–\(meanRegion.x + meanRegion.width - 1), "
-                    + "y \(meanRegion.y)–\(meanRegion.y + meanRegion.height - 1)"
+            func place(_ region: Region) -> String {
+                " at x \(region.x)–\(region.x + region.width - 1), y \(region.y)–\(region.y + region.height - 1)"
+            }
+            if let edgeLimit = tolerance.edgeMean {
+                text += "; largest region mean difference \(Self.decimal(maxFlatMean)) where flat "
+                    + "(allowed \(Self.decimal(tolerance.mean)))"
+                if let flatMeanRegion, maxFlatMean > tolerance.mean { text += place(flatMeanRegion) }
+                text += ", \(Self.decimal(maxEdgeMean)) at an edge (allowed \(Self.decimal(edgeLimit)))"
+                if let edgeMeanRegion, maxEdgeMean > edgeLimit { text += place(edgeMeanRegion) }
+            } else {
+                text += "; largest region mean difference \(Self.decimal(maxMean)) (allowed \(Self.decimal(tolerance.mean)))"
+                if let meanRegion, maxMean > tolerance.mean { text += place(meanRegion) }
+            }
+            if let limit = tolerance.brightnessMean {
+                text += "; largest region brightness difference \(Self.decimal(maxBrightnessMean)) "
+                    + "(allowed \(Self.decimal(limit)))"
+                if let brightnessMeanRegion, maxBrightnessMean > limit { text += place(brightnessMeanRegion) }
             }
             return text
         }
@@ -199,21 +241,35 @@ enum StudioGoldenCompare {
             worst = Region(x: x, y: y, width: min(cell, w - x), height: min(cell, h - y), differing: most)
         }
         var maxMean = 0.0, meanRegion: Region?
-        for square in meanDifferences(actual: actual, golden: golden) where square.value > maxMean {
-            maxMean = square.value
-            meanRegion = Region(x: square.x, y: square.y, width: square.width, height: square.height, differing: 0)
+        var maxFlat = 0.0, flatRegion: Region?, maxEdge = 0.0, edgeRegion: Region?
+        var maxBrightness = 0.0, brightnessRegion: Region?
+        for square in meanDifferences(actual: actual, golden: golden) {
+            let region = Region(x: square.x, y: square.y, width: square.width, height: square.height, differing: 0)
+            if square.value > maxMean { maxMean = square.value; meanRegion = region }
+            if square.brightness > maxBrightness { maxBrightness = square.brightness; brightnessRegion = region }
+            if square.edge {
+                if square.value > maxEdge { maxEdge = square.value; edgeRegion = region }
+            } else if square.value > maxFlat {
+                maxFlat = square.value; flatRegion = region
+            }
         }
+        func tenth(_ value: Double) -> Double { (value * 10).rounded() / 10 }
         return Result(sizeMatches: true, actualWidth: w, actualHeight: h, goldenWidth: w, goldenHeight: h,
                       differing: differing, total: w * h,
                       maxLuma: Int(maxLuma.rounded()), maxChroma: Int(maxChroma.rounded()),
-                      worst: worst, maxMean: (maxMean * 10).rounded() / 10, meanRegion: meanRegion,
+                      worst: worst, maxMean: tenth(maxMean), meanRegion: meanRegion,
+                      maxFlatMean: tenth(maxFlat), flatMeanRegion: flatRegion,
+                      maxEdgeMean: tenth(maxEdge), edgeMeanRegion: edgeRegion,
+                      maxBrightnessMean: tenth(maxBrightness), brightnessMeanRegion: brightnessRegion,
                       tolerance: tolerance)
     }
 
     /// For every square (the same overlapping squares as above, cut to the image): the largest of
-    /// the differences between the two frames' mean R, mean G and mean B. Sizes must match.
+    /// the differences between the two frames' mean R, mean G and mean B, and whether the golden
+    /// image has an edge there (`edgeSquares`), and the difference of the two mean brightnesses.
+    /// Sizes must match.
     private static func meanDifferences(actual: StudioGoldenImage, golden: StudioGoldenImage)
-        -> [(x: Int, y: Int, width: Int, height: Int, value: Double)] {
+        -> [(x: Int, y: Int, width: Int, height: Int, value: Double, edge: Bool, brightness: Double)] {
         let w = actual.width, h = actual.height
         guard w > 0, h > 0 else { return [] }
         let columns = max(1, (w + half - 1) / half), rows = max(1, (h + half - 1) / half)
@@ -235,12 +291,14 @@ enum StudioGoldenCompare {
                 }
             }
         }
-        var out: [(x: Int, y: Int, width: Int, height: Int, value: Double)] = []
+        let edges = edgeSquares(golden)
+        var out: [(x: Int, y: Int, width: Int, height: Int, value: Double, edge: Bool, brightness: Double)] = []
+        let weights = [0.2126, 0.7152, 0.0722]
         for row in 0 ..< max(1, rows - 1) {
             for column in 0 ..< max(1, columns - 1) {
                 let x = column * half, y = row * half
                 let width = min(cell, w - x), height = min(cell, h - y)
-                var largest = 0.0
+                var largest = 0.0, brightness = 0.0
                 for channel in 0 ..< 3 {
                     var sum = 0
                     for dy in 0 ... 1 where row + dy < rows {
@@ -248,9 +306,59 @@ enum StudioGoldenCompare {
                             sum += sums[channel * tileCount + (row + dy) * columns + column + dx]
                         }
                     }
-                    largest = max(largest, abs(Double(sum)) / Double(width * height))
+                    let channelMean = Double(sum) / Double(width * height)
+                    largest = max(largest, abs(channelMean))
+                    brightness += weights[channel] * channelMean
                 }
-                out.append((x, y, width, height, largest))
+                out.append((x, y, width, height, largest, edges[row * max(1, columns - 1) + column], abs(brightness)))
+            }
+        }
+        return out
+    }
+
+    /// For every square, in the order `meanDifferences` lists them: whether the golden image has
+    /// an edge there, i.e. some channel varies by more than `edgeRange` over the square and the
+    /// half-square around it. Read from the golden only, so a square is "flat" or "edge" whatever
+    /// it is compared with.
+    private static func edgeSquares(_ golden: StudioGoldenImage) -> [Bool] {
+        let w = golden.width, h = golden.height
+        let columns = max(1, (w + half - 1) / half), rows = max(1, (h + half - 1) / half)
+        // The smallest and the largest value of each channel per half-cell tile.
+        var low = [UInt8](repeating: 255, count: columns * rows * 3)
+        var high = [UInt8](repeating: 0, count: columns * rows * 3)
+        golden.rgba.withUnsafeBufferPointer { g in
+            low.withUnsafeMutableBufferPointer { low in
+                high.withUnsafeMutableBufferPointer { high in
+                    for y in 0 ..< h {
+                        let row = (y / half) * columns
+                        for x in 0 ..< w {
+                            let i = (y * w + x) * 4, tile = (row + x / half) * 3
+                            for channel in 0 ..< 3 {
+                                let value = g[i + channel]
+                                if value < low[tile + channel] { low[tile + channel] = value }
+                                if value > high[tile + channel] { high[tile + channel] = value }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        var out: [Bool] = []
+        out.reserveCapacity(max(1, rows - 1) * max(1, columns - 1))
+        for row in 0 ..< max(1, rows - 1) {
+            for column in 0 ..< max(1, columns - 1) {
+                // The square's 2 × 2 tiles and one tile all round.
+                var lowest: [UInt8] = [255, 255, 255], highest: [UInt8] = [0, 0, 0]
+                for tileRow in max(0, row - 1) ... min(rows - 1, row + 2) {
+                    for tileColumn in max(0, column - 1) ... min(columns - 1, column + 2) {
+                        let tile = (tileRow * columns + tileColumn) * 3
+                        for channel in 0 ..< 3 {
+                            lowest[channel] = min(lowest[channel], low[tile + channel])
+                            highest[channel] = max(highest[channel], high[tile + channel])
+                        }
+                    }
+                }
+                out.append((0 ..< 3).contains { Int(highest[$0]) - Int(lowest[$0]) > edgeRange })
             }
         }
         return out
@@ -273,7 +381,9 @@ enum StudioGoldenCompare {
             out.rgba[i + 3] = 255
         }
         // A square whose mean colour is off gets a yellow outline.
-        for q in meanDifferences(actual: actual, golden: golden) where q.value > tolerance.mean {
+        for q in meanDifferences(actual: actual, golden: golden)
+            where q.value > (q.edge ? tolerance.meanAtEdges : tolerance.mean)
+                || q.brightness > (tolerance.brightnessMean ?? .infinity) {
             out.fill(x: q.x, y: q.y, width: q.width, height: 1, r: 255, g: 230, b: 0)
             out.fill(x: q.x, y: q.y + q.height - 1, width: q.width, height: 1, r: 255, g: 230, b: 0)
             out.fill(x: q.x, y: q.y, width: 1, height: q.height, r: 255, g: 230, b: 0)

@@ -13783,6 +13783,110 @@ what found the bug. Audit method, kept for next time: list the functions in the 
 call `swift_task_isCurrentExecutor` (`otool -tV` + `swift-demangle`) and check each one that a
 framework calls back.
 
+## 2026-11-28 — The phone's render-check limits: flat squares, edge squares, and brightness (prompt 327)
+
+This replaces the "Device" rows of "Golden-frame tolerances (prompt 304)", which were a first
+guess. The new limits come from three runs of the render check on an iPhone 13 Pro Max (iOS
+27.2.1, the build with prompts 304–322; reports in `s319-runs/d1-selfcheck` and
+`s319-runs/p1-selfcheck`). The three runs agree to within 2 levels. Each run gave 10 passed,
+5 failed and 6 skipped. The 5 scenes that failed (crop, transition-zoomIn, rotated, ken-burns,
+combined) failed only on the region mean (the limit was 8 for export and 10 for preview). Their
+measured region means were 8.2 to 15.7.
+
+**Where the phone differs.** The 10 saved frames that failed were compared with the golden
+images one square at a time. Every large mean is at a colour edge: up to 15.7 there (rotated),
+and at most 4.0 in squares where the golden image is one colour. At an edge, the mean
+brightness of the square is still right: at most 1.3 off, and 3.0 in one combined frame. Only
+the colour moves. The phone puts the colour of a sharp colour edge in a slightly different
+place than the simulator does, because the decoder, encoder and GPU are different. One loose
+limit of 20 for every square would miss most of the mistakes the check exists for. A dropped
+warm filter (14.3), a picture-in-picture a tenth off (8.1 – 18.2) and an eased dissolve (17.4)
+would all pass.
+
+**Decision: three region limits instead of one.**
+- A square is an **edge** square when, in the golden image, some channel varies by more than 16
+  over the square and the half-square around it (`StudioGoldenCompare.edgeRange`, a 32 × 32
+  window). Flat fixture colour varies by a few levels after the encoder; a colour edge varies
+  by 50 or more. The saved frames split the same way at 8, 16 or 32. Whether a square is flat
+  or edge is decided from the golden image only.
+- `StudioGoldenTolerance.mean` is the limit for **flat** squares, and `edgeMean` is the limit
+  for **edge** squares.
+- `brightnessMean` limits the mean **brightness** (BT.709) of every square. A mistake inside a
+  small element is all edge squares: a picture-in-picture a tenth too faint, or a block one
+  pixel out of place. Such a mistake changes brightness, which the phone keeps. So this limit
+  catches at an edge what `edgeMean` has to let through.
+- For the simulator, `edgeMean` and `brightnessMean` are `nil`. That means one limit, as before,
+  so the simulator gives the same results it did.
+- The report's measured lines now read
+  `region mean X (flat Y, at an edge Z), region brightness B`, so the next phone run measures
+  all three.
+
+| Device | Brightness | Colour | Frame | One square | Mean, flat | Mean, edge | Square brightness |
+|---|---|---|---|---|---|---|---|
+| Measured, export | 31 | 17 | 0.09 % at 28 | 6.25 % at 28 | 4.0 | 15.7 | 3.0 |
+| **Export** (was 28 / 24 / 1 % / 15 % / 8) | **39** | **22** | **0.5 %** | **5 %** | **6** | **20** | **4** |
+| Measured, preview | 31 | 19 | 0 | 0 | 3.3 | 15.4 | 1.1 |
+| **Preview** (was 32 / 26 / 1.5 % / 20 % / 10) | **39** | **24** | **0.5 %** | **5 %** | **6** | **20** | **4** |
+
+How each limit was set:
+- **Brightness, colour, edge mean and square brightness:** the largest measured value × 1.25,
+  rounded up. Preview gets the export's square-brightness limit, because only 2 preview frames
+  were saved.
+- **Frame and one square:** with brightness at 39 and colour at 22 / 24, no measured pixel
+  counts as differing. The only pixels over the old 28 were 52 in the base-frame scene (0.09 %,
+  up to 31, 16 of them in one square), so at the new limits both shares measure 0.
+  - One square is held to 5 %, under the 6.25 % of a line one pixel wide across a square, so an
+    element one pixel out of place fails. The old 15 % let that through.
+  - The frame share is set to the simulator preview's 0.5 %.
+- **Flat mean 6:** 4.0 × 1.5, which is also the simulator preview's own limit. The margin is
+  larger because the 10 scenes that passed did not save their frames. For those scenes only the
+  overall mean is known (at most 8.4, filters preview), not where in the frame it was. The same
+  gap applies to their square brightness, which can be no more than that overall mean. If the
+  next run fails a flat square or a square's brightness, look at the difference picture before
+  changing a number.
+- **Compared with the simulator preview:** brightness and the edge mean are looser, one square
+  is tighter, and the rest are equal. 304's test that each tolerance was looser than the one
+  before it is replaced by two tests: one pins all four tolerances, and one checks each phone
+  limit against the measured values.
+
+**Still caught at the phone's limits** (unit tests). The mistake is rendered on the simulator,
+so the phone's own differences are not added. Those differences move colour at edges, though,
+and these mistakes show in flat squares or in a square's brightness.
+- `StudioSelfCheckPlanTests`: the block one frame early or late, one pixel to the right, or
+  missing.
+- `StudioGoldenCompareTests`: a 64 × 64 area 8 levels warmer, a missing 40 × 12 box or
+  24 × 10 tag, a 40 × 40 box one or two pixels out, a missing 12 % white tile.
+- `StudioGoldenMutationTests` (rendered through the real export and preview): a dropped warm or
+  cool filter, a filter dropped under an adjust, the combined scene's second clip without its
+  filter, a picture-in-picture a tenth too opaque or too faint, an eased dissolve. Each of these
+  fails its scene at the phone's limits. At those limits the test asks for at least one failing
+  frame per path, the way the render check fails a scene. One frame does pass: frame 22 of
+  "a tenth too faint" sits halfway up the opacity ramp, so it is only half a tenth off (square
+  brightness 3.6). Frames 35 and 38 fail it. At the simulator's limits every frame must still
+  fail, as before.
+
+**Not caught on a phone:** a filter at the wrong strength. At 0.7 instead of 1 it moves a flat
+square by 5.2; at 1 instead of 0.7, by 4.2. A flat limit under 5 would fail good frames, because
+a phone's flat squares are already up to 4.0 off. The simulator preview has the same gap
+(prompt 304), and the simulator's export check, with its limit of 3, catches it.
+
+A colour-only band 4 pixels wide along an edge (red +60, green −18, region mean 15, brightness
+unchanged) passes at the phone's tolerance and fails at the simulator's. The same band in a
+flat part of the picture fails at the phone's. A unit test checks both.
+
+**Where the phone limits stop (found in review).** These pass at the phone's limits and fail
+at the simulator's:
+- A 1-pixel shift of an edge between two colours of similar brightness, for example portraitA's
+  red and blue quarters at y = 160 (brightness 89.7 and 91.6). It changes only colour, only at an
+  edge, which is what the phone itself does. `StudioSelfCheckPlanTests` pins it as passing.
+- A thin wrong-colour element (about 4 pixels or less) at an edge, with similar brightness.
+- A 1-pixel stroke up to 38 levels too bright or too dark (the per-pixel brightness limit is 39).
+
+Read "caught on a phone" above as "caught on clean simulator frames at the phone's limits". The
+mutation tests render on the simulator, so the phone's own differences are not added, and some
+margins are thin. For example, a picture-in-picture a tenth too faint reaches a square brightness
+of 3.6 on frame 22, against a limit of 4. Fine detail at edges is left to the simulator's check.
+
 ## 2026-11-26 — Device tests make their own videos in Photos, dated 2001, and delete them (prompt 319)
 
 The Photos round trips of the Studio ("Save to original", "Replace original", a revert in Photos) and
