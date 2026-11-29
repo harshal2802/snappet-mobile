@@ -13985,6 +13985,73 @@ their own, `SnappetDevice`, with `systemAttachmentLifetime = keepNever`, so XCTe
 screenshot or UI snapshot at a failure (they could show another app); the simulator and CI keep
 theirs on the `Snappet` scheme. The report script shows named steps only.
 
+## 2026-11-28 — The scene scorer reads a few frames a clip, within a time limit, and keeps them (prompt 323)
+
+With a person's highlight feedback (a replayed log that gives a `TunedWeighting`), every reel and
+feed Animate ran the Vision scene scorer first. It read one frame for every second of every clip,
+three Vision requests each, and kept nothing. On the phone a reel of three to five 40 s clips stayed
+on "Building your reel…" for over 7 minutes. On the simulator the same work took 10 s for 5 × 40 s and
+14 s for one 5-minute clip; replaying the 298-line log took 1 ms. Decision: the plan is pure
+(`SceneSampling`): at most 6 frames a clip and 36 a reel, each clip at least one, every clip's
+middle frame read first; a 3 s wall-clock limit after which the reel uses what was read (the reading
+runs in its own task, so a frame or an asset that never comes back cannot hold the reel); raw
+signals cached in memory per asset id + modification date; no iCloud download for scoring. A
+clip with no frame read takes the reel's mean scene score, and an offset is looked up only in its
+own clip's frames. Measured: 1.3–2.0 s for 5 × 40 s, 0.2–0.5 s for 5 minutes, a few ms the second
+time. On the fixture the same clips are featured as with one frame a second, and the tuned reel
+still differs from the untuned one. Week-reel moments move by up to 12 s inside the same clips.
+Rejected: dropping the scene term (the tuning's effect on ranking is the point of the feedback
+loop); a cache on disk (a test launch must touch nothing outside its store, prompt 320, and the
+in-memory cache already covers Regenerate); showing an untuned reel first and swapping it (the
+picks would change under the person's eyes). Not explained: why the phone was 40 times slower than
+the simulator, or stuck. The limit bounds both cases. Owed: time a weekly and a progress reel on
+the phone with the real log.
+
+After review (same day): one stuck clip must not starve the others. Each Photos request and each
+frame decode has its own 1 s limit (`Budget.requestSeconds`). A clip that runs over is unavailable
+until relaunch or until its modification date changes: it takes the reel's mean score and is never
+asked for again, so a Regenerate does not wait on it or leave another stuck request behind. Clips are
+read three at a time (`Budget.width`), every clip's middle frame first. At most one reader runs per
+clip, across reels. A frame that fails to decode is tried once more on a later reel, then left alone.
+The cache evicts the least recently used clip that is not in the current reel. Scores are kept per
+clip, so two clips with the same start offset keep their own. Consequence, accepted: after a reel
+that hit the 3 s limit (a slow phone, many clips), a Regenerate reads more frames from where the
+last one stopped. It can therefore pick different clips than the first reel did, until every planned
+frame is cached.
+
+Second review (same day):
+- **Strikes.** A clip is given up only after two strikes (`Budget.strikesToGiveUp`). A strike is
+  the clip running over its OWN limit (`loadSeconds` 1 s for the Photos load, `frameSeconds` 1 s for
+  a decode). A clip that was slow once on a cold start gets another chance on the next reel. Within
+  one reel a struck clip is not tried again. When the reel's 3 s limit cuts a reader off, that is no
+  strike.
+- **iCloud-only clips.** A clip whose video is only in iCloud is never given up. It takes the mean
+  this reel and is looked at again on the next reel (cheap, no network), so a clip the person
+  downloads is scored.
+- **Cancelled Photos requests.** A timed-out or cancelled Photos request is cancelled with
+  `PHImageManager.cancelImageRequest`.
+- **Overlapping reels.** Two reels that share the scorer and overlap in time skip each other's
+  in-flight clips. Those clips take the mean, so the two reels may pick differently. They are
+  counted as `clipsBusy`, apart from given-up clips (`clipsUnavailable`) and iCloud-only clips
+  (`clipsNotLocal`).
+
+CI hang (2026-11-29, run 46245264556): the CI job was killed after `testFiveShortClipsWithFeedbackScoreInAFewSeconds` ran
+for 70 minutes. The log shows three VideoToolbox `-12900` errors ("property not supported") from encoder threads
+53 s in, then silence, and no "Scene scores" line at all. Every `scene()` call logs one, and the first call in
+this test has a 3 s limit. So the hang was in the TEST's video writer, before any scoring.
+`while !input.isReadyForMoreMediaData { sleep }` never ends once the writer has failed. Fix:
+- **Test writer.** A failed writer, a failed `append`, or a writer past its deadline is an error, and
+  `finishWriting` has a limit. The phone-like keyframe/bitrate settings are tried first, then the encoder's
+  defaults; if neither works the test is skipped with the reason, never hung.
+- **Finite test budgets.** No test budget is infinite any more (`Budget.generous`: 120 s per reel, 20 s per
+  request).
+- **Hard cap per test.** Every scorer test runs under a hard cap that fails it (`guarded`, 60–900 s).
+- **Scorer hardening.** This hang was not reproduced locally, even with
+  `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`. The scorer changes anyway, so the limits can never depend on
+  Swift's cooperative thread pool: the timer is a dispatch timer, frames are decoded with the callback API,
+  and Vision, Core Image and `cancelAllCGImageGeneration` run on a dispatch queue. Before, blocking work
+  that filled a small pool (a CI VM has ~3 threads) could have kept a task-based timer from firing.
+
 ## 2026-11-29 — An exported scorebug changes at a cut, not at its next step (prompt 325)
 
 The export's live number (and zone, %HRR) is a step function: `HROverlayValues.segments` reads 60
