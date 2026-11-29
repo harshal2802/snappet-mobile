@@ -107,6 +107,60 @@ final class StudioTimelineTouchTests: XCTestCase {
         XCTAssertEqual(target(s.maxX + 20, stripMidY, s), .trimTrailing)
     }
 
+    /// The selected clip's handle area reaches 22 pt over the clip next to it: a drag that starts
+    /// there trims the SELECTED clip (intended), and from 23 pt in it scrubs.
+    func testAHandleAreaReachesIntoTheNeighbouringStrip() {
+        let before = strip(start: 0, duration: 4, currentTime: 4)    // ends under the playhead
+        let selected = strip(start: 4, duration: 4, currentTime: 4)  // starts there
+        let after = strip(start: 8, duration: 4, currentTime: 4)
+        XCTAssertEqual(before.maxX, selected.minX)
+        XCTAssertEqual(target(selected.minX - 22, stripMidY, selected), .trimLeading, "22 pt into the clip before")
+        XCTAssertEqual(target(selected.minX - 23, stripMidY, selected), .scrub)
+        XCTAssertEqual(target(selected.maxX + 22, stripMidY, selected), .trimTrailing, "22 pt into the clip after")
+        XCTAssertEqual(target(selected.maxX + 23, stripMidY, selected), .scrub)
+        XCTAssertTrue(before.contains(CGPoint(x: selected.minX - 10, y: stripMidY)))
+        XCTAssertTrue(after.contains(CGPoint(x: selected.maxX + 10, y: stripMidY)))
+    }
+
+    func testTheStripsExactTopAndBottomEdges() {
+        let s = strip()
+        for x in [s.minX, s.maxX] {
+            XCTAssertNotEqual(target(x, s.minY, s), .scrub, "the top edge is the handle")
+            XCTAssertNotEqual(target(x, s.maxY, s), .scrub, "the bottom edge is the handle")
+            XCTAssertEqual(target(x, s.minY - 0.5, s), .scrub)
+            XCTAssertEqual(target(x, s.maxY + 0.5, s), .scrub)
+        }
+        XCTAssertEqual(target(s.midX, s.minY, s), .scrub, "the edge of the strip's middle scrubs")
+    }
+
+    // MARK: Tap or drag
+
+    func testATouchIsADragOnceItHasMovedThreePoints() {
+        XCTAssertFalse(StudioTimelineTouch.claims(translation: .zero))
+        XCTAssertFalse(StudioTimelineTouch.claims(translation: CGSize(width: 2, height: 2)))
+        XCTAssertTrue(StudioTimelineTouch.claims(translation: CGSize(width: 3, height: 0)))
+        XCTAssertTrue(StudioTimelineTouch.claims(translation: CGSize(width: 0, height: -3)))
+        XCTAssertTrue(StudioTimelineTouch.claims(translation: CGSize(width: -6, height: 0)))
+    }
+
+    /// The review of #506: a short drag (3–10 pt) also fired the tap, so a trim nudge that started
+    /// over the neighbouring clip could select it. A touch is a tap or a drag, never both.
+    func testAShortDragIsNeverAlsoATap() {
+        XCTAssertEqual(StudioTimelineTouch.outcome(claimed: true, translation: CGSize(width: 6, height: 0)), .drag)
+        XCTAssertEqual(StudioTimelineTouch.outcome(claimed: true, translation: CGSize(width: 3, height: 0)), .drag)
+        // Claimed, then back to where it started: still the drag (it trims by 0), not a tap.
+        XCTAssertEqual(StudioTimelineTouch.outcome(claimed: true, translation: .zero), .drag)
+    }
+
+    func testAStillTouchIsATap() {
+        XCTAssertEqual(StudioTimelineTouch.outcome(claimed: false, translation: .zero), .tap)
+        XCTAssertEqual(StudioTimelineTouch.outcome(claimed: false, translation: CGSize(width: 2, height: -1)), .tap)
+    }
+
+    func testAMoveThatWasNeverClaimedDoesNothing() {
+        XCTAssertEqual(StudioTimelineTouch.outcome(claimed: false, translation: CGSize(width: 8, height: 0)), .nothing)
+    }
+
     // MARK: Which clip a tap selects
 
     func testATapSelectsTheStripUnderIt() {

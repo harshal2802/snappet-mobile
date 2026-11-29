@@ -46,8 +46,8 @@ final class StudioTimelineTouchUITests: XCTestCase {
         let moved = try playhead()
         XCTAssertEqual(moved - start, 150 / pointsPerSecond, accuracy: 0.6,
                        "a 150-point drag from the ruler moves the playhead 3 s (it moved \(moved - start) s)")
-        sleep(1)
-        XCTAssertEqual(try playhead(), moved, accuracy: 0.001, "the playhead settles where the drag left it")
+        // Wait until the read-out stops changing (a late player tick would move it back).
+        XCTAssertEqual(try settledPlayhead(), moved, accuracy: 0.05, "the playhead settles where the drag left it")
         XCTAssertEqual(try total(), 10, accuracy: 0.05, "a scrub trims nothing")
 
         // Anywhere along the ruler, and on the selected clip itself (before the fix, a band of the
@@ -73,8 +73,7 @@ final class StudioTimelineTouchUITests: XCTestCase {
         drag(from: CGPoint(x: x - 100, y: rulerY), by: 250)
         let back = try playhead()
         XCTAssertEqual(back, 0, accuracy: 0.05, "a drag back from the ruler returns to the start")
-        sleep(1)
-        XCTAssertEqual(try playhead(), back, accuracy: 0.001, "and stays there")
+        XCTAssertEqual(try settledPlayhead(), back, accuracy: 0.05, "and stays there")
         XCTAssertEqual(try total(), 10, accuracy: 0.05, "no scrub trimmed the clip")
         print(String(format: "StudioTimelineTouch ruler: %.3f → %.3f → %.3f", start, moved, back))
         closeStudio()
@@ -120,6 +119,86 @@ final class StudioTimelineTouchUITests: XCTestCase {
         closeStudio()
     }
 
+    /// The whole session's Studio (three 10 s clips): a tap selects the clip under it; a short
+    /// drag (6 pt) that starts on the selected clip's trailing handle, over the NEXT clip, trims the
+    /// selected clip and leaves the selection alone (review of #506: the drag also fired a tap); the
+    /// trailing handle trims; a short scrub on another clip does not select it.
+    func testATapSelectsAndAShortDragNeverChangesTheSelection() throws {
+        try openWholeSessionStudio()
+        let fullLength = try total()
+        XCTAssertGreaterThan(fullLength, 15, "more than one clip on the timeline (total \(fullLength) s)")
+        let x = playheadX()
+        // Play to 9 s from the lane: the first clip's end is then 50 points right of the playhead,
+        // and the second clip starts there.
+        let laneY = try XCTUnwrap(strips().first).frame.maxY + 25
+        // (Two drags: one of 450 points would leave the screen.)
+        drag(from: CGPoint(x: x + 150, y: laneY), by: -300)
+        drag(from: CGPoint(x: x + 100, y: laneY), by: -150)
+        XCTAssertEqual(try settledPlayhead(), 9, accuracy: 0.6)
+
+        var (first, second) = try firstTwoStrips()
+        XCTAssertEqual(first.frame.maxX, second.frame.minX, accuracy: 3, "the second clip starts where the first ends")
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: first.frame.maxX - 60, dy: first.frame.midY)).tap()
+        (first, second) = try firstTwoStrips()
+        XCTAssertTrue(first.label.hasSuffix("selected"), "a tap selects the clip under it: \(first.label)")
+        XCTAssertFalse(second.label.hasSuffix("selected"), second.label)
+        let edge = first.frame.maxX
+
+        // 6 points left, starting 12 points over the second clip (inside the first clip's trailing
+        // handle area): trims 0.12 s off the first clip's end; the first clip stays selected.
+        drag(from: CGPoint(x: edge + 12, y: first.frame.midY), by: -6)
+        let nudged = try total()
+        XCTAssertEqual(fullLength - nudged, 6 / pointsPerSecond, accuracy: 0.06,
+                       "the short drag trimmed the selected clip (total \(fullLength) → \(nudged) s)")
+        (first, second) = try firstTwoStrips()
+        XCTAssertTrue(first.label.hasSuffix("selected"), "the nudge did not change the selection: \(first.label)")
+        XCTAssertFalse(second.label.hasSuffix("selected"), "the clip under the nudge was not selected: \(second.label)")
+        try undoToLength(fullLength)
+
+        // The trailing handle itself, 50 points left: 1 s off the end.
+        drag(from: CGPoint(x: edge, y: first.frame.midY), by: -50)
+        let trimmed = try total()
+        XCTAssertEqual(fullLength - trimmed, 1, accuracy: 0.3, "the trailing handle trims (total \(trimmed) s)")
+        try undoToLength(fullLength)
+
+        // Tap the second clip: it is selected, the first is not.
+        (first, second) = try firstTwoStrips()
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: second.frame.minX + 60, dy: second.frame.midY)).tap()
+        (first, second) = try firstTwoStrips()
+        XCTAssertTrue(second.label.hasSuffix("selected"), "a tap selects the other clip: \(second.label)")
+        XCTAssertFalse(first.label.hasSuffix("selected"), first.label)
+
+        // A 6-point drag on the first clip's middle is a scrub, not a tap: the selection stays.
+        let before = try playhead()
+        drag(from: CGPoint(x: first.frame.maxX - 100, y: first.frame.midY), by: -6)
+        XCTAssertEqual(try settledPlayhead() - before, 6 / pointsPerSecond, accuracy: 0.06, "a short drag scrubs")
+        (first, second) = try firstTwoStrips()
+        XCTAssertFalse(first.label.hasSuffix("selected"), "a short drag does not select: \(first.label)")
+        XCTAssertTrue(second.label.hasSuffix("selected"), second.label)
+        XCTAssertEqual(try total(), fullLength, accuracy: 0.01, "nothing was trimmed")
+        closeStudio()
+    }
+
+    /// The clip strips, left to right.
+    private func strips() -> [XCUIElement] {
+        let all = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Video clip'")).allElementsBoundByIndex
+        return all.sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    private func firstTwoStrips() throws -> (XCUIElement, XCUIElement) {
+        let s = strips()
+        XCTAssertGreaterThanOrEqual(s.count, 2, "two clip strips")
+        return (try XCTUnwrap(s.first), s[1])
+    }
+
+    private func undoToLength(_ length: Double) throws {
+        app.buttons["studioUndo"].tap()
+        for _ in 0 ..< 30 where abs(try total() - length) > 0.01 { usleep(300_000) }
+        XCTAssertEqual(try total(), length, accuracy: 0.01, "undo brings the clip back")
+    }
+
     // MARK: Driving the timeline
 
     /// The clip's strip, found by its VoiceOver label: the timeline's own identifier
@@ -148,6 +227,20 @@ final class StudioTimelineTouchUITests: XCTestCase {
 
     private func playhead() throws -> Double { try XCTUnwrap(Double(debug("playhead"))) }
 
+    /// The playhead once its read-out has stopped changing: the same value three reads in a row,
+    /// 0.3 s apart (at most 6 s).
+    private func settledPlayhead() throws -> Double {
+        var last = try playhead(), same = 0
+        for _ in 0 ..< 20 where same < 2 {
+            usleep(300_000)
+            let now = try playhead()
+            same = now == last ? same + 1 : 0
+            last = now
+        }
+        XCTAssertGreaterThanOrEqual(same, 2, "the playhead read-out stopped changing")
+        return last
+    }
+
     /// The timeline's length: a trim of the only clip changes it.
     private func total() throws -> Double {
         // A trim rebuilds the preview; wait until the length has stopped changing.
@@ -172,6 +265,32 @@ final class StudioTimelineTouchUITests: XCTestCase {
     /// App Library → Gym Tracker → History → the seeded session → clip A's thumbnail ("Edit this
     /// clip"), and wait for the preview.
     private func openStudio() throws {
+        try openSession()
+        let thumb = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'mediaThumb' AND label == %@", "Video at +\(clipOffset)s")).firstMatch
+        for _ in 0 ..< 8 where !(thumb.exists && thumb.isHittable) { app.swipeUp() }
+        XCTAssertTrue(thumb.waitForExistence(timeout: 5), "clip A's thumbnail is in the session")
+        thumb.tap()
+        try waitForTheEditor()
+    }
+
+    /// "Edit in Video Studio": the whole session's Studio, with all three seeded clips.
+    private func openWholeSessionStudio() throws {
+        try openSession()
+        let open = app.buttons["openStudio"]
+        for _ in 0 ..< 8 where !(open.exists && open.isHittable) { app.swipeUp() }
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "the session offers Edit in Video Studio")
+        open.tap()
+        try waitForTheEditor()
+    }
+
+    private func waitForTheEditor() throws {
+        XCTAssertTrue(app.buttons["studioClose"].waitForExistence(timeout: 10), "the Studio opens")
+        let ready = expectation(for: NSPredicate(format: "label == 'ready'"), evaluatedWith: any("studioDebug.phase"))
+        wait(for: [ready], timeout: 45)
+    }
+
+    private func openSession() throws {
         XCTAssertTrue(app.tabBars.buttons["Apps"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Apps"].tap()
         let card = app.buttons["moduleCard.workout-log"]
@@ -183,15 +302,6 @@ final class StudioTimelineTouchUITests: XCTestCase {
         let row = app.staticTexts[sessionName]
         XCTAssertTrue(row.waitForExistence(timeout: 8), "the seeded session is in History")
         row.tap()
-
-        let thumb = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == 'mediaThumb' AND label == %@", "Video at +\(clipOffset)s")).firstMatch
-        for _ in 0 ..< 8 where !(thumb.exists && thumb.isHittable) { app.swipeUp() }
-        XCTAssertTrue(thumb.waitForExistence(timeout: 5), "clip A's thumbnail is in the session")
-        thumb.tap()
-        XCTAssertTrue(app.buttons["studioClose"].waitForExistence(timeout: 10), "the clip opens in the Studio")
-        let ready = expectation(for: NSPredicate(format: "label == 'ready'"), evaluatedWith: any("studioDebug.phase"))
-        wait(for: [ready], timeout: 45)
     }
 
     private func closeStudio() {

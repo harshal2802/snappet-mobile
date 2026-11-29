@@ -18,8 +18,15 @@ In the Studio editor's timeline:
   could scrub instead.
 - A trim handle is easier to grab: its touch area is 44 points wide (centred on the clip's edge) and
   as tall as the clip strip (56 points). The handle drawn is still 12 × 44 points.
-- A tap on a clip still selects it. VoiceOver is unchanged: a clip is a button with its trim
-  actions, and the playhead is the adjustable scrubber.
+- The selected clip's handle areas reach 22 points over the clips next to it. A drag that starts
+  there trims the selected clip (intended: that is where the finger reaches for the handle), and a
+  drag from further in scrubs.
+- A tap on a clip still selects it. A short drag (3 points or more) is never also a tap, so a small
+  trim nudge that starts over the next clip never selects that clip.
+- A tap on the ruler (or the lane under the clips) no longer selects a clip. Before, a tap on the
+  part of the ruler just above a clip could select it (the clip's button reached up into the ruler).
+- VoiceOver is unchanged: a clip is a button with its trim actions, and the playhead is the
+  adjustable scrubber.
 
 ## Problem
 
@@ -52,9 +59,11 @@ from points along each row, at the HR timing seed's 10 s clip, selected, 50 poin
 
 ## Change
 
-The timeline has **one drag and one tap**, both on the timeline itself, and the ruler, clip strips,
-trim handles and playhead line take no touches (`allowsHitTesting(false)`). Where a drag starts
-decides, once, what it does:
+The timeline has **one gesture**, on the timeline itself (`DragGesture(minimumDistance: 0)`). The
+ruler, trim handles and playhead line take no touches (`allowsHitTesting(false)`); the clip strips
+have no gesture (they stay hit-testable so VoiceOver can find them by touch). Each touch has one
+outcome: once it has moved 3 points it is a drag, and where it started decides, once, what the drag
+does; a touch that never moved that far is a tap and selects the strip under it:
 
 - `StudioTimelineTouch` (new, pure, CoreGraphics only):
   - `target(at:selectedStrip:)` → `.scrub`, `.trimLeading` or `.trimTrailing`. On the selected clip,
@@ -64,12 +73,18 @@ decides, once, what it does:
   - `stripFrame(...)`: where a clip's strip is for a playhead time and zoom (the same placement the
     view draws).
   - `clip(tappedAt:strips:)`: the strip a tap selects (the later one where a transition overlaps two).
+  - `claims(translation:)` and `outcome(claimed:translation:)`: tap, drag or nothing. A claimed
+    drag is never a tap (the first version ran a separate simultaneous tap gesture, and a short drag
+    also fired it — review of #506).
   - `scrubTime(...)`: the playhead during a scrub — back by the drag's width at the zoom, held inside
     the timeline. `trimDeltaSeconds(...)`: a handle drag in source seconds at the clip's speed.
-- `StudioTimelineView`: the drag (`minimumDistance: 3`) asks `target` at its start location and keeps
-  the answer for the whole drag. A scrub pauses and seeks through `vm.seek` (the same seek gate and
+- `StudioTimelineView`: the gesture claims a drag after 3 points, asks `target` at its start location
+  and keeps the answer, with that start location, in `@State` for the whole drag. `onEnded` reads
+  what this touch claimed and clears it itself, so a trim commit never depends on the order in which
+  a `@GestureState` resets (`@GestureState` only draws the handle's live offset). A drag the system
+  cancels leaves its claim behind; the next touch starts elsewhere and replaces it. A scrub pauses and seeks through `vm.seek` (the same seek gate and
   clamping as before, from any row). A trim moves the handle live and is committed once on drag-end
-  (one undo entry), as before. A `SpatialTapGesture` selects the clip under the tap. The clip strip
+  (one undo entry), as before. A tap selects the clip under it (`clip(tappedAt:strips:)`). The clip strip
   is no longer a `Button`; it is one accessibility element with the button trait and the select
   action, and keeps its label and VoiceOver trim actions. The playhead line keeps its label and
   adjustable action. The overlay bars in the lane keep their own drags and taps, which still win
@@ -77,9 +92,10 @@ decides, once, what it does:
 
 ## Tests
 
-- `StudioTimelineTouchTests` (new, SnappetTests, 17): the strip frame; the line at the clip's start
+- `StudioTimelineTouchTests` (new, SnappetTests, 23): the strip frame; the line at the clip's start
   is the leading handle; each handle's area is 44 points wide (in at ±22, out at ±23) and as tall as
-  the strip; the middle of the clip, the ruler (across its whole width, over the handles too) and the
+  the strip (exact top and bottom edges); a handle area reaching 22 pt into the neighbouring strip;
+  tap or drag (3 pt claims; a claimed short drag is never a tap; a still touch is a tap); the middle of the clip, the ruler (across its whole width, over the handles too) and the
   lane scrub; no trimmable selection → scrub; narrow clips; tap → strip (none on the ruler or lane,
   the later strip on an overlap); scrub mapping and clamping; trim delta at 1×, 2×, 0.5×.
 - `StudioTimelineTouchUITests` (new, SnappetUITests, the HR timing seed's clip A):
@@ -91,6 +107,16 @@ decides, once, what it does:
     the playhead line 15 points above the strip's middle trims 2 s off the start (total 10 → 8 s) and
     the playhead stays at 0; undo brings it back. Then 50-point drags on the line at the middle and
     15 points below, and 15 points left and right of the line, each trim 1 s.
+  - `testATapSelectsAndAShortDragNeverChangesTheSelection` (the whole session's Studio, three
+    clips): a tap selects the first clip; a 6-point drag that starts 12 points over the second clip,
+    inside the first clip's trailing handle area, trims 0.12 s off the first clip and leaves it
+    selected (the second is not); the trailing handle trims 1 s; a tap selects the second clip; a
+    6-point drag on the first clip scrubs and does not select it.
+  - The playhead "settles" checks wait until the read-out has stopped changing (three equal reads
+    0.3 s apart) instead of a fixed `sleep`.
+- `LiveWorkoutStudioWalkthroughTests` step 11d now finds the clip by its label, taps it, checks it is
+  selected, moves the playhead 2 s in, splits (one more clip) and undoes (back to the count before).
+  Before, it looked for `timelineClip`, which the timeline's identifier hid, so the step never ran.
 - Before the fix, with these tests: the ruler test failed (`a 25-point drag from the ruler at -100
   points … moves it half a second`: it moved 0). The trim test's first drag (on the line, 15 points
   above the middle) did not trim in the probe run.
@@ -109,9 +135,10 @@ decides, once, what it does:
 - No phone run (this prompt is simulator-only). The phone's Found 5 was at 4 points left of the line;
   on the simulator the old code trimmed there, so the phone's exact hit is not reproduced — the fix
   removes the reason (the result no longer depends on which view is on top).
-- `studioTimeline`, the timeline's own identifier, is still the one XCUITest sees on the elements
-  inside it (`timelineClip`, `timelineTrimLeading`), as before. The new UI test finds the clip by its
-  label.
+- `studioTimeline` was set on the plain timeline view, so XCUITest saw it on every element inside
+  (`timelineClip`, `timelineTrimLeading` never matched). It is now on a container element
+  (`accessibilityElement(children: .contain)`), so the children keep their own identifiers. The tests
+  still find clips by label (`BEGINSWITH 'Video clip'`), which also tells which one is selected.
 
 ## Owed on device
 
@@ -121,5 +148,11 @@ decides, once, what it does:
 3. **Trim with the playhead at the start**: with the playhead at 0:00, drag the leading handle (on
    the white line, and just left of it) to the right. The clip's start is trimmed; the playhead
    does not move. Undo brings it back.
-4. Tap a clip: it is selected. Tap an overlay bar in the lane and drag it: the overlay moves, the
-   playhead does not.
+4. Tap a clip: it is selected. With a clip selected, a small drag (a few points) on its trailing
+   handle where it hangs over the next clip trims the selected clip and does not select the next one.
+   Tap the ruler: nothing is selected. Tap an overlay bar in the lane and drag it: the overlay moves,
+   the playhead does not.
+5. **VoiceOver**: explore the timeline by touch — each clip strip is found and read ("Video clip,
+   10.0 seconds"), and the playhead is found. Double-tap a clip: it is selected ("…, selected").
+   On the selected clip, the rotor's actions "Trim start / end half a second later / earlier" trim
+   it. On the playhead, swipe up / down moves it ±1 s.

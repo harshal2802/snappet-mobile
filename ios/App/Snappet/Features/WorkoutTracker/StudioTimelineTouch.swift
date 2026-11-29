@@ -4,9 +4,11 @@ import CoreGraphics
 /// timeline view hands in the point where the drag started and the selected clip's strip, both in
 /// the timeline's own coordinates, and gets back which control the drag belongs to.
 ///
-/// The timeline has ONE drag gesture and one tap gesture, both on the timeline itself. The drag
-/// decides from where it started, once, and keeps that for the whole drag; the tap selects the clip
-/// under it. The clip strips, trim handles and playhead line have no gestures and take no touches.
+/// The timeline has ONE gesture, on the timeline itself, and each touch has one outcome
+/// (`outcome`): a touch that moves `claimDistance` is a drag, which decides from where it started,
+/// once, and keeps that for the whole drag; a touch that does not is a tap and selects the strip
+/// under it (a tap on the ruler or the lane selects nothing). The clip strips, trim handles and
+/// playhead line have no gestures (the handles and the line take no touches at all).
 /// Before, each clip strip was a button and each trim handle had its own drag: a drag that started
 /// on the selected clip, or in the part of the ruler just above it, was taken by the clip and never
 /// scrubbed (Found 4 of prompt 319), and which of a handle and the scrub got a touch depended on
@@ -18,7 +20,7 @@ import CoreGraphics
 ///   area trims that edge. The area is `handleTouchWidth` (44 pt) wide, centred on the clip's
 ///   edge, and as tall as the strip (56 pt) — at least the 44 × 44 pt of Apple's guidelines,
 ///   although the handle drawn is 12 × 44 pt. On a clip narrower than 44 pt the two areas meet in
-///   the clip's middle and do not overlap.
+///   the clip's middle and do not overlap. The outer half reaches 22 pt over the neighbouring clip.
 /// - Everywhere else — the ruler, the clip strips, the lane under them, the gaps — the drag
 ///   scrubs, all with the same mapping: the playhead moves back by the drag's width at the zoom.
 ///   (The overlay bars in the lane keep their own drags, which win over the timeline's.)
@@ -31,8 +33,38 @@ enum StudioTimelineTouch {
         case trimTrailing
     }
 
-    /// The width of a trim handle's touch area, centred on the clip's edge.
+    /// The width of a trim handle's touch area, centred on the clip's edge. Half of it lies outside
+    /// the clip: over the neighbouring clip (or the gap), a drag that starts within 22 pt of the
+    /// SELECTED clip's edge trims the selected clip. That is intended — the handles of the selected
+    /// clip are what the finger is reaching for there.
     static let handleTouchWidth: CGFloat = 44
+
+    /// How far a finger must move before a touch is a drag. A touch that never moves this far is a
+    /// tap. A touch is one or the other, never both.
+    static let claimDistance: CGFloat = 3
+
+    /// What a touch on the timeline turned out to be.
+    enum Outcome: Equatable, Sendable {
+        /// It never moved `claimDistance`: it selects the strip under it.
+        case tap
+        /// It moved that far and was claimed as a trim or a scrub: only that happens (no tap).
+        case drag
+        /// It ended past `claimDistance` without being claimed (no move was reported): nothing.
+        case nothing
+    }
+
+    /// Whether a touch that has moved by `translation` is now a drag.
+    static func claims(translation: CGSize) -> Bool {
+        (translation.width * translation.width + translation.height * translation.height)
+            >= claimDistance * claimDistance
+    }
+
+    /// What a touch that ended with `translation` was. `claimed`: a drag was claimed for it while it
+    /// moved.
+    static func outcome(claimed: Bool, translation: CGSize) -> Outcome {
+        if claimed { return .drag }
+        return claims(translation: translation) ? .nothing : .tap
+    }
 
     /// Which control a drag that starts at `point` belongs to. `selectedStrip` is the frame of the
     /// selected clip's strip when it shows trim handles (selected and trimmable), else `nil`.

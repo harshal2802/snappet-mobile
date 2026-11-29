@@ -6,9 +6,10 @@ import SwiftUI
 /// playhead); during playback the strip auto-advances because it's offset by `vm.currentTime`. The
 /// playhead always reads the time under the centre line, so timecode ↔ timeline ↔ preview stay in sync.
 ///
-/// Touches (prompt 324): one drag and one tap on the timeline itself; `StudioTimelineTouch` says from
-/// where a drag started whether it trims or scrubs, and which strip a tap selects. The ruler, strips,
-/// handles and playhead line are drawn only. Only the overlay bars have gestures of their own.
+/// Touches (prompt 324): one gesture on the timeline itself; `StudioTimelineTouch` says whether a
+/// touch is a tap or a drag, from where a drag started whether it trims or scrubs, and which strip a
+/// tap selects. The ruler, strips, handles and playhead line have no gestures. Only the overlay bars
+/// have gestures of their own.
 ///
 /// Trimming is committed **once on drag-end** (live handle feedback is view-local), so there's one
 /// undo entry + one preview rebuild per trim. Thumbnails are a device-only follow-up — strips are
@@ -34,9 +35,17 @@ struct StudioTimelineView: View {
         /// Trimming one edge of the selected clip; `dx` is the drag so far (live feedback).
         case trim(clipID: UUID, leading: Bool, dx: CGFloat)
     }
-    @State private var activeDrag: ActiveDrag?
-    /// True while the timeline's drag is down; resets by itself when the system cancels a drag
-    /// (no `onEnded`), which is when `activeDrag` is cleared too.
+    /// A drag that has moved far enough to be one (`StudioTimelineTouch.claims`), with where it
+    /// started. Set and cleared only by the drag's own `onChanged` / `onEnded`. A drag the system
+    /// cancels gets no `onEnded`; what it left here is replaced by the next drag, which starts
+    /// somewhere else (a different `start`).
+    private struct ClaimedDrag: Equatable {
+        let start: CGPoint
+        var kind: ActiveDrag
+    }
+    @State private var claimed: ClaimedDrag?
+    /// True while a finger is down for the timeline's drag; resets by itself on a cancel. Used only
+    /// to draw a trim handle's live offset, never to decide or commit anything.
     @GestureState private var dragging = false
 
     var body: some View {
@@ -64,8 +73,6 @@ struct StudioTimelineView: View {
             }
             .contentShape(Rectangle())
             .gesture(timelineDrag(width: w))
-            .simultaneousGesture(SpatialTapGesture().onEnded { tap in selectClip(tappedAt: tap.location, width: w) })
-            .onChange(of: dragging) { _, down in if !down { activeDrag = nil } }
             .simultaneousGesture(
                 MagnifyGesture()
                     .updating($pinchScale) { v, s, _ in s = v.magnification }
@@ -91,15 +98,15 @@ struct StudioTimelineView: View {
     @ViewBuilder private func content(offsetX: CGFloat) -> some View {
         let placed = vm.placedClips
         ZStack(alignment: .topLeading) {
-            // The ruler and the strips are drawn only: the timeline's own drag and tap read where a
-            // touch is (prompt 324).
+            // The ruler and the strips have no gestures: the timeline's own drag reads where a touch
+            // is (prompt 324). The strips stay hit-testable, so VoiceOver can find them by touch; with
+            // no gesture of their own, a touch on them still reaches the timeline's drag.
             ruler
                 .frame(height: rulerHeight)
                 .allowsHitTesting(false)
             ForEach(placed, id: \.clip.id) { p in
                 clipStrip(p)
                     .offset(x: CGFloat(p.startSec) * pps, y: rulerHeight + 4)
-                    .allowsHitTesting(false)
             }
             ForEach(vm.timelineOverlays) { ov in
                 // A tag bound to a clip on the timeline is timed by that clip's slot at render, not by
@@ -187,7 +194,8 @@ struct StudioTimelineView: View {
 
     private func handle(_ p: StudioGeometry.PlacedClip, edge: Edge) -> some View {
         var drag: CGFloat = 0
-        if case .trim(let id, let leading, let dx) = activeDrag, id == p.clip.id, leading == (edge == .leading) {
+        if dragging, case .trim(let id, let leading, let dx) = claimed?.kind,
+           id == p.clip.id, leading == (edge == .leading) {
             drag = dx
         }
         return TrimHandle(edge: edge == .leading ? .leading : .trailing, drag: drag)
@@ -232,41 +240,57 @@ struct StudioTimelineView: View {
         return "\(s / 60):" + String(format: "%02d", s % 60)
     }
 
-    // MARK: The timeline's one drag: trim a handle, or scrub (prompt 324)
+    // MARK: The timeline's one gesture: trim a handle, scrub, or tap (prompt 324)
 
-    /// Where the drag started decides, once, what it does (`StudioTimelineTouch.target`): inside a
-    /// trim handle's 44 pt touch area it trims that edge, anywhere else — ruler, strips, lane — it
-    /// scrubs. The overlay bars in the lane keep their own drags, which win over this one.
+    /// One touch, one outcome (`StudioTimelineTouch.outcome`). Once the finger has moved
+    /// `claimDistance` it is a drag, and where it started decides, once, what the drag does: inside
+    /// a trim handle's 44 pt touch area it trims that edge, anywhere else — ruler, strips, lane — it
+    /// scrubs. A touch that never moved that far is a tap and selects the strip under it. A drag is
+    /// never also a tap, so a short trim nudge cannot change the selection. The overlay bars in the
+    /// lane keep their own drags and taps, which win over this gesture.
     private func timelineDrag(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 3)
+        DragGesture(minimumDistance: 0)
             .updating($dragging) { _, down, _ in down = true }
             .onChanged { value in
-                if activeDrag == nil {
+                // Left over from a drag the system cancelled (no onEnded): this is a new touch.
+                if let c = claimed, c.start != value.startLocation { claimed = nil }
+                if claimed == nil {
+                    guard StudioTimelineTouch.claims(translation: value.translation) else { return }
                     let strip = trimmableStrip(width: width)
                     let target = StudioTimelineTouch.target(at: value.startLocation, selectedStrip: strip?.frame)
                     if let strip, target != .scrub {
-                        activeDrag = .trim(clipID: strip.clipID, leading: target == .trimLeading, dx: 0)
+                        claimed = ClaimedDrag(start: value.startLocation,
+                                              kind: .trim(clipID: strip.clipID, leading: target == .trimLeading, dx: 0))
                     } else {
-                        activeDrag = .scrub(startTime: vm.currentTime)
+                        claimed = ClaimedDrag(start: value.startLocation, kind: .scrub(startTime: vm.currentTime))
                         vm.pause()
                     }
                 }
-                switch activeDrag {
+                switch claimed?.kind {
                 case .scrub(let start):
                     vm.seek(to: StudioTimelineTouch.scrubTime(
                         startTime: start, dragX: value.translation.width, pointsPerSecond: pps,
                         total: vm.totalDuration))
                 case .trim(let id, let leading, _):
-                    activeDrag = .trim(clipID: id, leading: leading, dx: value.translation.width)
+                    claimed?.kind = .trim(clipID: id, leading: leading, dx: value.translation.width)
                 case nil:
                     break
                 }
             }
             .onEnded { value in
-                if case .trim(let id, let leading, _) = activeDrag {
-                    commitTrim(clipID: id, leading: leading, dx: value.translation.width)
+                // What this touch claimed, read here and cleared here — not by the gesture state's reset.
+                let mine = claimed.flatMap { $0.start == value.startLocation ? $0.kind : nil }
+                claimed = nil
+                switch StudioTimelineTouch.outcome(claimed: mine != nil, translation: value.translation) {
+                case .tap:
+                    selectClip(tappedAt: value.startLocation, width: width)
+                case .drag:
+                    if case .trim(let id, let leading, _) = mine {
+                        commitTrim(clipID: id, leading: leading, dx: value.translation.width)
+                    }
+                case .nothing:
+                    break
                 }
-                activeDrag = nil
             }
     }
 }
