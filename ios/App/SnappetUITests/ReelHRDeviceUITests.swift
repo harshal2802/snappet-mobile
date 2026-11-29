@@ -50,7 +50,7 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
             waitForPreview(count: 1)
         }
         let session = try checkPreview("session reel", expectClips: ["0@60", "0@200"], noHR: ["0@420"])
-        try exportAndCompare(session, exports: 1)
+        try exportAndCompare(session.runs, placed: session.placed, exports: 1)
         step("Close the reel", screen: "Session detail") {
             let done = app.buttons["Done"].firstMatch
             if done.exists { done.tap() } else { app.swipeDown(velocity: .fast) }
@@ -68,7 +68,7 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
             waitForPreview(count: 2)
         }
         let month = try checkPreview("month reel", expectClips: ["2@60"], noHR: ["1@30", "0@420"])
-        try exportAndCompare(month, exports: 2)
+        try exportAndCompare(month.runs, placed: month.placed, exports: 2)
     }
 
     // MARK: Checks
@@ -84,7 +84,7 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
     /// Every placed clip of the preview: a clip with heart rate is under exactly one stretch of
     /// scorebug whose readings over it are the ramp at its own capture times; a clip without heart
     /// rate is under none. Returns the preview's stretches.
-    private func checkPreview(_ what: String, expectClips: [String], noHR: [String]) throws -> [Run] {
+    private func checkPreview(_ what: String, expectClips: [String], noHR: [String]) throws -> (runs: [Run], placed: [Placed]) {
         let report = try reelReport()
         print("REEL-DEVICE \(what) placements: " + report.placements.map { String(format: "%.2f+%.2f", $0.startSec, $0.durationSec) }.joined(separator: ", "))
         print("REEL-DEVICE \(what) runs: " + report.previewRuns.map { r in
@@ -132,10 +132,10 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
         for key in noHR where !present.contains(key) { lines.append("\(key): not in this reel") }
         print("REEL-DEVICE \(what) preview:\n  " + lines.joined(separator: "\n  "))
         observed("Read \(what) — " + lines.joined(separator: "; "), screen: "Reel editor")
-        return report.previewRuns
+        return (report.previewRuns, placed)
     }
 
-    private func exportAndCompare(_ preview: [Run], exports: Int) throws {
+    private func exportAndCompare(_ preview: [Run], placed: [Placed], exports: Int) throws {
         let export = app.buttons["reelExport"]
         XCTAssertTrue(export.waitForExistence(timeout: 10))
         step("Tap Export", screen: "Reel exported") {
@@ -152,6 +152,29 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
             XCTAssertEqual(a.end, b.end, accuracy: 0.05)
             XCTAssertEqual(a.samples.first?[1] ?? 0, b.samples.first?[1] ?? 0, accuracy: 0.01)
             XCTAssertEqual(a.samples.last?[1] ?? 0, b.samples.last?[1] ?? 0, accuracy: 0.01)
+        }
+        // Prompt 325: at a cut inside a burned stretch the number changes AT the cut. One frame
+        // (40 ms) before it the outgoing clip's number, at it and 10 ms after the incoming clip's.
+        // (Before, the number of the clip before held until the next of its 60 steps: 109 at 40.5 s
+        // where the reading is 160.)
+        for run in report.exportRuns {
+            guard let steps = run.numberSteps, !steps.isEmpty else { continue }
+            func number(at t: Double) -> Double { steps.last { $0[0] <= t + 1e-6 }?[1] ?? steps[0][1] }
+            for (outgoing, incoming) in zip(placed, placed.dropFirst())
+            where incoming.start > run.start + 0.1 && incoming.start < run.end - 0.1 {
+                guard let captureOut = outgoing.clip.capture, let captureIn = incoming.clip.capture else { continue }
+                let cut = incoming.start
+                let wantIn = ramp(captureIn(incoming.startWithin)), wantOut = ramp(captureOut(outgoing.endWithin))
+                let line = String(format: "cut at %.2f s: %.0f at -0.04 s, %.0f at the cut, %.0f at +0.01 s (want %.1f then %.1f)",
+                                  cut, number(at: cut - 0.04), number(at: cut), number(at: cut + 0.01), wantOut, wantIn)
+                print("REEL-DEVICE export \(exports): \(line)")
+                observed("Read export \(exports) — \(line)", screen: "Reel exported")
+                // The step before the cut can be up to a run/59 old: its value is from the outgoing clip.
+                XCTAssertLessThan(abs(number(at: cut - 0.04) - wantOut), abs(number(at: cut - 0.04) - wantIn),
+                                  "\(line): the outgoing clip's number before the cut")
+                XCTAssertEqual(number(at: cut), wantIn, accuracy: 1.0, "\(line): the incoming clip's number at the cut")
+                XCTAssertEqual(number(at: cut + 0.01), wantIn, accuracy: 1.0, "\(line): just after the cut")
+            }
         }
         print("REEL-DEVICE export \(exports): \(report.exportRuns.map { String(format: "%.2f–%.2f", $0.start, $0.end) }) "
               + "file \(report.exportedFile ?? "none")")
@@ -175,7 +198,7 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
 
     private struct Segment: Decodable { let mediaItemId: String; let startWithinMedia: Double; let endWithinMedia: Double }
     private struct Placement: Decodable { let mediaItemId: String; let startSec: Double; let durationSec: Double; let segmentIndex: Int? }
-    private struct Run: Decodable { let start: Double; let end: Double; let samples: [[Double]] }
+    private struct Run: Decodable { let start: Double; let end: Double; let samples: [[Double]]; let numberSteps: [[Double]]? }
     private struct Report: Decodable {
         let previews: Int
         let segments: [Segment]

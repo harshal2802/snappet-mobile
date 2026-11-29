@@ -386,7 +386,8 @@ final class ReelViewModel {
         let styled = styleTile(restHR: at.run.restHR)
         let tile = at.run.values.wouldDraw(styled) ? styled : HRTile.feedClipScorebug(restHR: at.run.restHR)
         guard at.run.values.wouldDraw(tile) else { return nil }
-        return (tile, at.run.values, at.fraction)
+        // Read where the burn reads (prompt 325): at a cut, the new clip's first reading.
+        return (tile, at.run.values, at.run.values.readingFraction(atVideoFraction: at.fraction))
     }
 
     /// The saved Clips overlay default's tile (design + stats + transparency), or the built-in look.

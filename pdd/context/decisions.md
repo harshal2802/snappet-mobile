@@ -13835,3 +13835,25 @@ since a button label alone ("Delete", "Allow") could belong to any alert. Device
 their own, `SnappetDevice`, with `systemAttachmentLifetime = keepNever`, so XCTest takes no automatic
 screenshot or UI snapshot at a failure (they could show another app); the simulator and CI keep
 theirs on the `Snappet` scheme. The report script shows named steps only.
+
+## 2026-11-29 — An exported scorebug changes at a cut, not at its next step (prompt 325)
+
+The export's live number (and zone, %HRR) is a step function: `HROverlayValues.segments` reads 60
+points over the tile and holds each until the next. A reel run is several clips of one session, so
+a cut between clips fell between two steps and the clip before's number held until the next one (on
+the phone: 109 at 40.5 s where the reading is 160, up to 0.9 s). A run now carries its cuts
+(`ReelHeartRate.Run.cutsSec` → `HROverlayValues(cutsSec:)`), and `segments` adds a step at each cut
+that reads the next clip's first reading. The step is put up `cutLeadSec` (2 ms) before the cut,
+far less than a frame, so the cut's own frame shows the new number however its time rounds. Inside a
+clip the 60 steps are unchanged (the preview reads every frame; making the burn as fine would mean
+many more layers for a number that already moves slowly). `readingFraction(atVideoFraction:)` is the
+one place a reading is read at, for the preview's tile and every export step, so both agree at a cut
+(the preview read the old clip's last reading on the cut's exact instant).
+
+`StudioOverlays`' opacity gates are half open, `[start, end)`: a window fades out over the last
+`eps` before its end (under a millisecond of the timeline) instead of after it. Before, at a
+boundary between two readings both were fully drawn at that instant, and a frame landing exactly on
+a cut would have shown both numbers on top of each other; the same holds for the Studio's two tiles
+at a transition's handover (prompt 303). The gauge's arc glides between steps as before but snaps at
+a cut (`gaugeKeyframes`). The Studio export and "Share with heart rate" never had the lag: each
+Studio clip is its own tile and the switch is the tile's gate; a share is one clip.

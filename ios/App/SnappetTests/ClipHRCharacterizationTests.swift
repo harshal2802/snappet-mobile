@@ -142,7 +142,9 @@ final class ClipHRCharacterizationTests: XCTestCase {
     }
 
     static func digest(_ tile: ResolvedHRTile?) -> String {
-        tile.map { "tile#\(hash(String(describing: $0)))" } ?? "notile"
+        // A segment's `atCut` (prompt 325) is only ever true inside a reel run of several clips;
+        // none of these surfaces has one. Its default is left out so the recorded hashes hold.
+        tile.map { "tile#\(hash(String(describing: $0).replacingOccurrences(of: ", atCut: false", with: "")))" } ?? "notile"
     }
 
     // MARK: Each surface
