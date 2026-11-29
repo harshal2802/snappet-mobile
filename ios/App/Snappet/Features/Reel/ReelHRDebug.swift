@@ -30,6 +30,9 @@ final class ReelHRDebug: @unchecked Sendable {
         var start: Double
         var end: Double
         var samples: [[Double]]
+        /// The burned live number (export only, prompt 325): each step as `[reel second it is put
+        /// up, bpm]`, from the tile's segments. `nil` for the preview, which reads every frame.
+        var numberSteps: [[Double]]? = nil
     }
 
     struct Report: Codable, Equatable, Sendable {
@@ -69,8 +72,12 @@ final class ReelHRDebug: @unchecked Sendable {
     /// The scorebugs an export burns (`ReelExporter.placedScorebugs`).
     func exported(_ placed: [PlacedClipHR]) {
         guard StudioHRTimingDebug.isRecording else { return }
-        let runs = placed.map {
-            Run(start: Self.r($0.startSec), end: Self.r($0.startSec + $0.durationSec), samples: Self.points($0.samples))
+        let runs = placed.map { p in
+            let steps = p.tile?.metrics.first { $0.metric == .bpm }?.segments.map {
+                [Self.r(p.startSec + $0.start * p.durationSec), Double($0.reading.value) ?? -1]
+            }
+            return Run(start: Self.r(p.startSec), end: Self.r(p.startSec + p.durationSec),
+                       samples: Self.points(p.samples), numberSteps: steps)
         }
         lock.withLock {
             report.exports += 1

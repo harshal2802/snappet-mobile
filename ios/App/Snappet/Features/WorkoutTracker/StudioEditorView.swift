@@ -180,13 +180,18 @@ struct StudioEditorView: View {
             if case .failed(let msg) = vm.exportState { Text(msg) }
         }
         // A revert in Photos cleared a trim made on the baked video (prompt 326).
-        .alert(StudioEditorState.revertMovedTrimTitle,
-               isPresented: Binding(get: { vm.state.showsRevertNote },
-                                    set: { if !$0 { vm.dismissRevertNote() } })) {
+        .alert(StudioEditorState.revertMovedTrimTitle, isPresented: revertNoteBinding) {
             Button("OK") { vm.dismissRevertNote() }
         } message: {
             Text(StudioEditorState.revertMovedTrimMessage)
         }
+    }
+
+    /// The "Reverted in Photos" note (prompt 326). A named binding, like the other alerts', keeps the
+    /// body's modifier chain cheap enough to type-check (an inline `Binding(get:set:)` here timed out on CI).
+    private var revertNoteBinding: Binding<Bool> {
+        Binding(get: { vm.state.showsRevertNote },
+                set: { if !$0 { vm.dismissRevertNote() } })
     }
 
     /// A Bool binding for one case of `presented`. Closing only clears the case it is bound to,
@@ -554,6 +559,9 @@ struct StudioEditorView: View {
 
     private var timeline: some View {
         StudioTimelineView(vm: vm)
+            // A container element (prompt 324): an identifier set on the plain view was the one
+            // XCUITest saw on every element inside it, hiding `timelineClip`, `timelineTrimLeading`, ….
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("studioTimeline")
     }
 
