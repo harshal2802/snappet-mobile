@@ -26,7 +26,7 @@ import XCTest
         let card = app.buttons["moduleCard.festival"]
         var tries = 0
         while !card.exists && tries < 10 { app.swipeUp(); tries += 1 }
-        XCTAssertTrue(card.waitForExistence(timeout: 6), "App Library should have a Festival card")
+        XCTAssertTrue(card.waitForExistence(timeout: UITestWait.ceiling), "App Library should have a Festival card")
         tries = 0
         while !card.isHittable && tries < 10 { app.swipeUp(); tries += 1 }
         card.tap()
@@ -40,7 +40,7 @@ import XCTest
 
         // 1 — the opt-in empty state: download leads, import beneath, data-posture card.
         let browse = app.buttons["festival.catalog.browse"]
-        XCTAssertTrue(browse.waitForExistence(timeout: 6), "fresh store should show the empty state")
+        XCTAssertTrue(browse.waitForExistence(timeout: UITestWait.ceiling), "fresh store should show the empty state")
         XCTAssertTrue(app.buttons["festival.catalog.import"].exists,
                       "the power-user file import should sit beneath the download CTA")
         snap("festival-empty")
@@ -48,11 +48,11 @@ import XCTest
         // 2 — the hosted-catalog browse sheet opens with its own stack. Its list content depends
         // on the network, so assert only the sheet chrome (deterministic offline AND online).
         browse.tap()
-        XCTAssertTrue(app.navigationBars["Snappet Lineups"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.navigationBars["Snappet Lineups"].waitForExistence(timeout: UITestWait.ceiling),
                       "the browse sheet should present")
         snap("festival-browse")
         app.buttons["festival.browse.cancel"].tap()
-        XCTAssertTrue(app.buttons["festival.catalog.browse"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.buttons["festival.catalog.browse"].waitForExistence(timeout: UITestWait.ceiling),
                       "cancel should return to the empty state")
     }
 
@@ -68,30 +68,30 @@ import XCTest
 
         // 1 — the welcome cover is the module's first frame (assert via the headline static text —
         // the tour container carries no id so its buttons stay in the tree).
-        XCTAssertTrue(app.staticTexts["Plan it. Dance it."].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.staticTexts["Plan it. Dance it."].waitForExistence(timeout: UITestWait.ceiling),
                       "first open shows the value tour cover")
         snap("festival-gs-tour-cover")
 
         // 2 — take the tour: cover → three teaching cards → Get started.
         app.buttons["festival.tour.take"].tap()
         let next = app.buttons["festival.tour.next"]
-        XCTAssertTrue(next.waitForExistence(timeout: 4), "the first teaching card advances with Next")
+        XCTAssertTrue(next.waitForExistence(timeout: UITestWait.ceiling), "the first teaching card advances with Next")
         next.tap()
-        XCTAssertTrue(app.buttons["festival.tour.next"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["festival.tour.next"].waitForExistence(timeout: UITestWait.ceiling))
         app.buttons["festival.tour.next"].tap()
         let getStarted = app.buttons["festival.tour.getStarted"]
-        XCTAssertTrue(getStarted.waitForExistence(timeout: 4), "the last card ends on Get started")
+        XCTAssertTrue(getStarted.waitForExistence(timeout: UITestWait.ceiling), "the last card ends on Get started")
         getStarted.tap()
 
         // 3 — the guided checklist replaces the empty state: step 1 active, progress 0 of 3.
-        XCTAssertTrue(app.staticTexts["festival.gs.checklist.title"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.staticTexts["festival.gs.checklist.title"].waitForExistence(timeout: UITestWait.ceiling),
                       "the tour hands off to the setup checklist")
         XCTAssertTrue(app.buttons["festival.gs.addLineup"].exists, "the primary CTA is still Add a lineup")
         snap("festival-gs-checklist")
 
         // 4 — "I'll explore on my own" dismisses to the plain empty state (download leads).
         app.buttons["festival.gs.explore"].tap()
-        XCTAssertTrue(app.buttons["festival.catalog.browse"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.buttons["festival.catalog.browse"].waitForExistence(timeout: UITestWait.ceiling),
                       "dismissing lands on the plain empty state")
         XCTAssertFalse(app.buttons["festival.gs.addLineup"].exists,
                        "the checklist is gone once dismissed")
@@ -99,7 +99,7 @@ import XCTest
         // 5 — tour-once: pop to the App Library and re-open — no tour, no checklist, plain empty state.
         app.navigationBars.buttons.firstMatch.tap()
         openFestival(app)
-        XCTAssertTrue(app.buttons["festival.catalog.browse"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.buttons["festival.catalog.browse"].waitForExistence(timeout: UITestWait.ceiling),
                       "re-opening goes straight to the empty state")
         XCTAssertFalse(app.staticTexts["Plan it. Dance it."].exists,
                        "the tour is never shown twice")
@@ -114,17 +114,17 @@ import XCTest
 
         // Skip the tour from the cover.
         let skip = app.buttons["festival.tour.skipCover"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 6), "onboarding opens on the tour cover")
+        XCTAssertTrue(skip.waitForExistence(timeout: UITestWait.ceiling), "onboarding opens on the tour cover")
         skip.tap()
 
         // The seeded lineup lists (checklist already collapsed — a lineup is installed).
         let lineup = app.buttons["festival.lineup.snappet-test-festival"]
-        XCTAssertTrue(lineup.waitForExistence(timeout: 6), "the seeded lineup should list")
+        XCTAssertTrue(lineup.waitForExistence(timeout: UITestWait.ceiling), "the seeded lineup should list")
         lineup.tap()
 
         // The banner rides above the day schedule, nudging the next step (star a set).
         let bannerTitle = app.staticTexts["festival.gs.banner.title"]
-        XCTAssertTrue(bannerTitle.waitForExistence(timeout: 6),
+        XCTAssertTrue(bannerTitle.waitForExistence(timeout: UITestWait.ceiling),
                       "the checklist collapses to a nudge banner on the schedule")
         snap("festival-gs-banner")
 
@@ -142,13 +142,13 @@ import XCTest
 
         // 1 — the seeded lineup lists; push its schedule.
         let lineup = app.buttons["festival.lineup.snappet-test-festival"]
-        XCTAssertTrue(lineup.waitForExistence(timeout: 6), "the seeded lineup should list")
+        XCTAssertTrue(lineup.waitForExistence(timeout: UITestWait.ceiling), "the seeded lineup should list")
         lineup.tap()
 
         // 2 — day schedule: stage-grouped rows, the anchor set glowing NOW.
         let nowBadge = app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH 'Now'")).firstMatch
-        XCTAssertTrue(nowBadge.waitForExistence(timeout: 6), "the live set should carry a NOW pill")
+        XCTAssertTrue(nowBadge.waitForExistence(timeout: UITestWait.ceiling), "the live set should carry a NOW pill")
         XCTAssertTrue(app.staticTexts["Fred Midnight"].exists)
         XCTAssertTrue(app.staticTexts["Pyramid Stage"].exists, "rows group by stage")
         snap("festival-schedule")
@@ -156,7 +156,7 @@ import XCTest
         // 3 — star the overlapping pair → both rows flag the clash; unstar clears it.
         app.buttons["festival.star.Overtone"].tap()
         app.buttons["festival.star.Electric Fern"].tap()
-        XCTAssertTrue(app.staticTexts["festival.clash.Overtone"].waitForExistence(timeout: 4),
+        XCTAssertTrue(app.staticTexts["festival.clash.Overtone"].waitForExistence(timeout: UITestWait.ceiling),
                       "starring two overlapping sets should flag a clash")
         XCTAssertTrue(app.staticTexts["festival.clash.Electric Fern"].exists)
         snap("festival-clash")
@@ -166,9 +166,9 @@ import XCTest
 
         // 4 — "I'm here" starts the dance-session spine and opens the live sheet.
         let imHere = app.buttons["festival.imHere"]
-        XCTAssertTrue(imHere.waitForExistence(timeout: 4), "a live set should offer I'm here")
+        XCTAssertTrue(imHere.waitForExistence(timeout: UITestWait.ceiling), "a live set should offer I'm here")
         imHere.tap()
-        XCTAssertTrue(app.staticTexts["festival.live.artist"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.staticTexts["festival.live.artist"].waitForExistence(timeout: UITestWait.ceiling),
                       "the live sheet should open on the claimed artist")
         XCTAssertTrue(app.buttons["festival.live.record"].exists, "the record-clip control rides along")
         snap("festival-live")
@@ -176,16 +176,16 @@ import XCTest
         // 5 — switch opens "Where are you now?" (prompt 232) with up next; picking claims it.
         app.buttons["festival.live.switch"].tap()
         let overtone = app.buttons["festival.where.set.Overtone"]
-        XCTAssertTrue(overtone.waitForExistence(timeout: 6), "the picker should offer up next")
+        XCTAssertTrue(overtone.waitForExistence(timeout: UITestWait.ceiling), "the picker should offer up next")
         snap("festival-where")
         overtone.tap()
-        XCTAssertTrue(imHere.waitForExistence(timeout: 6))
+        XCTAssertTrue(imHere.waitForExistence(timeout: UITestWait.ceiling))
         let onOvertone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS 'Overtone'"), object: imHere)
         XCTAssertEqual(XCTWaiter().wait(for: [onOvertone], timeout: 6), .completed,
                        "switching should move the claim to Overtone")
         imHere.tap()
-        XCTAssertTrue(app.staticTexts["festival.live.artist"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["festival.live.artist"].waitForExistence(timeout: UITestWait.ceiling))
         XCTAssertEqual(app.staticTexts["festival.live.artist"].label, "Overtone")
         snap("festival-switched")
 
@@ -194,24 +194,24 @@ import XCTest
         if !endSet.isHittable { app.swipeUp() }
         endSet.tap()
         let rest = app.buttons["festival.where.break"]
-        XCTAssertTrue(rest.waitForExistence(timeout: 6), "ending a set should ask what's next")
+        XCTAssertTrue(rest.waitForExistence(timeout: UITestWait.ceiling), "ending a set should ask what's next")
         XCTAssertTrue(app.buttons["festival.where.walking"].exists)
         rest.tap()
         let whereNow = app.buttons["festival.whereNow"]
-        XCTAssertTrue(whereNow.waitForExistence(timeout: 6), "a break shows the break bar")
+        XCTAssertTrue(whereNow.waitForExistence(timeout: UITestWait.ceiling), "a break shows the break bar")
         XCTAssertTrue(whereNow.label.contains("On a break"))
         snap("festival-break")
 
         // 7 — from the break: End the night — heading home. The CTA returns to I'm here.
         whereNow.tap()
         // The last row of a List — off-screen rows aren't in the tree until scrolled to.
-        XCTAssertTrue(app.buttons["festival.where.break"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["festival.where.break"].waitForExistence(timeout: UITestWait.ceiling))
         let endNight = app.buttons["festival.where.endNight"]
         var swipes = 0
         while !(endNight.exists && endNight.isHittable) && swipes < 5 { app.swipeUp(); swipes += 1 }
         XCTAssertTrue(endNight.exists, "What's next should offer End the night — heading home")
         endNight.tap()
-        XCTAssertTrue(imHere.waitForExistence(timeout: 6), "ending should surface the CTA again")
+        XCTAssertTrue(imHere.waitForExistence(timeout: UITestWait.ceiling), "ending should surface the CTA again")
         XCTAssertTrue(imHere.label.contains("I'm here"),
                       "after ending, the claim CTA should reset from On the floor")
     }
@@ -223,29 +223,29 @@ import XCTest
         openFestival(app)
         let lineup = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH 'festival.lineup.'")).firstMatch
-        XCTAssertTrue(lineup.waitForExistence(timeout: 6))
+        XCTAssertTrue(lineup.waitForExistence(timeout: UITestWait.ceiling))
         // The Festival home's "where am I" card: the seeded festival is on today.
         let start = app.buttons["festival.home.startNight"]
-        XCTAssertTrue(start.waitForExistence(timeout: 6), "a festival on today offers Start the night")
+        XCTAssertTrue(start.waitForExistence(timeout: UITestWait.ceiling), "a festival on today offers Start the night")
         snap("festival-home")
         start.tap()
-        XCTAssertTrue(app.buttons["festival.home.where"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.buttons["festival.home.where"].waitForExistence(timeout: UITestWait.ceiling),
                       "a started night offers What's next from home")
         snap("festival-home-night")
         lineup.tap()
 
         // A set's page: I'm here + Edit time.
         let row = app.buttons["festival.set.Overtone"]
-        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        XCTAssertTrue(row.waitForExistence(timeout: UITestWait.ceiling))
         row.tap()
-        XCTAssertTrue(app.buttons["festival.set.imHere"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["festival.set.imHere"].waitForExistence(timeout: UITestWait.ceiling))
         app.buttons["festival.set.editTime"].tap()
         let plus15 = app.buttons["festival.editTime.plus15"]
-        XCTAssertTrue(plus15.waitForExistence(timeout: 6))
+        XCTAssertTrue(plus15.waitForExistence(timeout: UITestWait.ceiling))
         plus15.tap()
         snap("festival-edit-time")
         app.buttons["festival.editTime.save"].tap()
-        XCTAssertTrue(app.staticTexts["festival.set.edited"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.staticTexts["festival.set.edited"].waitForExistence(timeout: UITestWait.ceiling),
                       "an edited set says what the lineup's time was")
         snap("festival-set-edited")
 
@@ -259,16 +259,16 @@ import XCTest
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.buttons["festival.share.menu"].tap()
         let edit = app.buttons["festival.editLineup"]
-        XCTAssertTrue(edit.waitForExistence(timeout: 4))
+        XCTAssertTrue(edit.waitForExistence(timeout: UITestWait.ceiling))
         edit.tap()
         let delay = app.buttons["festival.edit.delay"]
-        XCTAssertTrue(delay.waitForExistence(timeout: 6))
+        XCTAssertTrue(delay.waitForExistence(timeout: UITestWait.ceiling))
         snap("festival-edit-lineup")
         delay.tap()
-        XCTAssertTrue(app.staticTexts["festival.delay.summary"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["festival.delay.summary"].waitForExistence(timeout: UITestWait.ceiling))
         snap("festival-delay")
         app.buttons["festival.delay.apply"].tap()
-        XCTAssertTrue(app.buttons["festival.edit.done"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["festival.edit.done"].waitForExistence(timeout: UITestWait.ceiling))
         app.buttons["festival.edit.done"].tap()
     }
 
@@ -290,12 +290,12 @@ import XCTest
 
         openFestival(app)
         let lineup = app.buttons["festival.lineup.snappet-test-festival"]
-        XCTAssertTrue(lineup.waitForExistence(timeout: 6), "the seeded lineup should list")
+        XCTAssertTrue(lineup.waitForExistence(timeout: UITestWait.ceiling), "the seeded lineup should list")
         lineup.tap()
 
         // Open For You from the schedule's ✨ toolbar button.
         let forYou = app.buttons["festival.forYou"]
-        XCTAssertTrue(forYou.waitForExistence(timeout: 6), "the schedule should offer a For-You button")
+        XCTAssertTrue(forYou.waitForExistence(timeout: UITestWait.ceiling), "the schedule should offer a For-You button")
         forYou.tap()
         // The sheet asks for notification permission on open; the interruption monitor above
         // dismisses the springboard dialog on the next real tap (add / done) — no stray app.tap().
@@ -303,10 +303,10 @@ import XCTest
         // The returning artist (Overtone) is suggested, with the HR-history reason line. The ＋★
         // button carries its own id (the container is left id-less so it isn't flattened).
         let add = app.buttons["festival.forYou.add.Overtone"]
-        XCTAssertTrue(add.waitForExistence(timeout: 8),
+        XCTAssertTrue(add.waitForExistence(timeout: UITestWait.ceiling),
                       "the For-You sheet should open and suggest an artist from your HR history")
         let reason = app.staticTexts["festival.forYou.reason.Overtone"]
-        XCTAssertTrue(reason.waitForExistence(timeout: 4)
+        XCTAssertTrue(reason.waitForExistence(timeout: UITestWait.ceiling)
                       && reason.label.contains("peaked"),
                       "the reason line should cite your heart-rate history")
         snap("festival-foryou")
@@ -318,7 +318,7 @@ import XCTest
 
         // The lead-time control is present and changeable.
         let lead = app.buttons["festival.forYou.lead"]
-        XCTAssertTrue(lead.waitForExistence(timeout: 4), "a lead-time control should be offered")
+        XCTAssertTrue(lead.waitForExistence(timeout: UITestWait.ceiling), "a lead-time control should be offered")
 
         app.buttons["festival.forYou.done"].tap()
     }
@@ -335,10 +335,10 @@ import XCTest
 
         // 1 — the review sheet, from the schedule's toolbar.
         let reviewButton = app.buttons["festival.reviewTags"]
-        XCTAssertTrue(reviewButton.waitForExistence(timeout: 6))
+        XCTAssertTrue(reviewButton.waitForExistence(timeout: UITestWait.ceiling))
         reviewButton.tap()
         let summary = app.staticTexts["festival.review.summary"]
-        XCTAssertTrue(summary.waitForExistence(timeout: 8), "the sheet should match and summarize")
+        XCTAssertTrue(summary.waitForExistence(timeout: UITestWait.ceiling), "the sheet should match and summarize")
         XCTAssertTrue(summary.label.contains("3 clips") && summary.label.contains("1 auto-tagged")
                       && summary.label.contains("2 need you"),
                       "seed contract: 1 auto + 2 needs-you (got '\(summary.label)')")
@@ -363,7 +363,7 @@ import XCTest
         // 3 — Change › on the two-sets-live clip (proposed Static Bloom): pick Coral Circuit.
         app.buttons["festival.review.change.Static Bloom"].tap()
         let coral = app.buttons["Coral Circuit · Arcadia"]
-        XCTAssertTrue(coral.waitForExistence(timeout: 4), "the dialog offers every live candidate")
+        XCTAssertTrue(coral.waitForExistence(timeout: UITestWait.ceiling), "the dialog offers every live candidate")
         coral.tap()
         let resolved = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS '1 needs you'"), object: summary)
@@ -375,9 +375,9 @@ import XCTest
         // 4 — set detail from the schedule row: hero stats, the set's HR slice + peak callout,
         // the ✦ AUTO clip, and the reel CTA into the shared ReelView.
         let setLink = app.buttons["festival.set.Neon Harbor"]
-        XCTAssertTrue(setLink.waitForExistence(timeout: 6))
+        XCTAssertTrue(setLink.waitForExistence(timeout: UITestWait.ceiling))
         setLink.tap()
-        XCTAssertTrue(app.staticTexts["festival.set.artist"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["festival.set.artist"].waitForExistence(timeout: UITestWait.ceiling))
         XCTAssertEqual(app.staticTexts["festival.set.artist"].label, "Neon Harbor")
         XCTAssertTrue(app.descendants(matching: .any)["festival.set.stats"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["festival.set.hrChart"]
@@ -389,11 +389,11 @@ import XCTest
 
         // 5 — recap: hero numbers + artists ranked by YOUR heart rate (Neon Harbor's 171 first).
         app.buttons["festival.recap"].tap()
-        XCTAssertTrue(app.staticTexts["festival.recap.nights"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["festival.recap.nights"].waitForExistence(timeout: UITestWait.ceiling))
         XCTAssertEqual(app.staticTexts["festival.recap.nights"].label, "1 night on the floor")
         let neonRow = app.buttons["festival.recap.artist.Neon Harbor"]
         let bloomRow = app.buttons["festival.recap.artist.Static Bloom"]
-        XCTAssertTrue(neonRow.waitForExistence(timeout: 6))
+        XCTAssertTrue(neonRow.waitForExistence(timeout: UITestWait.ceiling))
         XCTAssertTrue(bloomRow.exists)
         XCTAssertLessThan(neonRow.frame.minY, bloomRow.frame.minY,
                           "♥ 171 at Neon Harbor outranks Static Bloom")
@@ -410,18 +410,18 @@ import XCTest
         let app = launch([FestivalSeed.planArgument])
         openFestival(app)
         let lineup = app.buttons["festival.lineup.snappet-test-festival"]
-        XCTAssertTrue(lineup.waitForExistence(timeout: 6), "the seeded lineup should list")
+        XCTAssertTrue(lineup.waitForExistence(timeout: UITestWait.ceiling), "the seeded lineup should list")
         lineup.tap()
 
         // Open the ⋯ share menu → "Share my plan".
         let menu = app.buttons["festival.share.menu"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 6), "the schedule should offer a share menu")
+        XCTAssertTrue(menu.waitForExistence(timeout: UITestWait.ceiling), "the schedule should offer a share menu")
         menu.tap()
         app.buttons["Share my plan"].tap()
 
         // The plan encodes into a black-on-white QR (the plan seed starred Jade Groove).
         let qr = app.images["festival.share.qr"]
-        XCTAssertTrue(qr.waitForExistence(timeout: 6), "a small plan renders as a scannable QR")
+        XCTAssertTrue(qr.waitForExistence(timeout: UITestWait.ceiling), "a small plan renders as a scannable QR")
         XCTAssertTrue(app.staticTexts["festival.share.formNote"].exists,
                       "the sheet says whether the code is in-the-code or an install link")
         snap("festival-share-plan")
@@ -429,7 +429,7 @@ import XCTest
         // Switch to the whole lineup — still a code (the seed lineup is small). Segmented-picker
         // segments surface as top-level buttons by their label, not as children of the picker id.
         app.buttons["Whole lineup"].tap()
-        XCTAssertTrue(qr.waitForExistence(timeout: 4), "the whole seeded lineup also fits a code")
+        XCTAssertTrue(qr.waitForExistence(timeout: UITestWait.ceiling), "the whole seeded lineup also fits a code")
 
         // The Scan tab opens the receive scanner (camera permission handled inline — no real camera).
         app.buttons["Scan"].tap()
@@ -453,17 +453,17 @@ import XCTest
 
         // From the empty state, open the friend's-QR scanner.
         let scan = app.buttons["festival.scan"]
-        XCTAssertTrue(scan.waitForExistence(timeout: 6), "the empty state should offer QR scan")
+        XCTAssertTrue(scan.waitForExistence(timeout: UITestWait.ceiling), "the empty state should offer QR scan")
         scan.tap()
 
         // Feed a canned scanned value through the real onScan path (no camera).
         let sample = app.buttons["festival.scan.sample"]
-        XCTAssertTrue(sample.waitForExistence(timeout: 6),
+        XCTAssertTrue(sample.waitForExistence(timeout: UITestWait.ceiling),
                       "the scanner should offer the canned-scan seam under the UI-test arg")
         sample.tap()
 
         // The import-confirm sheet must present once the scanner has dismissed (the sheet-timing guard).
-        XCTAssertTrue(app.buttons["festival.import.confirm"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.buttons["festival.import.confirm"].waitForExistence(timeout: UITestWait.ceiling),
                       "scanning a code should present the import-confirm sheet after the scanner dismisses")
         snap("festival-scan-import")
     }
@@ -479,27 +479,27 @@ import XCTest
         openFestival(app)
 
         let poster = app.buttons["festival.poster.scan"]
-        XCTAssertTrue(poster.waitForExistence(timeout: 6),
+        XCTAssertTrue(poster.waitForExistence(timeout: UITestWait.ceiling),
                       "the empty state should offer poster scan")
         poster.tap()
 
         // The capture sheet: use the canned sample (drives the flow with no camera) then build.
         let sample = app.buttons["festival.poster.sample"]
-        XCTAssertTrue(sample.waitForExistence(timeout: 6), "the capture sheet should offer a sample")
+        XCTAssertTrue(sample.waitForExistence(timeout: UITestWait.ceiling), "the capture sheet should offer a sample")
         sample.tap()
         app.buttons["festival.poster.build"].tap()
         snap("festival-poster-capture")
 
         // The draft-review editor, pre-filled from the parsed poster.
         let name = app.textFields["festival.poster.name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 6), "building lands in the draft-review editor")
+        XCTAssertTrue(name.waitForExistence(timeout: UITestWait.ceiling), "building lands in the draft-review editor")
         XCTAssertEqual(name.value as? String, "Sunset Sounds 2026",
                        "the festival title guess pre-fills the name field")
         snap("festival-poster-draft")
 
         // Install: the draft validates and becomes a lineup in "Your festivals".
         app.buttons["festival.poster.install"].tap()
-        XCTAssertTrue(app.staticTexts["Sunset Sounds 2026"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.staticTexts["Sunset Sounds 2026"].waitForExistence(timeout: UITestWait.ceiling),
                       "a valid poster draft installs as a lineup")
     }
 
@@ -510,11 +510,11 @@ import XCTest
         openFestival(app)
 
         let create = app.buttons["festival.create"]
-        XCTAssertTrue(create.waitForExistence(timeout: 6), "the empty state should offer Create a lineup")
+        XCTAssertTrue(create.waitForExistence(timeout: UITestWait.ceiling), "the empty state should offer Create a lineup")
         create.tap()
 
         let name = app.textFields["festival.poster.name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 6), "Create opens a blank lineup form")
+        XCTAssertTrue(name.waitForExistence(timeout: UITestWait.ceiling), "Create opens a blank lineup form")
         XCTAssertTrue(app.navigationBars["New lineup"].exists)
         name.tap(); name.typeText("Backyard Fest")
         let artist = app.textFields["festival.row.artist"].firstMatch
@@ -526,9 +526,9 @@ import XCTest
         app.buttons["festival.poster.install"].tap()
 
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Backyard Fest'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 6), "a filled-in lineup installs")
+        XCTAssertTrue(row.waitForExistence(timeout: UITestWait.ceiling), "a filled-in lineup installs")
         row.tap()
-        XCTAssertTrue(app.buttons["festival.set.DJ Me"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.buttons["festival.set.DJ Me"].waitForExistence(timeout: UITestWait.ceiling),
                       "the created set is on the schedule")
         XCTAssertTrue(app.buttons["festival.set.Headliner"].exists, "and the chained second artist")
 
@@ -536,13 +536,13 @@ import XCTest
         app.buttons["festival.share.menu"].tap()
         app.buttons["festival.editLineup"].tap()
         let menu = app.buttons["festival.edit.menu"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 6))
+        XCTAssertTrue(menu.waitForExistence(timeout: UITestWait.ceiling))
         menu.tap()
         app.buttons["festival.edit.addDay"].tap()
         let add = app.buttons["festival.addDay.save"]
-        XCTAssertTrue(add.waitForExistence(timeout: 6))
+        XCTAssertTrue(add.waitForExistence(timeout: UITestWait.ceiling))
         add.tap()
-        XCTAssertTrue(app.staticTexts["No sets this day yet"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.staticTexts["No sets this day yet"].waitForExistence(timeout: UITestWait.ceiling),
                       "the new day appears, ready for sets")
         snap("festival-create-add-day")
 
@@ -550,7 +550,7 @@ import XCTest
         menu.tap()
         app.buttons["festival.edit.addStage"].tap()
         let stageName = app.textFields["festival.stageAdd.name"]
-        XCTAssertTrue(stageName.waitForExistence(timeout: 6), "Add a stage opens the stage form")
+        XCTAssertTrue(stageName.waitForExistence(timeout: UITestWait.ceiling), "Add a stage opens the stage form")
         XCTAssertTrue(app.navigationBars["Add a stage"].exists)
         stageName.tap(); stageName.typeText("The Tent")
         let first = app.textFields["festival.row.artist"].firstMatch
@@ -561,7 +561,7 @@ import XCTest
         let save = app.buttons["festival.stageAdd.save"]
         XCTAssertEqual(save.label, "Add 2", "the whole running order saves at once")
         save.tap()
-        XCTAssertTrue(app.buttons["festival.edit.set.Opener"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.buttons["festival.edit.set.Opener"].waitForExistence(timeout: UITestWait.ceiling),
                       "the new stage appears with its sets")
         XCTAssertTrue(app.buttons["festival.edit.set.Closer"].exists)
         app.buttons["festival.edit.done"].tap()
