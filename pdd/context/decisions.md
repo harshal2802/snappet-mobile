@@ -13783,6 +13783,32 @@ what found the bug. Audit method, kept for next time: list the functions in the 
 call `swift_task_isCurrentExecutor` (`otool -tV` + `swift-demangle`) and check each one that a
 framework calls back.
 
+## 2026-11-28 — The Studio timeline has one drag and one tap; where a drag starts decides what it does (prompt 324)
+
+The ruler did not scrub and the leading trim handle scrubbed under the playhead line (prompt 319's
+Found 4 and 5). Both came from leaving the choice to SwiftUI's hit testing: the clip strip was a
+`Button`, and a drag that starts on a view with its own gesture goes to that gesture, not to the
+timeline's `.gesture` — on the simulator no drag on the selected clip scrubbed, and the button's touch
+area reached ~13 pt up into the 18 pt ruler (a plain tap gesture on the strip did the same). The trim
+handle had its own drag, and the playhead line, drawn over everything with no gesture, sent a touch on
+it to the scrub. Rule: the timeline has ONE gesture, on the timeline; the ruler, handles and playhead
+line are `allowsHitTesting(false)` and the strips have no gesture (still hit-testable, for VoiceOver).
+Each touch has one outcome (`StudioTimelineTouch.outcome`): after 3 pt it is a drag, and the pure
+`target(at:selectedStrip:)` decides once, from its start location, between trim-leading, trim-trailing and
+scrub; a touch that never moved 3 pt is a tap and picks the strip with `clip(tappedAt:strips:)` (a tap on
+the ruler or lane selects nothing). A drag is never also a tap (review of #506: a simultaneous tap gesture
+fired on short drags, so a trim nudge over the next clip could select it). What a drag claimed is held in
+`@State` with its start point and read and cleared in its own `onEnded`, never cleared by a
+`@GestureState` reset, so a trim commit cannot be skipped. Only the overlay bars keep gestures of their own (they are in
+their own row and win over the timeline's). Handle touch area: 44 pt wide centred on the clip's edge (so
+22 pt of it lies over the neighbouring clip or the gap) and the strip's full 56 pt height — at least
+Apple's 44 × 44 pt although the handle drawn is 12 × 44; on a clip under 44 pt the two areas meet in its
+middle. The outer 22 pt lies over the neighbouring clip: a drag starting there trims the SELECTED clip
+(intended — that is where the finger reaches for its handle). Trim handles win over scrubbing inside that area; everywhere else a drag scrubs through the same
+`vm.seek` (seek gate, clamping). A clip strip is no longer a button: it is one accessibility element with
+the button trait and a select action, so VoiceOver is unchanged. The timeline's identifier `studioTimeline` is on a container element
+(`children: .contain`): set on the plain view it was the identifier XCUITest saw on every element inside.
+
 ## 2026-11-28 — The phone's render-check limits: flat squares, edge squares, and brightness (prompt 327)
 
 This replaces the "Device" rows of "Golden-frame tolerances (prompt 304)", which were a first

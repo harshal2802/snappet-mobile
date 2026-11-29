@@ -230,24 +230,53 @@ final class LiveWorkoutStudioWalkthroughTests: XCTestCase {
                     XCTAssertTrue(app.buttons["studioSplit"].waitForExistence(timeout: 3),
                                   "the studio action bar should appear")
                     snap("11c-studio")
-                    // Best-effort: select the first clip strip and split at the playhead, then undo.
-                    let clip = app.buttons["timelineClip"].firstMatch
-                    if clip.waitForExistence(timeout: 2), clip.isHittable { clip.tap() }
-                    if app.buttons["studioSplit"].isEnabled {
-                        app.buttons["studioSplit"].tap()
-                        XCTAssertTrue(app.buttons["studioUndo"].isEnabled, "undo enables after a split")
-                        snap("11d-studio-edit")
-                        app.buttons["studioUndo"].tap()    // undo the split
-                    }
+                    // Select the first clip strip and split at the playhead, then undo.
+                    // Found by its label (prompt 324): until then the timeline's own identifier hid
+                    // `timelineClip`, so this step never ran. Tapped at its middle on screen.
+                    let clip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Video clip'")).firstMatch
+                    XCTAssertTrue(clip.waitForExistence(timeout: 5), "the timeline shows the session's clips")
+                    let onScreen = clip.frame.intersection(app.windows.firstMatch.frame)
+                    app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: onScreen.midX, dy: onScreen.midY)).tap()
+                    let selected = app.buttons.matching(
+                        NSPredicate(format: "label BEGINSWITH 'Video clip' AND label ENDSWITH 'selected'")).firstMatch
+                    XCTAssertTrue(selected.waitForExistence(timeout: 3), "a tap on the clip selects it")
+                    XCTAssertTrue(app.buttons["studioSplit"].isEnabled, "Split is on with a clip selected")
+                    // Move the playhead 2 s into the clip (a drag in the lane under the clips), so the
+                    // split has something to cut: at 0 s it would cut nothing.
+                    let lane = app.coordinate(withNormalizedOffset: .zero)
+                        .withOffset(CGVector(dx: app.windows.firstMatch.frame.midX + 50, dy: clip.frame.maxY + 25))
+                    lane.press(forDuration: 0.15, thenDragTo: lane.withOffset(CGVector(dx: -100, dy: 0)),
+                               withVelocity: .slow, thenHoldForDuration: 0.3)
+                    print("Walkthrough 11d: selected \(selected.label); splitting at the playhead")
+                    let strips = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Video clip'"))
+                    let clipsBefore = strips.count
+                    app.buttons["studioSplit"].tap()
+                    XCTAssertTrue(app.buttons["studioUndo"].isEnabled, "undo enables after a split")
+                    XCTAssertEqual(strips.count, clipsBefore + 1, "the split cut the clip in two")
+                    snap("11d-studio-edit")
+                    app.buttons["studioUndo"].tap()    // undo the split
+                    XCTAssertEqual(strips.count, clipsBefore, "undo joins it again")
                     // Open a tool sheet from an on-screen action: "Speed" is near the start of the bar.
                     // (Deeper interactions on the scrolling action bar / clipped timeline are covered
                     // by the device verification checklist — they're flaky to drive on the sim.)
                     let speed = app.buttons["Speed"]
                     if speed.exists, speed.isHittable, app.buttons["studioSplit"].isEnabled {
                         speed.tap()
-                        if app.staticTexts["Speed"].waitForExistence(timeout: 2) {
+                        let title = app.staticTexts.matching(identifier: "Speed").firstMatch
+                        if title.waitForExistence(timeout: 2) {
                             snap("11e-studio-tool-sheet")
-                            app.swipeDown()   // dismiss the sheet
+                            // This step runs since prompt 324: a clip is now selected above, which
+                            // turns Speed on. A plain swipe on the app did not close the sheet, and it
+                            // then covered the HR tool below. The sheet's "2×" segment marks it
+                            // ("Speed" also names other texts).
+                            let twoX = app.buttons["2×"]
+                            for _ in 0 ..< 3 where twoX.exists {
+                                // A tap on the dimmed editor above the 260-point sheet closes it.
+                                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+                                _ = twoX.waitForNonExistence(timeout: 3)
+                            }
+                            XCTAssertFalse(twoX.exists, "the Speed sheet closes")
                         }
                     }
                     // 11f — The HR stat tile builder (the overlay redesign): open the HR tool, enable
