@@ -33,6 +33,10 @@ struct HROverlayValues {
     /// The playhead fraction a *static* live reading (e.g. the end-of-clip recovery state) resolves at:
     /// the footage-end boundary under a `.clip` scope (footage-scoped stats), else the window end.
     private let staticLiveFraction: Double
+    /// Where one clip hands over to the next inside these values, as fractions (0…1) of the footage
+    /// (prompt 325). Only the reel maker has cuts: a run of neighbouring clips of one session is
+    /// one set of values (`ReelHeartRate.Run`). Empty everywhere else (one clip = no cut).
+    let cutFractions: [Double]
 
     /// The **dense, uniform-grid** version of `samples` the chart + playhead dot render from, so the
     /// curve is smooth and the dot glides instead of snapping between sparse raw points (prompt 101).
@@ -61,12 +65,17 @@ struct HROverlayValues {
     /// count, when that is not every sample of the scope. `ClipHeartRate` passes it where the
     /// scope reaches past the first or last recorded sample: the edge reading there is a copy of
     /// that sample and must not be counted a second time. `nil` = the scope's samples.
+    ///
+    /// `cutsSec` (prompt 325): the seconds (from 0, in `durationSec`) where one clip ends and the
+    /// next begins inside these values. The export's stepped number changes exactly there (see
+    /// `segments(for:steps:)`). Empty = no cut.
     init(samples: [HRPoint], durationSec: Double, maxHR: Double?, restHR: Double?,
          kcal: Double? = nil, hrv: HRVMetrics = .empty,
          window: HRClipWindow? = nil,
          statsSamples: [HRPoint]? = nil, statsDurationSec: Double? = nil,
          chartSamples: [HRPoint]? = nil,
-         countedSamples: [HRPoint]? = nil) {
+         countedSamples: [HRPoint]? = nil,
+         cutsSec: [Double] = []) {
         self.samples = samples
         self.durationSec = durationSec
         self.maxHR = maxHR
@@ -85,6 +94,9 @@ struct HROverlayValues {
         let maxT = self.chartSamples.last?.t ?? durationSec
         self.staticLiveFraction = (statsSamples != nil && window != nil)
             ? (window?.footageEndFraction(maxT: maxT) ?? 1) : 1
+        self.cutFractions = durationSec > 0
+            ? cutsSec.map { $0 / durationSec }.filter { $0 > 1e-9 && $0 < 1 - 1e-9 }.sorted()
+            : []
     }
 
     /// The chart's x-axis denominator — the last drawn sample's window-local timestamp (see
@@ -250,12 +262,23 @@ struct HROverlayValues {
         var reading: Reading
         var start: Double
         var end: Double
+        /// This segment starts at a cut between two clips (prompt 325): a gliding export layer
+        /// (the gauge) snaps to it there instead of gliding into it from the clip before.
+        var atCut: Bool = false
     }
 
     /// The display segments over the whole clip for an element — for a **static** (or live-but-not-
     /// animated) element a single `[0,1]` segment; for an **animated live** element, the distinct
     /// readings over time (consecutive equal readings coalesced), tiled to cover `[0,1]`. Drives the
     /// export's opacity-keyframed text layers. Pure + deterministic → unit-tested.
+    ///
+    /// The readings are taken on a grid of `steps` points over the clip, each held until the next
+    /// one (the export's number steps; the preview reads every frame). At a **cut** (prompt 325)
+    /// the number changes exactly there: a segment starts `cutLeadSec` before the cut with the
+    /// first reading of the clip after it, so the first frame of the new clip shows the new
+    /// clip's number. (Before, a cut fell between two grid points and the number of the clip
+    /// before held until the next one: up to 1/59 of the run late, 0.9 s on the phone.) Every
+    /// reading is still `reading(for:atFraction:)`, the one the preview draws.
     func segments(for element: HROverlayElement, steps: Int = 60) -> [Segment] {
         // Segment start/end stay in VIDEO-fraction domain (the export gates them onto the clip's
         // output slot); the READING at each step resolves at the chart fraction the playhead would
@@ -268,11 +291,16 @@ struct HROverlayValues {
             return [Segment(reading: r, start: 0, end: 1)]
         }
         let n = max(2, steps)
-        var raw: [(reading: Reading, f: Double)] = []
-        for i in 0..<n {
-            let f = Double(i) / Double(n - 1)
-            if let r = reading(for: element, atFraction: chartFraction(forVideoFraction: f)) {
-                raw.append((r, f))
+        let cuts = cutReadings()
+        // The grid's steps and one step at each cut (a hair before it), in video fractions.
+        var points: [(f: Double, isCut: Bool)] = (0..<n).map { (Double($0) / Double(n - 1), false) }
+        points += cuts.map { (max(0, $0.at - cutLead), true) }
+        points.sort { $0.f < $1.f || ($0.f == $1.f && $0.isCut && !$1.isCut) }
+
+        var raw: [(reading: Reading, f: Double, isCut: Bool)] = []
+        for point in points {
+            if let r = reading(for: element, atFraction: readingFraction(atVideoFraction: point.f, cuts: cuts)) {
+                raw.append((r, point.f, point.isCut))
             }
         }
         guard !raw.isEmpty else { return [] }
@@ -282,7 +310,8 @@ struct HROverlayValues {
             if segs.last?.reading == item.reading {
                 segs[segs.count - 1].end = item.f
             } else {
-                segs.append(Segment(reading: item.reading, start: item.f, end: item.f))
+                segs.append(Segment(reading: item.reading, start: item.f, end: item.f,
+                                    atCut: item.isCut && !segs.isEmpty))
             }
         }
         // Tile to cover [0,1]: each segment runs until the next one begins; last extends to 1.
@@ -291,6 +320,52 @@ struct HROverlayValues {
             segs[i].end = i == segs.count - 1 ? 1 : segs[i + 1].start
         }
         return segs
+    }
+
+    /// How far before a cut the new clip's number is put up (prompt 325): far less than a frame,
+    /// so the frame AT the cut, the new clip's first, shows it whichever way that frame's time
+    /// rounds, and the frame before the cut still shows the old clip's.
+    static let cutLeadSec = 0.002
+    private var cutLead: Double { durationSec > 0 ? Self.cutLeadSec / durationSec : 0 }
+
+    /// The chart fraction the reading at video fraction `f` is read at (prompt 325): the
+    /// playhead's own (`chartFraction(forVideoFraction:)`), except from `cutLeadSec` before a cut
+    /// up to the new clip's first reading, which reads that first reading, never the line drawn
+    /// between the two clips or the last reading of the clip before. The preview's number
+    /// (`ReelViewModel.previewHRTile`) and every step of the export's are read here.
+    ///
+    /// The preview's tile draws its chart dot at the same fraction. That moves the dot at most
+    /// `cutLeadSec` + 1 ms early at a cut, never holds it: in a reel the next clip's display series
+    /// starts on its first frame (`ClipHR.renditionChartSamples` puts a point at the footage's
+    /// start, and `ReelHeartRate` lays it 1 ms after the cut). The export's dot is keyed from the
+    /// series itself and does not read here.
+    func readingFraction(atVideoFraction f: Double) -> Double {
+        readingFraction(atVideoFraction: f, cuts: cutFractions.isEmpty ? [] : cutReadings())
+    }
+
+    private func readingFraction(atVideoFraction f: Double, cuts: [(at: Double, read: Double)]) -> Double {
+        let read = chartFraction(forVideoFraction: f)
+        guard let cut = cuts.last(where: { $0.at - cutLead <= f + 1e-12 }), read < cut.read else { return read }
+        return cut.read
+    }
+
+    /// The segment showing at `f` (0…1 of the clip): `[start, end)`, the last one up to and
+    /// including 1. The rule the export's opacity gates apply (`StudioOverlays.gateKeyframes`).
+    static func segment(in segments: [Segment], atFraction f: Double) -> Segment? {
+        segments.first { f >= $0.start && (f < $0.end || ($0.end >= 1 && f <= 1)) }
+    }
+
+    /// Each cut, and the chart fraction its new clip's first reading is at: the first point of
+    /// the display series after the cut (the reel lays each clip's series end to end, the next
+    /// clip's first reading just after the last one of the clip before).
+    private func cutReadings() -> [(at: Double, read: Double)] {
+        guard chartMaxT > 0 else { return [] }
+        return cutFractions.map { at in
+            let chartF = chartFraction(forVideoFraction: at)
+            let chartT = chartF * chartMaxT
+            let next = chartSamples.first { $0.t > chartT + 1e-9 }
+            return (at, next.map { min(1, $0.t / chartMaxT) } ?? chartF)
+        }
     }
 
     /// Resolve an `HRTile` into a render-ready `ResolvedHRTile` — its template + geometry + each

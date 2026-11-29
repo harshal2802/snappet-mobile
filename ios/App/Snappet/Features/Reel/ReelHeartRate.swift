@@ -134,6 +134,8 @@ enum ReelHeartRate {
         /// number and the line are this run's. AVG and PEAK are over every reading in the reel
         /// that comes from this run's session, so they do not change from one clip of a session
         /// to the next. Zones are against this session's own maximum.
+        /// The run's cuts (where one clip ends and the next begins, prompt 325) are in
+        /// `values.cutFractions`.
         var values: HROverlayValues
         var restHR: Double?
 
@@ -229,11 +231,15 @@ enum ReelHeartRate {
             anchor(&samples, to: duration)
             anchor(&chart, to: duration)
             guard samples.count >= 2 else { return }
+            // Where one clip hands over to the next inside the run: the burned number changes
+            // there, not at the next of its steps (prompt 325).
+            let cuts = group.pieces.dropFirst().map { $0.start - first.start }
             runs.append(Run(start: first.start, end: last.end, samples: samples,
                             values: HROverlayValues(samples: samples, durationSec: duration,
                                                     maxHR: session.maxHR, restHR: session.restHR,
                                                     chartSamples: chart,
-                                                    countedSamples: counted[group.sessionIndex]),
+                                                    countedSamples: counted[group.sessionIndex],
+                                                    cutsSec: cuts),
                             restHR: session.restHR))
         }
         for piece in pieces {

@@ -544,6 +544,9 @@ struct StudioEditorView: View {
 
     private var timeline: some View {
         StudioTimelineView(vm: vm)
+            // A container element (prompt 324): an identifier set on the plain view was the one
+            // XCUITest saw on every element inside it, hiding `timelineClip`, `timelineTrimLeading`, ….
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("studioTimeline")
     }
 
