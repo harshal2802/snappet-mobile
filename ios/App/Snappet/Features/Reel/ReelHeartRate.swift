@@ -134,9 +134,9 @@ enum ReelHeartRate {
         /// number and the line are this run's. AVG and PEAK are over every reading in the reel
         /// that comes from this run's session, so they do not change from one clip of a session
         /// to the next. Zones are against this session's own maximum.
+        /// The run's cuts (where one clip ends and the next begins, prompt 325) are in
+        /// `values.cutFractions`.
         var values: HROverlayValues
-        /// Where one clip ends and the next begins inside the run, seconds from `start` (prompt 325).
-        var cutsSec: [Double] = []
         var restHR: Double?
 
         var duration: Double { end - start }
@@ -240,7 +240,6 @@ enum ReelHeartRate {
                                                     chartSamples: chart,
                                                     countedSamples: counted[group.sessionIndex],
                                                     cutsSec: cuts),
-                            cutsSec: cuts,
                             restHR: session.restHR))
         }
         for piece in pieces {

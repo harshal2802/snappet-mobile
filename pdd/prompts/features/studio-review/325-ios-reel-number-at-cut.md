@@ -30,8 +30,8 @@ series itself (which has the cut in it), so it was right; the preview reads ever
 
 ## Change
 
-- `ReelHeartRate.Run.cutsSec`: where one clip ends and the next begins inside a run. Passed to
-  `HROverlayValues(cutsSec:)`.
+- `ReelHeartRate` passes a run's cuts (where one clip ends and the next begins) to
+  `HROverlayValues(cutsSec:)` (`values.cutFractions`).
 - `HROverlayValues.segments`: besides the 60 steps, one step at each cut, put up `cutLeadSec`
   (2 ms) before it, reading the next clip's first reading. 2 ms is far less than a frame (33 ms),
   so the frame at the cut shows the new number whichever way its time rounds, and the frame before
@@ -41,6 +41,15 @@ series itself (which has the cut in it), so it was right; the preview reads ever
   preview (`ReelViewModel.previewHRTile`) and for every export step. Between a cut and the next
   clip's first reading it reads that first reading, so the preview also shows the new clip's
   number on the cut's exact instant (it showed the old clip's last one there).
+  The preview's tile draws its chart dot at the same fraction: at a cut the dot moves at most
+  3 ms early (2 ms lead + the 1 ms between two clips' readings) and is never held, because the
+  next clip's chart always starts on its first frame (`ClipHR.renditionChartSamples` puts a
+  point at the footage's start). The export's dot is keyed from the series and does not use it.
+- **Accepted:** a frame on the output grid can land in `[cut − 2 ms, cut)`. Cuts sit on frame
+  boundaries when the clips are whole frames long, but not always. When one does, that frame, the
+  last one of the old clip, shows the new clip's number one frame early: about 2 ms in 33 ms (6 %)
+  of cuts at 30 fps, 12 % at 60 fps. That is one frame, early, against up to 27 frames late
+  before.
 - `StudioOverlays.gateKeyframes` (new, pure, used by every opacity gate): a window is shown over
   `[start, end)`. It fades out in the last `eps` before its end, not after it. Before, at a
   boundary both readings were fully drawn at that instant: a frame landing exactly on a cut would
@@ -107,6 +116,29 @@ default `, atCut: false`, so the recorded hashes stand unchanged (none of those 
   Executed 1 test, with 0 failures.
 - Device compile (`generic/platform=iOS`, Debug): BUILD SUCCEEDED.
 
+## Review follow-up (2026-11-29)
+
+- The half-open gates also fix the frame where two tiles are drawn at a transition's handover on
+  the Core Animation path. `StudioOverlayReference.knownWrongFrames` and the overlay reference
+  README say so: `ref-hr-tile-transition-f021.png` stays listed because the committed capture
+  predates this prompt. The next phone capture replaces it, and then it comes off the list
+  ("Owed on device" 5).
+- `ReelHRDeviceUITests` skips its "outgoing clip's number before the cut" check when the two
+  clips' readings are within 1 bpm (the check cannot tell them apart).
+- The preview's chart dot reads at `readingFraction` too. Checked: the next clip's chart always
+  starts on its first frame, so the dot is at most 3 ms early and never held. This is documented,
+  and `testTheBurnedNumberChangesAtTheCut` pins it (first point after the cut ≤ 1.1 ms later,
+  160.25 bpm).
+- The one-frame-early case on the 30/60 fps grid is noted above as accepted.
+- `ReelHeartRate.Run.cutsSec` is removed (only the test read it; the cuts are in
+  `values.cutFractions`).
+- Runs: `ReelNumberAtCutTests`, `ClipHRCrossSurfaceTests`, `HROverlayValuesTests`,
+  `ClipHRCharacterizationTests`, `StudioOverlayReferenceCaptureTests`, `StudioStickerExportTests`,
+  `StudioSelfCheckPlanTests`, `HROverlayWouldDrawTests`: Executed 79 tests. The one failure was the
+  new pin's bpm tolerance (0.05, against 160.25 on the smoothed series). With the tolerance at
+  0.5, `ReelNumberAtCutTests` re-run: Executed 10 tests, with 0 failures. The UI target
+  (`ReelHRDeviceUITests`) compiled.
+
 ## Owed on device
 
 1. Install this build, open "Reel Efforts" (the device seed of prompt 319) and make its highlight
@@ -118,3 +150,8 @@ default `, atCut: false`, so the recorded hashes stand unchanged (none of those 
    number reads the easy clip's on the frame before and 160 from the cut's own frame.
 4. In the Studio, a transition between two clips at different efforts: at the transition's middle
    one tile is shown, never two on top of each other.
+5. Capture the overlay reference again on the phone (Settings → Developer → Studio render check →
+   "Capture overlay reference", or `StudioSelfCheckDeviceUITests/testCaptureOverlayReference`).
+   `ref-hr-tile-transition-f021.png` now shows one tile at the handover. Replace the committed
+   file with it and remove it from `StudioOverlayReference.knownWrongFrames` (and the
+   "Known wrong" section of `GoldenFrames/OverlayReference/README.md`).

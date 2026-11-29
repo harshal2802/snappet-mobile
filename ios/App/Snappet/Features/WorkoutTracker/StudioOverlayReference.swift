@@ -23,8 +23,11 @@ enum StudioOverlayReference {
     /// compositor is to match (prompt 307). A comparison against the reference skips them.
     /// - `ref-hr-tile-transition-f021.png`: frame 21 is 0.7 s, exactly the handover between the
     ///   two clips' tiles, and both windows include that instant, so both tiles are drawn (darker
-    ///   glass, two chart markers). One frame at most in a real export. The Core Animation path is
-    ///   replaced by prompt 311, which must draw exactly one tile there; this frame stays wrong.
+    ///   glass, two chart markers). One frame at most in a real export. Since prompt 325 the Core
+    ///   Animation path draws one tile there too (its opacity windows are half open,
+    ///   `StudioOverlays.gateKeyframes`); the committed capture predates that, so it stays listed
+    ///   until the next phone capture replaces it, and is then removed from this list. Prompt
+    ///   311's compositor must also draw exactly one tile there.
     /// The sticker frame (black boxes, prompt 308) and `ref-text-f015.png` (turned the wrong way,
     /// prompt 321) were wrong in the first capture; the phone capture of 2026-11-29 (prompt 319),
     /// with both fixes, replaced them.

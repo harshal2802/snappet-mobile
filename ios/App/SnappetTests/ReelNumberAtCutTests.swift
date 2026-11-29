@@ -71,8 +71,15 @@ final class ReelNumberAtCutTests: StudioFixtureTestCase {
         XCTAssertEqual(plan.totalDuration, 80, accuracy: 1e-6)
         XCTAssertEqual(placed.count, 1, "one session: one run, one scorebug")
         let run = try XCTUnwrap(track.runs.first)
-        XCTAssertEqual(run.cutsSec.count, 1)
-        XCTAssertEqual(run.cutsSec[0], 40.5, accuracy: 1e-6)
+        XCTAssertEqual(run.values.cutFractions.count, 1)
+        XCTAssertEqual(run.values.cutFractions[0] * run.duration, 40.5, accuracy: 1e-6)
+        // The hard clip's chart starts on its first frame (`ClipHR.renditionChartSamples` puts a
+        // point at the footage's start; `ReelHeartRate` moves it 1 ms after the cut): the number
+        // read from there is that clip's first reading, and the preview's dot, which is drawn at
+        // the same fraction, moves at most 3 ms early and is never held.
+        let firstAfter = try XCTUnwrap(run.values.chartSamples.first { $0.t > 40.5 + 1e-9 })
+        XCTAssertLessThanOrEqual(firstAfter.t - 40.5, 0.0011)
+        XCTAssertEqual(firstAfter.bpm, 160, accuracy: 0.5, "the hard clip's first reading (160.25 on the smoothed display series)")
 
         let frame = 1.0 / 30
         let before = try burned(placed[0], at: 40.5 - frame)

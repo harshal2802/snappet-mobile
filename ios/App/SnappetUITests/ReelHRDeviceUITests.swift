@@ -170,8 +170,11 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
                 print("REEL-DEVICE export \(exports): \(line)")
                 observed("Read export \(exports) — \(line)", screen: "Reel exported")
                 // The step before the cut can be up to a run/59 old: its value is from the outgoing clip.
-                XCTAssertLessThan(abs(number(at: cut - 0.04) - wantOut), abs(number(at: cut - 0.04) - wantIn),
-                                  "\(line): the outgoing clip's number before the cut")
+                // Two clips within 1 bpm of each other cannot tell which clip a number is from.
+                if abs(wantOut - wantIn) >= 1 {
+                    XCTAssertLessThan(abs(number(at: cut - 0.04) - wantOut), abs(number(at: cut - 0.04) - wantIn),
+                                      "\(line): the outgoing clip's number before the cut")
+                }
                 XCTAssertEqual(number(at: cut), wantIn, accuracy: 1.0, "\(line): the incoming clip's number at the cut")
                 XCTAssertEqual(number(at: cut + 0.01), wantIn, accuracy: 1.0, "\(line): just after the cut")
             }

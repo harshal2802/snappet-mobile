@@ -333,6 +333,12 @@ struct HROverlayValues {
     /// up to the new clip's first reading, which reads that first reading, never the line drawn
     /// between the two clips or the last reading of the clip before. The preview's number
     /// (`ReelViewModel.previewHRTile`) and every step of the export's are read here.
+    ///
+    /// The preview's tile draws its chart dot at the same fraction. That moves the dot at most
+    /// `cutLeadSec` + 1 ms early at a cut, never holds it: in a reel the next clip's display series
+    /// starts on its first frame (`ClipHR.renditionChartSamples` puts a point at the footage's
+    /// start, and `ReelHeartRate` lays it 1 ms after the cut). The export's dot is keyed from the
+    /// series itself and does not read here.
     func readingFraction(atVideoFraction f: Double) -> Double {
         readingFraction(atVideoFraction: f, cuts: cutFractions.isEmpty ? [] : cutReadings())
     }

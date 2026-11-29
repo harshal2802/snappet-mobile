@@ -27,10 +27,12 @@ compared with these frames, loosely (the two renderers will not agree pixel for 
 
 Frame 21 is 0.7 s, exactly where the first clip's tile hands over to the second's. Both tiles'
 time windows include that instant, so both are drawn: the glass is darker and the chart has two
-markers. Any other frame shows one tile; in a real export this is one frame at most. The Core
-Animation path that does this is replaced by prompt 311, which must draw exactly one tile on that
-frame, so this frame stays listed in `StudioOverlayReference.knownWrongFrames`; frames 10 and 35
-are the reference for the tile through a dissolve.
+markers. Any other frame shows one tile; in a real export this is one frame at most. Since
+prompt 325 the Core Animation export draws one tile on that frame as well (a tile's opacity
+window ends just before its end time, not after it). The committed file was captured before that,
+so it stays listed in `StudioOverlayReference.knownWrongFrames`: the next phone capture should
+replace it, and then it comes off the list. Prompt 311's compositor must also draw exactly one
+tile there. Frames 10 and 35 are the reference for the tile through a dissolve.
 
 ## Replacing the reference
 
