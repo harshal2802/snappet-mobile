@@ -265,6 +265,20 @@ schemes:
       targets:
         - SnappetTests
         - SnappetUITests
+  # Device UI runs on the person's phone (prompt 319): no automatic screenshots or UI snapshots. The
+  # tests take their own (`DeviceStepTestCase`), only of Snappet; a system screenshot at a failure could
+  # show another app.
+  SnappetDevice:
+    build:
+      targets:
+        Snappet: all
+        SnappetUITests: [test]
+    test:
+      config: Debug
+      captureScreenshotsAutomatically: false
+      deleteScreenshotsWhenEachTestSucceeds: true
+      targets:
+        - SnappetUITests
   SnappetWatch:
     build:
       targets:

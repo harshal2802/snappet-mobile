@@ -22,7 +22,7 @@ final class UITestStoreTests: XCTestCase {
                      "-uiTestSeedActivityClips", "-uiTestSeedRacketHR", "-uiTestSeedRacketVideos",
                      "-uiTestSeedFestivalLineup", "-uiTestSeedFestivalNight", "-uiTestSeedFestivalPlan",
                      "-uiTestSeedRunningWorkout", "-uiTestSeedRunningWorkoutOld",
-                     "-uiTestSeedStudioHRTiming"]
+                     "-uiTestSeedStudioHRTiming", "-uiTestSeedStudioDevicePhotos"]
         for seed in seeds {
             XCTAssertTrue(UITestStore.isFreshStore([seed]), seed)
         }
@@ -33,7 +33,9 @@ final class UITestStoreTests: XCTestCase {
     func testUnrelatedUITestArgumentsAreNotTheTestStore() {
         for arg in ["-uiTestFakeCamera", "-uiTestCorruptStore", "-uiTestFestivalOnboarding",
                     "-uiTestInstallKilterCatalog", "-uiTestStubRallySignal", "-racketCameraProbe",
-                    "-uiTestFreshStoreX", "uiTestFreshStore"] {
+                    "-uiTestFreshStoreX", "uiTestFreshStore",
+                    // Prompt 319: the clean-up switch does nothing without the seed argument.
+                    "-uiTestStudioDeviceCleanup"] {
             XCTAssertFalse(UITestStore.isFreshStore([arg]), arg)
         }
     }

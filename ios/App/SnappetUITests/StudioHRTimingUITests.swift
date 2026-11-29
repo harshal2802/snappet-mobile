@@ -17,7 +17,7 @@ import XCTest
 /// The playhead and the unrounded bpm come from invisible elements that exist only on a launch
 /// with the seed argument (`StudioHRTimingDebugView`); the number the tile itself shows is read
 /// from the tile and must be that bpm rounded.
-final class StudioHRTimingUITests: XCTestCase {
+final class StudioHRTimingUITests: DeviceStepTestCase {
     var app: XCUIApplication!
 
     override func setUp() {
@@ -26,6 +26,8 @@ final class StudioHRTimingUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments += ["-uiTestSeedStudioHRTiming"]
         app.launchOnTestStore()
+        stepApp = app   // every step checks Snappet is in front before it acts (prompt 319)
+        launched(screen: "Home")   // a screenshot after every action (prompt 319)
     }
 
     // MARK: The seed, restated (the test target cannot import the app)
@@ -83,20 +85,20 @@ final class StudioHRTimingUITests: XCTestCase {
         // export first asks Photos about them (the "checking" phase of prompt 305).
         let before = try debugReport()
         XCTAssertTrue(app.buttons["studioExport"].isEnabled, "Export is on once the preview is ready")
-        app.buttons["studioExport"].tap()
+        step("Tap Export", screen: "Export menu") { app.buttons["studioExport"].tap() }
         let exportNew = app.buttons["studioExportNew"].exists
             ? app.buttons["studioExportNew"] : app.buttons["Export as new video"]
         XCTAssertTrue(exportNew.waitForExistence(timeout: 5), "the Export menu offers Export as new video")
-        exportNew.tap()
-
         let exportState = any("studioDebug.export")
-        let finished = expectation(for: NSPredicate(format: "label == 'exported' OR label BEGINSWITH 'failed'"),
-                                   evaluatedWith: exportState)
-        wait(for: [finished], timeout: 90)
+        step("Tap \"Export as new video\"", screen: "Share sheet") {
+            exportNew.tap()
+            let finished = expectation(for: NSPredicate(format: "label == 'exported' OR label BEGINSWITH 'failed'"),
+                                       evaluatedWith: exportState)
+            wait(for: [finished], timeout: 90)
+        }
         XCTAssertEqual(exportState.label, "exported", "the export finishes")
         XCTAssertEqual(debug("phase"), "finished")
         XCTAssertEqual(app.alerts.count, 0, "no failure and no 'reverted in Photos' message")
-        snap("B-exported")
 
         // What the export was given.
         let after = try debugReport()
@@ -202,7 +204,7 @@ final class StudioHRTimingUITests: XCTestCase {
         XCTAssertEqual(start.time, 0, accuracy: 0.001, "the Studio opens at the start")
         out.append(start)
         for (index, range) in [(2.5 ... 5.5), (6.0 ... 9.5)].enumerated() {
-            scrubForward(points: 200)
+            step("Drag the timeline 200 points left", screen: "Studio editor") { scrubForward(points: 200) }
             let r = try reading()
             XCTAssertTrue(range.contains(r.time), "drag \(index + 1) left the playhead at \(r.time) s")
             out.append(r)
@@ -211,7 +213,8 @@ final class StudioHRTimingUITests: XCTestCase {
             XCTAssertEqual(r.bpm, ramp(clip.capture(r.time)), accuracy: bpmTolerance,
                            "clip \(clip.name) at \(r.time) s reads the session at \(clip.capture(r.time)) s")
         }
-        snap("\(clip.name)-read")
+        observed("Read clip \(clip.name) — " + out.map { String(format: "%.1f s %.2f bpm", $0.time, $0.bpm) }
+                    .joined(separator: ", "), screen: "Studio editor")
         return out
     }
 
@@ -249,31 +252,24 @@ final class StudioHRTimingUITests: XCTestCase {
 
     private func debug(_ name: String) -> String { any("studioDebug.\(name)").label }
 
-    private func snap(_ name: String) {
-        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        a.name = name; a.lifetime = .keepAlways; add(a)
-    }
-
     /// App Library → Gym Tracker → History → the seeded session.
     private func openSession() throws {
         XCTAssertTrue(app.tabBars.buttons["Apps"].waitForExistence(timeout: 10))
-        app.tabBars.buttons["Apps"].tap()
         let card = app.buttons["moduleCard.workout-log"]
-        XCTAssertTrue(card.waitForExistence(timeout: 8))
-        card.tap()
+        step("Tap the Apps tab", screen: "App Library", until: card, timeout: 8) { app.tabBars.buttons["Apps"].tap() }
         let history = app.segmentedControls.buttons["History"]
-        XCTAssertTrue(history.waitForExistence(timeout: 8))
-        history.tap()
-
+        step("Tap Gym Tracker", screen: "Gym Tracker", until: history, timeout: 8) { card.tap() }
         let row = app.staticTexts[sessionName]
-        XCTAssertTrue(row.waitForExistence(timeout: 8), "the seeded session is in History")
-        row.tap()
+        step("Tap History", screen: "Gym Tracker — History", until: row, timeout: 8) { history.tap() }
+        step("Tap \"\(sessionName)\"", screen: "Session detail") { row.tap() }
     }
 
     private func closeStudio() {
-        app.buttons["studioClose"].tap()
-        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["studioClose"])
-        wait(for: [gone], timeout: 10)
+        step("Tap Close (×)", screen: "Session detail") {
+            app.buttons["studioClose"].tap()
+            let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["studioClose"])
+            wait(for: [gone], timeout: 10)
+        }
     }
 
     /// The clip's thumbnail in the session opens the Studio scoped to that clip ("Edit this
@@ -283,12 +279,13 @@ final class StudioHRTimingUITests: XCTestCase {
             NSPredicate(format: "identifier == 'mediaThumb' AND label == %@", "Video at +\(clip.offset)s")).firstMatch
         for _ in 0 ..< 8 where !(thumb.exists && thumb.isHittable) { app.swipeUp() }
         XCTAssertTrue(thumb.waitForExistence(timeout: 5), "clip \(clip.name)'s thumbnail is in the session")
-        thumb.tap()
-        XCTAssertTrue(app.buttons["studioClose"].waitForExistence(timeout: 10), "the clip opens in the Studio")
-
-        // The preview is built from the generated video: the editor leaves "loading".
-        let ready = expectation(for: NSPredicate(format: "label == 'ready'"), evaluatedWith: any("studioDebug.phase"))
-        wait(for: [ready], timeout: 45)
+        step("Tap clip \(clip.name) (Edit this clip)", screen: "Studio editor") {
+            thumb.tap()
+            XCTAssertTrue(app.buttons["studioClose"].waitForExistence(timeout: 10), "the clip opens in the Studio")
+            // The preview is built from the generated video: the editor leaves "loading".
+            let ready = expectation(for: NSPredicate(format: "label == 'ready'"), evaluatedWith: any("studioDebug.phase"))
+            wait(for: [ready], timeout: 45)
+        }
         XCTAssertFalse(app.staticTexts["Preview renders on a device"].exists, "the Studio has a real preview")
     }
 
@@ -298,24 +295,28 @@ final class StudioHRTimingUITests: XCTestCase {
         let bar = app.scrollViews["studioActionBar"]
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         let tool = app.buttons["studioHRTool"]
-        for _ in 0 ..< 3 { bar.swipeLeft() }
-        XCTAssertTrue(tool.waitForExistence(timeout: 5))
+        step("Swipe the action bar to the HR tool", screen: "Studio editor", until: tool, timeout: 5) {
+            for _ in 0 ..< 3 { bar.swipeLeft() }
+        }
         XCTAssertTrue(tool.isEnabled, "the session has heart rate")
-        tool.tap()
         let enable = app.switches["hrTileEnable"]
-        XCTAssertTrue(enable.waitForExistence(timeout: 5))
+        step("Tap the HR tool", screen: "Heart-rate tile sheet", until: enable, timeout: 5) { tool.tap() }
         XCTAssertEqual(enable.value as? String, "0", "the tile is off in a new project")
-        enable.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        step("Switch the heart-rate tile on", screen: "Heart-rate tile sheet") {
+            enable.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
         XCTAssertEqual(enable.value as? String, "1")
         let title = app.staticTexts["Heart-rate tile"]
-        if title.exists {
-            let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 480)))
-        } else {
-            app.swipeDown()
+        step("Close the sheet", screen: "Studio editor") {
+            if title.exists {
+                let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 480)))
+            } else {
+                app.swipeDown()
+            }
+            let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: enable)
+            wait(for: [gone], timeout: 5)
         }
-        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: enable)
-        wait(for: [gone], timeout: 5)
         let shown = expectation(for: NSPredicate(format: "label != 'none'"),
                                 evaluatedWith: any("studioDebug.previewBPM"))
         wait(for: [shown], timeout: 5)
@@ -325,13 +326,15 @@ final class StudioHRTimingUITests: XCTestCase {
     private func closeShareSheet() {
         let sheet = app.otherElements["ActivityListView"]
         _ = sheet.waitForExistence(timeout: 8)
-        for name in ["Close", "header.closeButton"] where app.buttons[name].exists {
-            app.buttons[name].tap()
-            return
+        step("Close the share sheet", screen: "Studio editor") {
+            for name in ["Close", "header.closeButton"] where app.buttons[name].exists {
+                app.buttons[name].tap()
+                return
+            }
+            // No close button found: drag the sheet down from its top.
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         }
-        // No close button found: drag the sheet down from its top.
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
     }
 
     // MARK: The app's record of what it did
