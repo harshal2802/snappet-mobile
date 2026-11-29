@@ -10,6 +10,7 @@ import HighlightEngine
 private struct AssetBox: @unchecked Sendable { let value: AVAsset?; init(_ v: AVAsset?) { value = v } }
 
 private let sceneLog = Logger(subsystem: "com.snappet.app", category: "SceneScorer")
+private let scenePoints = OSSignposter(subsystem: "com.snappet.app", category: "SceneScorer")
 
 /// Raw per-frame visual signals, each normalized to 0…1. PURE value type — testable without Vision.
 struct SceneFrameSignals: Equatable, Sendable {
@@ -33,6 +34,19 @@ enum SceneScoring {
         let content = 0.5 + 0.3 * s.saliency + 0.2 * s.presence   // [0.5, 1.0]
         return min(1, max(0, s.sharpness * content))
     }
+
+    /// Relative-normalize sharpness + saliency across the frames read (presence is already a 0…1
+    /// coverage fraction), then combine. Divide-by-max keeps it scale-free — no magic absolute thresholds.
+    static func normalizedScores(_ raw: [(offset: Double, signals: SceneFrameSignals)]) -> [(offset: Double, score: Double)] {
+        let maxSharp = max(raw.map { $0.signals.sharpness }.max() ?? 0, 1e-9)
+        let maxSal = max(raw.map { $0.signals.saliency }.max() ?? 0, 1e-9)
+        return raw.map { entry in
+            let n = SceneFrameSignals(sharpness: entry.signals.sharpness / maxSharp,
+                                      saliency: entry.signals.saliency / maxSal,
+                                      presence: entry.signals.presence)
+            return (offset: entry.offset, score: score(n))
+        }
+    }
 }
 
 /// The thin PLATFORM EDGE for #83 Step 1: samples frames across a workout's video media and scores each
@@ -40,82 +54,246 @@ enum SceneScoring {
 /// scores cross into `HighlightEngine` (via `SceneHighlightSelector.visualScore`) — the engine stays
 /// platform-free. Real-footage selection quality is device-verified; the off-device proof is the
 /// synthesized blurry-vs-sharp fixture test (`SceneScorerTests`).
-// `@unchecked Sendable`: the sole stored property is a `CIContext`, which Apple documents as thread-safe
-// and shareable across threads but does not mark `Sendable`; the type is otherwise stateless. Plain
-// `: Sendable` fails the Swift 6 strict-concurrency build ("non-sendable type 'CIContext'").
+///
+/// Prompt 323 (a reel waited minutes on "Building your reel…"): it reads only the frames `SceneSampling`
+/// plans — a few per clip, a cap per reel — with one image generator per clip, and stops at the budget's
+/// wall-clock limit even if a frame never comes back. Each frame's raw signals stay in memory keyed by the
+/// asset and its modification date, so the next reel of the same clips decodes nothing. Runs off the main
+/// actor and stops when its task is cancelled.
+// `@unchecked Sendable`: the `CIContext` is documented thread-safe but not marked `Sendable`; the cache
+// is guarded by `lock`.
 final class SceneScorer: @unchecked Sendable {
     private let context = CIContext(options: [.useSoftwareRenderer: false])
 
-    /// Score a workout's video media → `visualScore` map keyed by **workout-offset seconds** (the engine
-    /// timeline): for media at `startOffset S`, a frame sampled at media-time `t` maps to `S + t`.
-    /// Signals are normalized relative to the brightest/sharpest sampled frame, so the score ranks
-    /// moments WITHIN the session (which is all the selector needs). Returns an empty map on any failure
-    /// — the caller then falls back to a 0 scene contribution (HR-only), never a crash.
-    func sceneScores(for media: [MediaItem], sampleEverySec: Double = 1.0) async -> [(offset: Double, score: Double)] {
-        var rawByOffset: [(offset: Double, signals: SceneFrameSignals)] = []
-        for item in media where item.kind == .video && item.duration > 0.1 {
-            guard let asset = await avAsset(forLocalIdentifier: item.id) else { continue }
-            let times = stride(from: 0.0, through: item.duration, by: sampleEverySec).map { $0 }
-            for t in times {
-                guard let signals = await self.signals(asset: asset, atSeconds: t) else { continue }
-                rawByOffset.append((offset: item.startOffset + t, signals: signals))
-            }
-        }
-        guard !rawByOffset.isEmpty else { return [] }
+    /// A clip's asset and its version (for the cache key). The app reads Photos; tests pass files.
+    struct Source: @unchecked Sendable {
+        let asset: AVAsset
+        let version: Date?
+    }
+    typealias AssetSource = @Sendable (String) async -> Source?
 
-        // Relative-normalize sharpness + saliency across the sampled frames (presence is already a 0…1
-        // coverage fraction). Divide-by-max keeps it scale-free — no magic absolute thresholds.
-        let maxSharp = max(rawByOffset.map { $0.signals.sharpness }.max() ?? 0, 1e-9)
-        let maxSal = max(rawByOffset.map { $0.signals.saliency }.max() ?? 0, 1e-9)
-        return rawByOffset.map { entry in
-            let n = SceneFrameSignals(sharpness: entry.signals.sharpness / maxSharp,
-                                      saliency: entry.signals.saliency / maxSal,
-                                      presence: entry.signals.presence)
-            return (offset: entry.offset, score: SceneScoring.score(n))
+    /// What one call did (the measurement and tests read it; the log prints it).
+    struct Stats: Sendable, Equatable {
+        var clips = 0
+        var framesPlanned = 0
+        var framesDecoded = 0
+        var framesFromCache = 0
+        var decodeSeconds = 0.0
+        var visionSeconds = 0.0
+        var seconds = 0.0
+        var hitTimeLimit = false
+    }
+
+    private let assetSource: AssetSource?
+    let budget: SceneSampling.Budget
+
+    private let lock = NSLock()
+    /// Raw signals per clip version (`SceneSampling.cacheKey`) per frame time (`timeKey`); a `nil` value
+    /// is a frame that could not be decoded (not tried again).
+    private var cache: [String: [Int: SceneFrameSignals?]] = [:]
+    private static let maxCachedClips = 400
+    private var _lastStats = Stats()
+    var lastStats: Stats { lock.withLock { _lastStats } }
+
+    init(assetSource: AssetSource? = nil, budget: SceneSampling.Budget = .standard) {
+        self.assetSource = assetSource
+        self.budget = budget
+    }
+
+    /// The `visualScore` for `SceneHighlightSelector`, keyed by **workout-offset seconds** (the engine
+    /// timeline): for media at `startOffset S`, a frame read at media-time `t` maps to `S + t`, and an
+    /// offset takes the nearest frame read from the same clip (`SceneSampling.Lookup`). Signals are
+    /// normalized relative to the sharpest/most salient frame read, so the score ranks moments WITHIN the
+    /// reel (all the selector needs). `nil` when nothing could be read — the caller then adds no scene
+    /// term (HR-only), never a crash.
+    @concurrent
+    func visualScore(for media: [MediaItem]) async -> (@Sendable (Double) -> Double)? {
+        let result = await read(media)
+        guard !result.scores.isEmpty else { return nil }
+        let lookup = SceneSampling.Lookup(scores: result.scores, clips: result.clips)
+        return { lookup.score(at: $0) }
+    }
+
+    // MARK: - Reading frames within the budget
+
+    private struct ReadResult {
+        var scores: [(offset: Double, score: Double)]
+        var clips: [(range: ClosedRange<Double>, offsets: [Double])]
+    }
+
+    /// One call's progress, written by the reading task and read when it ends or time runs out.
+    private final class Progress: @unchecked Sendable {
+        let lock = NSLock()
+        var keys: [Int: String] = [:]
+        var stats = Stats()
+    }
+
+    private func read(_ media: [MediaItem]) async -> ReadResult {
+        let videos = media.filter { $0.kind == .video && $0.duration > 0.1 }
+        guard !videos.isEmpty else { return ReadResult(scores: [], clips: []) }
+        let interval = scenePoints.beginInterval("sceneScores", "\(videos.count) clips")
+        let clock = ContinuousClock()
+        let started = clock.now
+
+        let counts = SceneSampling.frameCounts(videos.map { .init(id: $0.id, duration: $0.duration) }, budget: budget)
+        let plan = zip(videos, counts).map { SceneSampling.times(duration: $0.duration, count: $1, budget: budget) }
+        let clips = zip(videos, plan).map { item, times in
+            (range: item.startOffset ... item.endOffset, offsets: times.map { item.startOffset + $0 })
+        }
+        let progress = Progress()
+        progress.stats.clips = videos.count
+        progress.stats.framesPlanned = plan.reduce(0) { $0 + $1.count }
+
+        // The reading runs in its own task; this call returns when it is done or at the time limit,
+        // whichever is first — a frame that never comes back cannot hold the reel.
+        let finishedInTime = await Self.race(seconds: budget.seconds) { [self] in
+            await self.readFrames(videos: videos, plan: plan, progress: progress)
+        }
+
+        let (keys, stats) = progress.lock.withLock { (progress.keys, progress.stats) }
+        var raw: [(offset: Double, signals: SceneFrameSignals)] = []
+        lock.withLock {
+            for (i, item) in videos.enumerated() {
+                guard let key = keys[i], let frames = cache[key] else { continue }
+                for t in plan[i] {
+                    if case .some(.some(let s)) = frames[SceneSampling.timeKey(t)] {
+                        raw.append((offset: item.startOffset + t, signals: s))
+                    }
+                }
+            }
+            _lastStats = stats
+            _lastStats.hitTimeLimit = !finishedInTime
+            _lastStats.seconds = Self.seconds(clock.now - started)
+        }
+        let final = lastStats
+        scenePoints.endInterval("sceneScores", interval)
+        sceneLog.info("""
+            Scene scores: \(raw.count, privacy: .public)/\(final.framesPlanned, privacy: .public) frames of \
+            \(final.clips, privacy: .public) clips, \(final.framesDecoded, privacy: .public) decoded, \
+            \(final.framesFromCache, privacy: .public) cached, \(final.seconds, format: .fixed(precision: 2), privacy: .public) s\
+            \(final.hitTimeLimit ? " (time limit)" : "", privacy: .public)
+            """)
+        guard !raw.isEmpty else { return ReadResult(scores: [], clips: clips) }
+        return ReadResult(scores: SceneScoring.normalizedScores(raw), clips: clips)
+    }
+
+    /// Resolve each clip, then decode the frames the cache lacks in `SceneSampling.readingOrder` (every
+    /// clip's middle frame first), one generator per clip. Each frame goes into the cache as it is read.
+    private func readFrames(videos: [MediaItem], plan: [[Double]], progress: Progress) async {
+        var sources: [Int: Source] = [:]
+        for (i, item) in videos.enumerated() {
+            if Task.isCancelled { return }
+            guard let source = await resolve(item.id) else { continue }
+            sources[i] = source
+            let key = SceneSampling.cacheKey(id: item.id, modified: source.version)
+            progress.lock.withLock { progress.keys[i] = key }
+        }
+        let keys = progress.lock.withLock { progress.keys }
+        var generators: [Int: AVAssetImageGenerator] = [:]
+        let clock = ContinuousClock()
+        for (clip, time) in SceneSampling.readingOrder(plan) {
+            if Task.isCancelled { return }
+            guard let source = sources[clip], let key = keys[clip] else { continue }
+            let tk = SceneSampling.timeKey(time)
+            if lock.withLock({ cache[key]?[tk] != nil }) {
+                progress.lock.withLock { progress.stats.framesFromCache += 1 }
+                continue
+            }
+            let gen = generators[clip] ?? Self.generator(for: source.asset)
+            generators[clip] = gen
+            let t0 = clock.now
+            let image = try? await gen.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+            let t1 = clock.now
+            let signals = image.map(frameSignals)
+            let t2 = clock.now
+            if Task.isCancelled && image == nil { return }   // cancelled mid-decode: not a bad frame
+            lock.withLock {
+                if cache[key] == nil, cache.count >= Self.maxCachedClips { cache.removeAll() }
+                cache[key, default: [:]][tk] = .some(signals)
+            }
+            progress.lock.withLock {
+                progress.stats.framesDecoded += 1
+                progress.stats.decodeSeconds += Self.seconds(t1 - t0)
+                progress.stats.visionSeconds += Self.seconds(t2 - t1)
+            }
         }
     }
 
-    /// A `visualScore` closure for `SceneHighlightSelector`: nearest sampled score to the queried offset
-    /// (the engine samples on a 1 s grid too, so nearest is exact in practice). 0 when no scores exist.
-    static func visualScore(from scores: [(offset: Double, score: Double)]) -> @Sendable (Double) -> Double {
-        let sorted = scores.sorted { $0.offset < $1.offset }
-        return { offset in
-            guard let nearest = sorted.min(by: { abs($0.offset - offset) < abs($1.offset - offset) }) else { return 0 }
-            return nearest.score
+    /// Run `work` in its own task and return when it finishes (`true`) or after `seconds` (`false`, the
+    /// work is cancelled). Cancelling the caller cancels the work too.
+    private static func race(seconds: Double, _ work: @escaping @Sendable () async -> Void) async -> Bool {
+        let worker = Task { await work() }
+        let once = Once()
+        let inTime: Bool = await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+                once.set(done)
+                Task {
+                    await worker.value
+                    once.resume(true)
+                }
+                if seconds.isFinite {
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(Int(max(0, seconds) * 1000)))
+                        once.resume(false)
+                    }
+                }
+            }
+        } onCancel: {
+            worker.cancel()
+            once.resume(false)
+        }
+        if !inTime { worker.cancel() }
+        return inTime
+    }
+
+    /// Resumes a continuation exactly once, from whichever side gets there first.
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Bool, Never>?
+        private var early: Bool?
+        func set(_ c: CheckedContinuation<Bool, Never>) {
+            let value: Bool? = lock.withLock {
+                if let early { return early }
+                continuation = c
+                return nil
+            }
+            if let value { c.resume(returning: value) }
+        }
+        func resume(_ value: Bool) {
+            let c: CheckedContinuation<Bool, Never>? = lock.withLock {
+                if let c = continuation { continuation = nil; early = value; return c }
+                if early == nil { early = value }
+                return nil
+            }
+            c?.resume(returning: value)
         }
     }
 
     // MARK: - Vision / Core Image per-frame signals (the platform edge)
 
-    /// Decode one frame and compute its raw signals. `nil` if the frame can't be produced.
-    private func signals(asset: AVAsset, atSeconds t: Double) async -> SceneFrameSignals? {
-        guard let cg = await cgImage(asset: asset, atSeconds: t) else { return nil }
-        return frameSignals(cg)
-    }
-
     /// Raw Vision + Core Image signals for one decoded frame. Internal so the fixture test can drive it
     /// with synthesized sharp-vs-blurry images (the off-device proof that the scorer penalizes blur/empty).
+    /// The three Vision requests run in one handler pass.
     func frameSignals(_ cg: CGImage) -> SceneFrameSignals {
-        SceneFrameSignals(
+        let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
+        let faces = VNDetectFaceRectanglesRequest()
+        let humans = VNDetectHumanRectanglesRequest()
+        _ = try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([saliency, faces, humans])
+        let boxes: [VNDetectedObjectObservation] = (faces.results ?? []) + (humans.results ?? [])
+        return SceneFrameSignals(
             sharpness: sharpnessEnergy(CIImage(cgImage: cg)),
-            saliency: meanSaliency(cg),
-            presence: subjectCoverage(cg)
+            saliency: Self.meanSaliency(saliency.results?.first),
+            presence: Self.subjectCoverage(boxes)
         )
     }
 
-    private func cgImage(asset: AVAsset, atSeconds t: Double) async -> CGImage? {
+    private static func generator(for asset: AVAsset) -> AVAssetImageGenerator {
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.requestedTimeToleranceBefore = .init(seconds: 0.5, preferredTimescale: 600)
         gen.requestedTimeToleranceAfter = .init(seconds: 0.5, preferredTimescale: 600)
         gen.maximumSize = CGSize(width: 480, height: 480)   // downscale: Vision/CI cost + plenty for scoring
-        let time = CMTime(seconds: t, preferredTimescale: 600)
-        return try? await withCheckedThrowingContinuation { cont in
-            gen.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, image, _, _, error in
-                if let image { cont.resume(returning: image) }
-                else { cont.resume(throwing: error ?? CocoaError(.fileReadCorruptFile)) }
-            }
-        }
+        return gen
     }
 
     /// Focus measure = mean squared Laplacian response on the luma. Blurry frame → near 0; sharp → high.
@@ -137,12 +315,8 @@ final class SceneScorer: @unchecked Sendable {
     }
 
     /// Mean attention-based saliency (0…1). Flat/empty frame → low; a clear subject → high.
-    private func meanSaliency(_ cg: CGImage) -> Double {
-        let request = VNGenerateAttentionBasedSaliencyImageRequest()
-        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        guard (try? handler.perform([request])) != nil,
-              let obs = request.results?.first as? VNSaliencyImageObservation else { return 0 }
-        let buffer = obs.pixelBuffer
+    private static func meanSaliency(_ obs: VNSaliencyImageObservation?) -> Double {
+        guard let buffer = obs?.pixelBuffer else { return 0 }
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return 0 }
@@ -156,13 +330,7 @@ final class SceneScorer: @unchecked Sendable {
     }
 
     /// Fraction of the frame covered by detected faces or human bodies (0…1). No subject → 0.
-    private func subjectCoverage(_ cg: CGImage) -> Double {
-        let faces = VNDetectFaceRectanglesRequest()
-        let humans = VNDetectHumanRectanglesRequest()
-        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        _ = try? handler.perform([faces, humans])
-        let boxes = ((faces.results as? [VNDetectedObjectObservation]) ?? [])
-            + ((humans.results as? [VNDetectedObjectObservation]) ?? [])
+    private static func subjectCoverage(_ boxes: [VNDetectedObjectObservation]) -> Double {
         guard !boxes.isEmpty else { return 0 }
         // Union is overkill; the largest box is a good, cheap subject-prominence proxy (boundingBox is
         // already normalized 0…1, so area is a coverage fraction).
@@ -170,17 +338,25 @@ final class SceneScorer: @unchecked Sendable {
         return min(1, max(0, largest))
     }
 
-    private func avAsset(forLocalIdentifier id: String) async -> AVAsset? {
+    private func resolve(_ id: String) async -> Source? {
+        if let assetSource { return await assetSource(id) }
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil)
         guard let phAsset = assets.firstObject else { return nil }
+        let version = phAsset.modificationDate ?? phAsset.creationDate
         let boxed: AssetBox = await withCheckedContinuation { cont in
             let opts = PHVideoRequestOptions()
-            opts.isNetworkAccessAllowed = true
+            // Scoring never downloads (prompt 323): a clip that is only in iCloud is not scored and takes
+            // the reel's mean scene score (`SceneSampling.Lookup`), so it is neither helped nor hurt.
+            opts.isNetworkAccessAllowed = false
             opts.deliveryMode = .highQualityFormat
             PHImageManager.default().requestAVAsset(forVideo: phAsset, options: opts) { avAsset, _, _ in
                 cont.resume(returning: AssetBox(avAsset))
             }
         }
-        return boxed.value
+        return boxed.value.map { Source(asset: $0, version: version) }
+    }
+
+    private static func seconds(_ d: Duration) -> Double {
+        Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
     }
 }

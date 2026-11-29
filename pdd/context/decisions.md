@@ -13835,3 +13835,25 @@ since a button label alone ("Delete", "Allow") could belong to any alert. Device
 their own, `SnappetDevice`, with `systemAttachmentLifetime = keepNever`, so XCTest takes no automatic
 screenshot or UI snapshot at a failure (they could show another app); the simulator and CI keep
 theirs on the `Snappet` scheme. The report script shows named steps only.
+
+## 2026-11-28 — The scene scorer reads a few frames a clip, within a time limit, and keeps them (prompt 323)
+
+With a person's highlight feedback (a replayed log that gives a `TunedWeighting`), every reel and
+feed Animate ran the Vision scene scorer first. It read one frame for every second of every clip,
+three Vision requests each, and kept nothing. On the phone a reel of three to five 40 s clips stayed
+on "Building your reel…" for over 7 minutes. On the simulator the same work took 10 s for 5 × 40 s and
+14 s for one 5-minute clip; replaying the 298-line log took 1 ms. Decision: the plan is pure
+(`SceneSampling`): at most 6 frames a clip and 36 a reel, each clip at least one, every clip's
+middle frame read first; a 3 s wall-clock limit after which the reel uses what was read (the reading
+runs in its own task, so a frame or an asset that never comes back cannot hold the reel); raw
+signals cached in memory per asset id + modification date; no iCloud download for scoring. A
+clip with no frame read takes the reel's mean scene score, and an offset is looked up only in its
+own clip's frames. Measured: 1.3–2.0 s for 5 × 40 s, 0.2–0.5 s for 5 minutes, a few ms the second
+time. On the fixture the same clips are featured as with one frame a second, and the tuned reel
+still differs from the untuned one. Week-reel moments move by up to 12 s inside the same clips.
+Rejected: dropping the scene term (the tuning's effect on ranking is the point of the feedback
+loop); a cache on disk (a test launch must touch nothing outside its store, prompt 320, and the
+in-memory cache already covers Regenerate); showing an untuned reel first and swapping it (the
+picks would change under the person's eyes). Not explained: why the phone was 40 times slower than
+the simulator, or stuck. The limit bounds both cases. Owed: time a weekly and a progress reel on
+the phone with the real log.
