@@ -113,7 +113,7 @@ is outside the repo (`~/SnappetPhoneBackups/device-test-reports/2026-11-28-studi
 | 16 | Reel with a 2× baked clip | same test | pass: 98.05 → 107.95 bpm over 10 s (1 bpm a second, twice the ramp), as the map says |
 | 17 | Feed Animate with and without HR | — | not automated (it saves into Photos outside the seed's record) |
 | 18 | Clip two minutes after the band stopped | same test | pass: no scorebug over it (80–120 s of the session reel) |
-| 19–22 | 309's surfaces, existing suites | `StudioHRTimingUITests` (pass 2), `ClipsFeedUITests` 14/15, `FeedHRCardUITests` 1/1, `ActivityProgressUITests` 5/6 (pass 1) | HR timing passes on the phone, exact (A 90/92/94, B 170/172/174, C 120/124/128). The two failures repeat in pass 2 and come from the simulator-only set-up (no Photos access; made-up clip identifiers): they now skip on a phone with their reason, as does `LiveWorkoutStudioWalkthroughTests` |
+| 19–22 | 309's surfaces, existing suites | `StudioHRTimingUITests` (pass 2), `ClipsFeedUITests`, `FeedHRCardUITests`, `ActivityProgressUITests` | HR timing passes on the phone, exact (A 90/92/94, B 170/172/174, C 120/124/128). `FeedHRCardUITests` 1/1; `ClipsFeedUITests` 14/15 and `ActivityProgressUITests` 6/6 after the two fixes below (Found 9, 10). `LiveWorkoutStudioWalkthroughTests` skips on a phone (its seeded clips are not in Photos) |
 
 ## Found
 
@@ -138,6 +138,18 @@ is outside the repo (`~/SnappetPhoneBackups/device-test-reports/2026-11-28-studi
 8. **A notification banner can take a test's tap** (pass 2: one opened the person's mail). Every
    step now waits out a banner, stops the test if Snappet is not in front, and takes no screenshot
    of another app or of the share sheet.
+
+9. **`ClipsFeedUITests.testUnresolvableClipWithoutPhotosAccessIsNotCalledMissing` cannot hold on a
+   phone.** It needs Snappet without Photos access, which only the simulator can set up (prompt 320
+   never resets the person's permission). On the phone, with full access, the seeded made-up clip
+   shows "Not on this phone" with "Find clip" (the failure's UI dump). That is the right answer with
+   full access: Photos was asked and has no such video, which is what a deleted clip looks like, and
+   "Find clip" is the way back. The test now skips on a phone with that reason.
+10. **`ActivityProgressUITests.testEffortCardAndGhostCompare` failed on the phone because of its own
+    scrolling.** "Compare" was at y 836–852, half under the tab bar (from 843) and just below the
+    floating "Log it now" bar (ends at 835): the loop stopped once the button was hittable, and the
+    tap went to the tab bar. Not the seed and not the app. The test now scrolls until the button is
+    clear of the floating bar; it passes on the phone (46.6 s).
 
 Pass 2's real data: identical before and after (49 tables, 37,987 rows including the history
 tables; both settings domains; `cloudBackup.lastManifest`; `highlight-feedback.jsonl` 298 lines,

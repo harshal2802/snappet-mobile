@@ -183,12 +183,7 @@ final class ActivityProgressUITests: XCTestCase {
         snap("10-reel")
     }
 
-    func testEffortCardAndGhostCompare() throws {
-        // The seeded clips have made-up Photos identifiers: on a phone they have no posters and
-        // Compare has no clip it can open (prompt 319). Simulator only.
-        if TestStoreGuard.isRealDevice {
-            throw XCTSkip("the seeded clips are not in this phone's Photos, so Compare has nothing to open (prompt 319)")
-        }
+    func testEffortCardAndGhostCompare() {
         openGymTracker()
         // Strength: the bench dashboard reads HR at the repeated load.
         app.segmentedControls.buttons["History"].tap()
@@ -205,7 +200,13 @@ final class ActivityProgressUITests: XCTestCase {
 
         // Ghost mode in Then vs Now.
         let compare = any("activity.dashboard.compare")
-        for _ in 0..<3 where !(compare.exists && compare.isHittable) { app.swipeUp() }
+        // Until it is clear of the floating "Log it now" bar and the tab bar, not merely hittable: on a
+        // phone (prompt 319) it stopped half under the tab bar and the tap went there.
+        let floating = any("activity.logNow")
+        for _ in 0..<5 where !(compare.exists && compare.isHittable
+                               && (!floating.exists || compare.frame.maxY < floating.frame.minY - 4)) {
+            app.swipeUp(velocity: .slow)
+        }
         settle()
         compare.tap()
         let go = any("activity.comparePicker.go")
