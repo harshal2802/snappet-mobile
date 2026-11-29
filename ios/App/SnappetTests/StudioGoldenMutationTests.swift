@@ -12,8 +12,15 @@ import AVFoundation
 /// what catches them. Measured sizes are in `pdd/context/decisions.md`.
 final class StudioGoldenMutationTests: StudioFixtureTestCase {
 
+    /// At the simulator's tolerance every listed frame must fail. Unless `machines` leaves it
+    /// out, the mutant is also compared at the phone's (prompt 327), where the SCENE must fail —
+    /// at least one listed frame on each path, which is what fails a scene in the render check.
+    /// The frame is the simulator's, so the phone's own differences are not added; those move
+    /// colour at colour edges (up to 15.7) and keep brightness (at most 3.0), while these mistakes
+    /// show in flat squares (held to 6) or in a square's brightness (held to 4).
     private func assertCaught(_ id: String, frames: [Int], _ what: String,
                               on paths: [StudioSelfCheck.RenderPath] = StudioSelfCheck.RenderPath.allCases,
+                              machines: [StudioSelfCheck.Machine] = [.simulator, .device],
                               file: StaticString = #filePath, line: UInt = #line,
                               change: (inout StudioGoldenScene) -> Void) async throws {
         if Self.isRecording { return XCTFail(Self.recordingMessage, file: file, line: line) }
@@ -21,12 +28,25 @@ final class StudioGoldenMutationTests: StudioFixtureTestCase {
         change(&mutant)
         for path in paths {
             let images = try await StudioGoldenRenderer.frames(of: mutant, fixture: try fixture(), path: path)
+            var onPhone: [String] = []
             for frame in frames {
                 let index = try XCTUnwrap(mutant.frames.firstIndex(of: frame), file: file, line: line)
-                let result = StudioGoldenCompare.compare(actual: images[index], golden: try golden(mutant, frame: frame),
-                                                         tolerance: production(path))
-                XCTAssertFalse(result.passed, "\(what): frame \(frame) passed the \(path.rawValue) comparison — "
-                               + result.summary, file: file, line: line)
+                let golden = try golden(mutant, frame: frame)
+                if machines.contains(.simulator) {
+                    let result = StudioGoldenCompare.compare(actual: images[index], golden: golden,
+                                                             tolerance: production(path))
+                    XCTAssertFalse(result.passed, "\(what): frame \(frame) passed the simulator \(path.rawValue) "
+                                   + "comparison — " + result.summary, file: file, line: line)
+                }
+                if machines.contains(.device) {
+                    let result = StudioGoldenCompare.compare(
+                        actual: images[index], golden: golden, tolerance: StudioSelfCheck.tolerance(for: path, on: .device))
+                    if result.passed { onPhone.append("frame \(frame): \(result.summary)") }
+                }
+            }
+            if machines.contains(.device) {
+                XCTAssertLessThan(onPhone.count, frames.count, "\(what): every frame passed the device \(path.rawValue) "
+                              + "comparison — " + onPhone.joined(separator: " | "), file: file, line: line)
             }
         }
     }
@@ -44,11 +64,15 @@ final class StudioGoldenMutationTests: StudioFixtureTestCase {
     /// The smallest of them: the filter at 0.7 for 1 moves a region's mean colour by about 5,
     /// and at 1 for 0.7 (under an adjust) by about 4. Above the export's 3; under the preview's 6,
     /// which has to leave room for the 4 that the preview itself differs by at a colour edge.
+    /// Not at the phone's tolerances either: a phone's flat squares are 4.0 off by themselves
+    /// (prompt 327), so a flat limit under 5 would fail good frames. On a phone this mistake is
+    /// left to the simulator's export check.
     func testAFilterAtTheWrongStrengthIsCaughtOnExport() async throws {
-        try await assertCaught("filters", frames: [33], "warm at 0.7 for 1", on: [.export]) {
+        try await assertCaught("filters", frames: [33], "warm at 0.7 for 1", on: [.export], machines: [.simulator]) {
             $0.clips[5].filterIntensity = 0.7
         }
-        try await assertCaught("filters", frames: [51], "warm at 1 for 0.7, under an adjust", on: [.export]) {
+        try await assertCaught("filters", frames: [51], "warm at 1 for 0.7, under an adjust", on: [.export],
+                               machines: [.simulator]) {
             $0.clips[8].filterIntensity = 1
         }
     }
@@ -97,10 +121,13 @@ final class StudioGoldenMutationTests: StudioFixtureTestCase {
                 let images = try await StudioGoldenRenderer.frames(
                     [frame], composition: composition, videoComposition: mutable, audioMix: audioMix,
                     path: path, composer: composer)
-                let result = StudioGoldenCompare.compare(actual: images[0], golden: try golden(dissolve, frame: frame),
-                                                         tolerance: production(path))
-                XCTAssertFalse(result.passed, "an eased dissolve passed the \(path.rawValue) comparison on frame "
-                               + "\(frame) — \(result.summary)")
+                for machine in [StudioSelfCheck.Machine.simulator, .device] {
+                    let result = StudioGoldenCompare.compare(
+                        actual: images[0], golden: try golden(dissolve, frame: frame),
+                        tolerance: StudioSelfCheck.tolerance(for: path, on: machine))
+                    XCTAssertFalse(result.passed, "an eased dissolve passed the \(machine.rawValue) \(path.rawValue) "
+                                   + "comparison on frame \(frame) — \(result.summary)")
+                }
             }
         }
     }

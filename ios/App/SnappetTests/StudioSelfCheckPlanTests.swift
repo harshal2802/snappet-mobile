@@ -133,39 +133,105 @@ final class StudioSelfCheckPlanTests: XCTestCase {
 
     // MARK: Tolerances
 
-    func testEveryToleranceIsLooserThanTheOneBeforeIt() {
-        let order: [(StudioSelfCheck.Machine, StudioSelfCheck.RenderPath)] = [
-            (.simulator, .export), (.simulator, .preview), (.device, .export), (.device, .preview)]
-        let values = order.map { StudioSelfCheck.tolerance(for: $0.1, on: $0.0) }
-        for (tight, loose) in zip(values, values.dropFirst()) {
-            XCTAssertLessThanOrEqual(tight.luma, loose.luma)
-            XCTAssertLessThanOrEqual(tight.chroma, loose.chroma)
-            XCTAssertLessThanOrEqual(tight.maxFraction, loose.maxFraction)
-            XCTAssertLessThanOrEqual(tight.maxCellFraction, loose.maxCellFraction)
-            XCTAssertLessThanOrEqual(tight.mean, loose.mean)
+    /// The four tolerances, pinned. The simulator's are prompt 304's; the phone's are prompt 327's,
+    /// set from three runs on an iPhone 13 Pro Max (`pdd/context/decisions.md`, 2026-11-28).
+    func testTheTolerances() {
+        XCTAssertEqual(StudioSelfCheck.tolerance(for: .export, on: .simulator),
+                       StudioGoldenTolerance(luma: 10, chroma: 8, maxFraction: 0.002, maxCellFraction: 0.06, mean: 3))
+        XCTAssertEqual(StudioSelfCheck.tolerance(for: .preview, on: .simulator),
+                       StudioGoldenTolerance(luma: 24, chroma: 22, maxFraction: 0.005, maxCellFraction: 0.10, mean: 6))
+        XCTAssertNil(StudioSelfCheck.tolerance(for: .export, on: .simulator).edgeMean, "one region-mean limit")
+        XCTAssertNil(StudioSelfCheck.tolerance(for: .preview, on: .simulator).edgeMean)
+        XCTAssertEqual(StudioSelfCheck.tolerance(for: .export, on: .device),
+                       StudioGoldenTolerance(luma: 39, chroma: 22, maxFraction: 0.005, maxCellFraction: 0.05,
+                                             mean: 6, edgeMean: 20, brightnessMean: 4))
+        XCTAssertEqual(StudioSelfCheck.tolerance(for: .preview, on: .device),
+                       StudioGoldenTolerance(luma: 39, chroma: 24, maxFraction: 0.005, maxCellFraction: 0.05,
+                                             mean: 6, edgeMean: 20, brightnessMean: 4))
+        XCTAssertNil(StudioSelfCheck.tolerance(for: .export, on: .simulator).brightnessMean)
+    }
+
+    /// The phone's limits sit above the largest values measured on it (three runs, every scene;
+    /// the region values from the frames the phone saved).
+    func testThePhonesLimitsAreAboveWhatThePhoneMeasured() {
+        // Brightness, colour, region mean at an edge, where flat, and a region's mean brightness.
+        let measured: [StudioSelfCheck.RenderPath: (luma: Int, chroma: Int, edge: Double, flat: Double, bright: Double)] = [
+            .export: (31, 17, 15.7, 4.0, 3.0), .preview: (31, 19, 15.4, 3.3, 1.1)]
+        for path in StudioSelfCheck.RenderPath.allCases {
+            let limit = StudioSelfCheck.tolerance(for: path, on: .device)
+            let most = measured[path]!
+            // At least a quarter above, so the measured pixels do not count as differing at all.
+            XCTAssertGreaterThanOrEqual(Double(limit.luma), 1.25 * Double(most.luma), "\(path)")
+            XCTAssertGreaterThanOrEqual(Double(limit.chroma), 1.25 * Double(most.chroma), "\(path)")
+            XCTAssertGreaterThanOrEqual(limit.meanAtEdges, 1.25 * most.edge, "\(path)")
+            XCTAssertGreaterThanOrEqual(limit.mean, 1.5 * most.flat, "\(path)")
+            XCTAssertGreaterThanOrEqual(limit.brightnessMean ?? 0, 1.25 * 3.0, "\(path): the larger path's 3.0")
+            XCTAssertGreaterThan(limit.brightnessMean ?? 0, most.bright, "\(path)")
+            // A flat square is held to no more than the simulator's preview: a wrong filter or
+            // opacity is a flat change.
+            XCTAssertLessThanOrEqual(limit.mean, StudioSelfCheck.tolerance(for: .preview, on: .simulator).mean)
+            // One square is held under a line one pixel wide across it (16 of 256 pixels).
+            XCTAssertLessThan(limit.maxCellFraction, 16.0 / 256)
         }
-        // The region mean is held to a few levels everywhere: it is what catches a small change
-        // that is the same all over.
-        XCTAssertEqual(values.first?.mean, 3)
-        XCTAssertLessThanOrEqual(values.last?.mean ?? 99, 10)
-        XCTAssertNotEqual(values.first, values.last)
     }
 
     /// Whatever the tolerance, the mistakes the goldens are for still fail: the block one frame
-    /// out of place, and the block missing.
-    func testTheLoosestToleranceStillFailsAOneFrameShiftAndAMissingBlock() {
+    /// out of place, one pixel out of place, and missing.
+    func testEveryToleranceStillFailsAOneFrameShiftAOnePixelShiftAndAMissingBlock() {
         let golden = StudioGoldenPattern.frame(.portraitA, index: 17)
         let shifted = StudioGoldenPattern.frame(.portraitA, index: 18)
         let missing = StudioGoldenPattern.background(width: 180, height: 320, palette: StudioGoldenSource.portraitA.palette)
+        let at = StudioGoldenPattern.blockOrigin(frame: 17, width: 180, height: 320)
+        var onePixel = missing
+        onePixel.fill(x: at.x + 1, y: at.y, width: 30, height: 30, r: 255, g: 255, b: 255)
         for machine in [StudioSelfCheck.Machine.simulator, .device] {
             for path in StudioSelfCheck.RenderPath.allCases {
                 let tolerance = StudioSelfCheck.tolerance(for: path, on: machine)
                 XCTAssertFalse(StudioGoldenCompare.compare(actual: shifted, golden: golden, tolerance: tolerance).passed,
                                "\(machine) \(path): one frame late")
+                let pixel = StudioGoldenCompare.compare(actual: onePixel, golden: golden, tolerance: tolerance)
+                XCTAssertFalse(pixel.passed, "\(machine) \(path): one pixel to the right — \(pixel.summary)")
                 XCTAssertFalse(StudioGoldenCompare.compare(actual: missing, golden: golden, tolerance: tolerance).passed,
                                "\(machine) \(path): no block")
                 XCTAssertTrue(StudioGoldenCompare.compare(actual: golden, golden: golden, tolerance: tolerance).passed)
             }
+        }
+    }
+
+    /// What the phone does at a colour edge, made by hand: a band 4 pixels wide along the edge
+    /// between the red and the green quarter, its colour moved (red +60, green −18) and its
+    /// brightness kept — a region's mean is 15 off there, as measured on the phone. The phone's
+    /// tolerance lets it through; the same change in a flat part of the green quarter fails,
+    /// and fails the simulator's tolerances at the edge too.
+    func testThePhonesColourAtAnEdgePassesAndTheSameChangeWhereFlatFails() {
+        let golden = StudioGoldenPattern.frame(.portraitA, index: 17)
+        func banded(x: Int) -> StudioGoldenImage {
+            var image = golden
+            for y in 0 ..< 140 {
+                for column in x ..< x + 4 {
+                    let i = (y * 180 + column) * 4
+                    image.rgba[i] += 60
+                    image.rgba[i + 1] -= 18
+                }
+            }
+            return image
+        }
+        let atEdge = banded(x: 90), flat = banded(x: 130)
+        for path in StudioSelfCheck.RenderPath.allCases {
+            let phone = StudioSelfCheck.tolerance(for: path, on: .device)
+            let edge = StudioGoldenCompare.compare(actual: atEdge, golden: golden, tolerance: phone)
+            XCTAssertTrue(edge.passed, "\(path): \(edge.summary)")
+            XCTAssertEqual(edge.differing, 0, "\(path): under the brightness and colour limits")
+            XCTAssertEqual(edge.maxEdgeMean, 15, accuracy: 0.1)
+            XCTAssertEqual(edge.maxFlatMean, 0)
+            XCTAssertLessThan(edge.maxBrightnessMean, 0.5, "the colour moved, the brightness did not")
+            let inside = StudioGoldenCompare.compare(actual: flat, golden: golden, tolerance: phone)
+            XCTAssertFalse(inside.passed, "\(path): \(inside.summary)")
+            XCTAssertEqual(inside.maxFlatMean, 15, accuracy: 0.1)
+            XCTAssertTrue(inside.summary.contains("15.0 where flat (allowed 6.0) at x "), inside.summary)
+            let simulator = StudioSelfCheck.tolerance(for: path, on: .simulator)
+            XCTAssertFalse(StudioGoldenCompare.compare(actual: atEdge, golden: golden, tolerance: simulator).passed,
+                           "\(path): the simulator's tolerance has no room at edges")
         }
     }
 
@@ -240,8 +306,12 @@ final class StudioSelfCheckPlanTests: XCTestCase {
         XCTAssertEqual(export?.luma, 1, "5 levels of red are 1 of brightness")
         XCTAssertEqual(export?.fraction, 0)
         XCTAssertEqual(result.worst(.preview), StudioSelfCheck.Worst())
+        XCTAssertEqual(export?.flatMean, 5, "a one-colour golden is flat everywhere")
+        XCTAssertEqual(export?.edgeMean, 0)
+        XCTAssertEqual(export?.brightnessMean, 1.1, "5 levels of red move the mean brightness by 1.06")
         XCTAssertEqual(result.worst(.preview)?.line,
-                       "brightness 0, colour 0, frame 0.00%, one region 0.00%, region mean 0.0")
+                       "brightness 0, colour 0, frame 0.00%, one region 0.00%, region mean 0.0 (flat 0.0, at an edge 0.0), "
+                       + "region brightness 0.0")
         XCTAssertNil(StudioSelfCheck.SceneResult(id: "t", title: "T", status: .skipped("x")).worst(.export))
     }
 
@@ -332,16 +402,18 @@ final class StudioSelfCheckPlanTests: XCTestCase {
         XCTAssertEqual(lines[0], "Snappet Studio render check")
         XCTAssertEqual(lines[1], "iPhone 15 Pro, iOS 18.1")
         XCTAssertEqual(lines[2], "Result: FAIL — 1 passed, 1 failed, 1 skipped")
-        let export = StudioSelfCheck.tolerance(for: .export, on: machine)
-        XCTAssertEqual(lines[3], "Tolerance, export on device: brightness \(export.luma), colour \(export.chroma), "
-            + "frame \(StudioGoldenCompare.Result.percent(export.maxFraction)), "
-            + "one region \(StudioGoldenCompare.Result.percent(export.maxCellFraction)), "
-            + "region mean \(StudioGoldenCompare.Result.decimal(export.mean))")
-        XCTAssertTrue(lines[4].hasPrefix("Tolerance, preview on device: brightness "), lines[4])
-        XCTAssertEqual(lines[5], "The device tolerances are a first guess. Set them from the measured lines below.")
+        XCTAssertEqual(lines[3], "Tolerance, export on device: brightness 39, colour 22, frame 0.50%, one region 5.00%, "
+            + "region mean 6.0, at an edge 20.0, region brightness 4.0")
+        XCTAssertEqual(lines[4], "Tolerance, preview on device: brightness 39, colour 24, frame 0.50%, one region 5.00%, "
+            + "region mean 6.0, at an edge 20.0, region brightness 4.0")
+        XCTAssertEqual(lines[5], "The device tolerances were measured on an iPhone 13 Pro Max (iOS 27.2.1, prompt 327). "
+            + "If a scene fails, look at its difference pictures before changing a number.")
+        XCTAssertEqual(lines[5], StudioSelfCheck.deviceToleranceNote)
         // What was measured is listed for every scene that was compared, pass or fail.
-        XCTAssertTrue(lines.contains("         measured, export: brightness 0, colour 0, frame 0.00%, one region 0.00%, region mean 0.0"), report)
-        XCTAssertTrue(lines.contains("         measured, preview: brightness 40, colour 95, frame 100.00%, one region 100.00%, region mean 190.0"), report)
+        XCTAssertTrue(lines.contains("         measured, export: brightness 0, colour 0, frame 0.00%, one region 0.00%, "
+            + "region mean 0.0 (flat 0.0, at an edge 0.0), region brightness 0.0"), report)
+        XCTAssertTrue(lines.contains("         measured, preview: brightness 40, colour 95, frame 100.00%, one region 100.00%, "
+            + "region mean 190.0 (flat 190.0, at an edge 0.0), region brightness 40.4"), report)
         XCTAssertTrue(lines.contains("pass     cut — 2 frames, 0.50 s"), report)
         XCTAssertTrue(lines.contains { $0.hasPrefix("FAIL     pip — frame 3 (preview): FAIL — 1024 of 1024 pixels differ") }, report)
         XCTAssertTrue(lines.contains { $0.hasPrefix("         frame 3 (preview): FAIL") }, report)
@@ -351,7 +423,9 @@ final class StudioSelfCheckPlanTests: XCTestCase {
 
         let good = StudioSelfCheck.report(header: [], machine: .simulator, results: [passed, skipped], timing: nil)
         XCTAssertTrue(good.contains("Result: PASS — 1 passed, 0 failed, 1 skipped"), good)
-        XCTAssertFalse(good.contains("first guess"), "the simulator's tolerances are measured")
+        XCTAssertFalse(good.contains(StudioSelfCheck.deviceToleranceNote), "the note is about the phone's tolerances")
+        XCTAssertTrue(good.contains("Tolerance, export on simulator: brightness 10, colour 8, frame 0.20%, "
+            + "one region 6.00%, region mean 3.0\n"), "one region-mean limit on the simulator: \(good)")
         XCTAssertTrue(good.hasSuffix("Timed export: not run"), good)
         let broken = StudioSelfCheck.report(header: [], machine: .simulator, results: [passed], timing: nil,
                                             timingError: "no space")
