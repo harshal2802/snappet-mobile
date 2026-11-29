@@ -125,3 +125,15 @@ Recorded in `decisions.md` (2026-11-29).
   of the cleared `baked` records.
 - When Photos does not give the restored video's length, an end trimmed on the baked video keeps
   the moment it found, and an end at the edge stays "to the end"; nothing is clamped to a length.
+
+## Results (2026-11-29, simulator iPhone 17 Pro, iOS 26.5)
+
+- Full `SnappetTests`: 3833 tests, all pass except the two view-model tests of this prompt on the
+  first run (the row's read length in the test fixture is the 1 s stand-in render; the baked
+  length is now the longer of the read and the planned length). After that fix the five affected
+  classes (BakedClipHRTimeTests, ClipRevertTrimTests, StudioHRTimingSeedTests,
+  StudioEditorStateTests, ClipBakePlanTests): 115 tests, 0 failures.
+- UI: StudioHRTimingUITests (2, incl. the new revert test: trim 2.0 on the baked video → 6.0 on
+  the recording, same start bpm), LiveWorkoutStudioWalkthroughTests, StudioSelfCheckUITests: 4
+  tests, 0 failures. `scripts/ci-ui-shard.py --check` ok (no new class).
+- Device compile (generic iOS, fresh derived data): TEST BUILD SUCCEEDED. No phone run.
