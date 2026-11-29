@@ -119,6 +119,23 @@ final class StudioEditorStateTests: XCTestCase {
         XCTAssertEqual(StudioEditorState.revertMovedTrimMessage, "This clip was reverted in Photos. \(moved) Check the trim.")
         XCTAssertEqual(noted.reducing(.revertNoteDismissed), loaded)
         XCTAssertTrue(noted.canEdit, "the note locks nothing")
+        // never over a render (its own alert comes first)
+        let rendering = noted.reducing(.bakeBegan)
+        XCTAssertTrue(rendering.isBaking)
+        XCTAssertFalse(rendering.showsRevertNote)
+        XCTAssertFalse(noted.reducing(.exportBegan).showsRevertNote)
+    }
+
+    /// Two checks run one after the other report the bigger finding (prompt 326).
+    func testTwoChecksMergeToTheBiggerFinding() {
+        let all: [BakedCheckOutcome] = [.unchanged, .changedElsewhere, .changedInProject]
+        for a in all {
+            for b in all {
+                let expected: BakedCheckOutcome = (a == .changedInProject || b == .changedInProject)
+                    ? .changedInProject : (a.changedAny || b.changedAny ? .changedElsewhere : .unchanged)
+                XCTAssertEqual(a.merged(with: b), expected, "\(a) then \(b)")
+            }
+        }
     }
 
     /// Events that can arrive while Photos is asked, and the refusal that needs no check.

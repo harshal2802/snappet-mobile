@@ -1315,6 +1315,60 @@ final class BakedClipHRTimeTests: XCTestCase {
         XCTAssertNil(f.media.bakeTimeMapData)
     }
 
+    /// Prompt 326: a check that asked Photos before the tap finds the revert AFTER it, and moves
+    /// the trim. The render chained onto it must not go on with a trim the user has not seen:
+    /// the second check finds nothing left to revert, but the render stops all the same, for a
+    /// save and for an export.
+    @MainActor
+    func testARenderChainedOntoACheckThatMovedATrimStops() async throws {
+        for kind in [StudioEditorState.RenderKind.bake, .export] {
+            let f = try makeFixture(assetLength: 40, trimStart: 10, trimEnd: nil)
+            defer { withExtendedLifetime(f.container) {} }
+            await f.vm.onAppear()
+            f.lengths.byAsset["A"] = 30
+            await f.vm.bake(replaceOriginal: false, service: FakeBaker())
+            await f.vm.previewBuildsFinished()
+            f.vm.acknowledgeBake()
+            f.vm.select(try XCTUnwrap(f.vm.clips.first?.id))
+            f.vm.trimSelected(startSeconds: 5, endSeconds: nil)
+            await f.vm.previewBuildsFinished()
+
+            // the app comes back: a check asks Photos, which has the revert; the answer is held
+            f.lengths.byAsset["A"] = 40
+            let probe = Probe(BakedAssetProbe(hasEditedRendition: false, currentDuration: 40), held: true)
+            f.vm.bakedAssetProbe = { probe.ask($0) }
+            let early = try XCTUnwrap(f.vm.reconcileBakedFlags())
+            await wait(for: "the early check has asked") { probe.calls == 1 }
+
+            // the user taps save / export before its answer is in
+            let baker = FakeBaker()
+            let render = Task {
+                switch kind {
+                case .bake: await f.vm.bake(replaceOriginal: false, service: baker)
+                case .export: f.vm.startExport()
+                }
+            }
+            await wait(for: "the render waits for the check") { f.vm.state.phase == .checking(kind) }
+            probe.release()
+            await render.value
+            let earlyOutcome = await early.value
+            XCTAssertEqual(earlyOutcome, .changedInProject)
+            await f.vm.reconcileFinished()
+            await wait(for: "the check has ended and the render stopped") {
+                !f.vm.state.isChecking && !f.vm.isRendering
+            }
+            XCTAssertEqual(f.vm.clips.first?.trimStart, 15, "the early check moved the trim")
+            switch kind {
+            case .bake:
+                XCTAssertEqual(f.vm.bakeState, .failed("This clip was reverted in Photos. Check it and save again."))
+                XCTAssertTrue(baker.saved.isEmpty, "nothing was written to Photos")
+            case .export:
+                XCTAssertEqual(f.vm.exportState, .failed("This clip was reverted in Photos. Check it and export again."))
+            }
+            XCTAssertFalse(f.vm.isRendering)
+        }
+    }
+
     /// The session has a baked video that this project does not use, and it was reverted. Its
     /// row is put right; the bake of this project goes on.
     @MainActor

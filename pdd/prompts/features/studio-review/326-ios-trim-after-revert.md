@@ -35,21 +35,35 @@ moments of the recording.
 
 ## Decided behaviour
 
-One edge of the kept range at a time (`ClipBakePlan.trimAfterRevert`):
+`ClipBakePlan.trimAfterRevert` (rule revised after review, see below):
 
-- **An edge the user trimmed** (a start after the baked video's first frame, an end before its last)
-  stays at the same moment of the recording. It is read through the bake's map and found again in
-  the restored video (`BakedTimeMap.renditionTime(sourceTime:asEnd:)`; for `backToRecording` the
-  restored video is the recording itself, for `backToReplaced` the replaced video's map). The
-  phone's case: 5 s on a video baked from second 10 → 15 s into the recording.
-- **An edge at the baked video's start or end** goes to the restored video's start or end. The
-  revert is how the user undoes the bake, so what the bake cut comes back. A clip never trimmed
-  after its bake keeps the whole restored video, as before this prompt (and as prompt 305's test
-  of an untouched baked clip expects).
+- **Neither edge moved** (the clip was not trimmed after its bake): the whole restored video. The
+  revert is how the user undoes the bake, so what the bake cut comes back, as before this prompt
+  (and as prompt 305's test of an untouched baked clip expects).
+- **Either edge moved**: BOTH edges stay at the same moments of the recording. Each is read
+  through the bake's map (the range's first frame and its last: an unmoved start is the baked
+  video's first moment, an unmoved end its last) and found again in the restored video
+  (`BakedTimeMap.renditionTime(sourceTime:asEnd:)`; the recording itself for `backToRecording`,
+  the replaced video's map for `backToReplaced`). The phone's case: 5 s on a video baked from
+  second 10 → 15 s into the recording. An end trim alone (0…20 of that baked video) → 10…30, not
+  0…30. On a plain start-trim bake the clip keeps its length and its slot.
+- The baked video's length is the map's planned length; the length read after the render only
+  when the map has none. A restored end within 0.05 s of the restored video's length is "to the
+  end"; one past it (a restored video shorter than recorded) clears the trim.
+
+**Review of #510 (2026-11-29).** The first version mapped only the moved edges and sent an unmoved
+start to the restored start, so an end-only trim got the bake's cut start back (0…30 instead of
+10…30: 10 s longer, every later slot shifted) and a start trim of 0.02 vs 0.00 landed 10 s apart.
+Fixed as above. Also: a render that chains onto a check which had already asked Photos before the
+tap now takes that check's finding too (`BakedCheckOutcome.merged`), so a trim moved or cleared by
+the earlier check stops the render instead of being saved or exported unseen; and the note is not
+shown during a render.
 - **Speed and cuts.** The bake's speed is not kept: the two edges keep their moments and the clip
   plays them at the restored video's rate (2…10 of a 2× bake → 4…20). Footage the bake left out
   between the two edges is inside the range again. Both are the bake, undone. The clip's own
-  speed (set after the bake) stays.
+  speed (set after the bake) stays. **By design, after a revert of a sped-up or a joined bake the
+  clip is longer or shorter, so overlays at fixed output times are then over other moments** (the
+  editor never ripples overlays on a trim, prompt 297).
 - **Cleared, with a note.** An edge whose moment the restored video does not hold (cut from a
   replaced video, or past the end of a restored video that is shorter than recorded), or two edges
   that end up less than 0.1 s apart: the trim is cleared (the whole video) and the user is told.
@@ -119,10 +133,6 @@ Recorded in `decisions.md` (2026-11-29).
 
 ## Open
 
-- A render tapped while an earlier check that has already asked Photos is still running waits for
-  that check and then runs a new one, which finds nothing: the render then goes on with the moved
-  trim before the user has seen it (the note shows during the render). The same was already true
-  of the cleared `baked` records.
 - When Photos does not give the restored video's length, an end trimmed on the baked video keeps
   the moment it found, and an end at the edge stays "to the end"; nothing is clamped to a length.
 
@@ -137,3 +147,12 @@ Recorded in `decisions.md` (2026-11-29).
   the recording, same start bpm), LiveWorkoutStudioWalkthroughTests, StudioSelfCheckUITests: 4
   tests, 0 failures. `scripts/ci-ui-shard.py --check` ok (no new class).
 - Device compile (generic iOS, fresh derived data): TEST BUILD SUCCEEDED. No phone run.
+
+### After the review fixes (same day)
+
+- Full `SnappetTests`: 3837 tests, 0 failures (13 skipped). New: one moved edge keeps the other's
+  moment, stacked bake, a part starting at trim 0 in the project test, merged check outcomes, the
+  note hidden during a render, and a save and an export chained onto a check that moved the trim
+  (both stop, nothing written to Photos).
+- UI: StudioHRTimingUITests (2), LiveWorkoutStudioWalkthroughTests, StudioSelfCheckUITests: 4
+  tests, 0 failures. Device compile: TEST BUILD SUCCEEDED. No phone run.

@@ -2,8 +2,8 @@ import XCTest
 @testable import Snappet
 
 /// Prompt 326: a trim set on a "Save to original" video, after that video is reverted in Photos.
-/// `ClipBakePlan.trimAfterRevert` moves each edge the user trimmed to the same moment of the
-/// recording; an edge at the baked video's start or end goes to the restored video's.
+/// `ClipBakePlan.trimAfterRevert`: a clip not trimmed after its bake gets the whole restored video;
+/// once either edge moved, both edges keep their moments of the recording.
 final class ClipRevertTrimTests: XCTestCase {
 
     private func segment(_ rendition: Double, _ source: Double, _ speed: Double = 1) -> BakedTimeMap.Segment {
@@ -99,23 +99,54 @@ final class ClipRevertTrimTests: XCTestCase {
         assertTrim(revert(map, start: 0, end: 10), 0, 10, .kept)
     }
 
-    /// A split after the bake gives two parts that meet: after the revert they still meet.
+    /// A split after the bake gives two parts that meet: after the revert they still meet, and
+    /// the first still starts where the baked video started (second 10).
     func testTwoPartsSplitOnTheBakedVideoStillMeet() throws {
         let map = try bake([(10, nil, 1)])
         let first = revert(map, start: 0, end: 12)
         let second = revert(map, start: 12)
-        assertTrim(first, 0, 22, .kept)
+        assertTrim(first, 10, 22, .kept)
         assertTrim(second, 22, nil, .kept)
+    }
+
+    /// Only the end trimmed, on a plain start-trim bake: the start stays at second 10 (the bake's
+    /// cut does not come back), so the clip keeps its length and its slot. A start trim of 0.02
+    /// and one of 0 land 0.02 s apart, not 10 s.
+    func testOneMovedEdgeKeepsTheOtherEdgesMomentToo() throws {
+        let map = try bake([(10, nil, 1)])
+        let endOnly = revert(map, start: 0, end: 20)
+        assertTrim(endOnly, 10, 30, .kept)
+        XCTAssertEqual(try XCTUnwrap(endOnly.trimEnd) - endOnly.trimStart, 20, accuracy: 1e-9, "same length")
+        assertTrim(revert(map, start: 0.02, end: 20), 10.02, 30, .kept)
+        // a bake that also cut the end: the unmoved end is the bake's last moment
+        let both = try bake([(10, 35, 1)])
+        assertTrim(revert(both, start: 3), 13, 35, .kept)
+    }
+
+    /// Two saves stacked: 10 s cut, saved; 5 s more cut on the baked video, saved again (the map
+    /// is composed: the second baked video starts at second 15). A 2…8 trim on it is 17…23.
+    func testATrimOnAStackedBakeGoesBackThroughBothSaves() throws {
+        let first = try bake([(10, nil, 1)])
+        let again = TimelineClip(sessionMediaID: nil, localIdentifier: "A", isPhoto: false, order: 0,
+                                 trimStart: 5)
+        let stacked = try XCTUnwrap(ClipBakePlan.timeMap(parts: [again], sourceDurations: [again.id: 30],
+                                                         transitions: [], existing: first))
+        XCTAssertEqual(stacked.segments, [segment(0, 15)])
+        XCTAssertEqual(stacked.renditionDurationSec, 25, accuracy: 1e-9)
+        assertTrim(revert(stacked, start: 2, end: 8), 17, 23, .kept)
+        assertTrim(revert(stacked, start: 0, end: 8), 15, 23, .kept)
+        assertTrim(revert(stacked, start: 0), 0, nil, .whole)
     }
 
     // MARK: Edges
 
     func testTrimsAtAndPastTheEdges() throws {
         let map = try bake([(10, 35, 1)])      // a 25 s video of 10…35
-        // an end at the baked video's end is the restored video's end
-        assertTrim(revert(map, start: 3, end: 25), 13, nil, .kept)
+        // with the start moved, an end at the baked video's end is its last moment (35)
+        assertTrim(revert(map, start: 3, end: 25), 13, 35, .kept)
+        assertTrim(revert(map, start: 3), 13, 35, .kept)
         // an end stored past the baked video's end reads as its end
-        assertTrim(revert(map, start: 3, end: 31), 13, nil, .kept)
+        assertTrim(revert(map, start: 3, end: 31), 13, 35, .kept)
         // an end just inside it keeps its moment (34.5 of the 40 s recording)
         assertTrim(revert(map, start: 3, end: 24.5), 13, 34.5, .kept)
         // a start at or past the baked video's end keeps nothing: cleared, with the note
@@ -123,7 +154,9 @@ final class ClipRevertTrimTests: XCTestCase {
         assertTrim(revert(map, start: 30, end: 31), 0, nil, .cleared)
         // the restored length is not known: the end keeps the moment it found
         assertTrim(revert(map, start: 3, end: 20, restoredLength: nil), 13, 30, .kept)
-        assertTrim(revert(map, start: 3, restoredLength: nil), 13, nil, .kept)
+        assertTrim(revert(map, start: 3, restoredLength: nil), 13, 35, .kept)
+        // a last moment at the restored video's end, read a few frames short, is "to the end"
+        assertTrim(revert(try bake([(10, nil, 1)]), start: 3, restoredLength: 39.97), 13, nil, .kept)
         // a restored video shorter than the moment: cleared
         assertTrim(revert(map, start: 20, restoredLength: 25), 0, nil, .cleared)
     }
@@ -172,14 +205,14 @@ final class ClipRevertTrimTests: XCTestCase {
     // MARK: The project
 
     /// Only the reverted video's clips change, and only their trims. Overlays keep their stored
-    /// times; with the kept range at the same rate and nothing cut inside it, the clip's slot is
-    /// unchanged, so a text that starts before the clip and ends inside it is over the same
-    /// moments as before.
+    /// times. Part 1 starts at the baked start (trim 0) with its end moved; part 2 has its start
+    /// moved. On a plain start-trim bake both keep their lengths, the slots are unchanged, and a
+    /// text that starts before the clip and ends inside it is over the same moments as before.
     func testTheProjectAfterARevert() throws {
         let mediaA = UUID(), mediaB = UUID()
         let map = try bake([(10, nil, 1)])
         let a1 = TimelineClip(sessionMediaID: mediaA, localIdentifier: "A", isPhoto: false, order: 1,
-                              trimStart: 5, trimEnd: 12)
+                              trimStart: 0, trimEnd: 12)
         let a2 = TimelineClip(sessionMediaID: mediaA, localIdentifier: "A", isPhoto: false, order: 2,
                               trimStart: 12, speed: 1.5)
         let b = TimelineClip(sessionMediaID: mediaB, localIdentifier: "B", isPhoto: false, order: 0,
@@ -198,7 +231,7 @@ final class ClipRevertTrimTests: XCTestCase {
         XCTAssertTrue(out.noted.isEmpty)
         let clips = Dictionary(uniqueKeysWithValues: out.snapshot.clips.map { ($0.id, $0) })
         XCTAssertEqual(clips[b.id], b, "another video's clip is not touched")
-        XCTAssertEqual(clips[a1.id]?.trimStart, 15)
+        XCTAssertEqual(clips[a1.id]?.trimStart, 10, "a part starting at the baked start keeps second 10")
         XCTAssertEqual(clips[a1.id]?.trimEnd, 22)
         XCTAssertEqual(clips[a1.id]?.hrLeadSec, 8, "the HR window stays")
         XCTAssertEqual(clips[a2.id]?.trimStart, 22)
@@ -219,8 +252,8 @@ final class ClipRevertTrimTests: XCTestCase {
                                                          transitions: s.transitions).first { $0.clip.id == a1.id })
         let intoClip = text.endSec - slot.startSec
         XCTAssertGreaterThan(intoClip, 0, "the text ends inside part 1")
-        XCTAssertEqual(ClipCaptureClock(offsetSec: 60, timeMap: map).captureTime(renditionTime: 5 + intoClip),
-                       ClipCaptureClock(offsetSec: 60).captureTime(renditionTime: 15 + intoClip), accuracy: 1e-9)
+        XCTAssertEqual(ClipCaptureClock(offsetSec: 60, timeMap: map).captureTime(renditionTime: intoClip),
+                       ClipCaptureClock(offsetSec: 60).captureTime(renditionTime: 10 + intoClip), accuracy: 1e-9)
 
         // a trim the revert cannot keep is cleared and noted
         let gone = ClipBakePlan.RevertedRow(mediaID: mediaA, localIdentifier: "A", bakedMap: map,

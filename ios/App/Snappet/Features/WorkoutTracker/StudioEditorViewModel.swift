@@ -1978,7 +1978,11 @@ final class StudioEditorViewModel {
         let number = reconcileNumber
         reconcileAsked = false
         let task = Task { [weak self] () -> BakedCheckOutcome in
-            if let previous { _ = await previous.value }
+            // The check before this one ended after this one was asked for: what it changed was
+            // not on screen when the render was tapped (prompt 326: a moved or cleared trim), so
+            // it counts as this check's finding too.
+            var earlier = BakedCheckOutcome.unchanged
+            if let previous { earlier = await previous.value }
             guard let self else { return .unchanged }
             // The check before this one may have changed the rows: read them again.
             let current = previous == nil ? rows : ((try? self.bakedRows()) ?? [])
@@ -1989,14 +1993,14 @@ final class StudioEditorViewModel {
             }
             switch result {
             case .done(let outcome):
-                return outcome
+                return earlier.merged(with: outcome)
             case .timedOut:
-                return .unchanged
+                return earlier
             case .putOff:
                 // The render it was put off for has ended in the meantime: nobody else will
                 // run it.
                 if !self.state.isRendering { self.runOwedReconcile() }
-                return .unchanged
+                return earlier
             }
         }
         reconcileTask = task

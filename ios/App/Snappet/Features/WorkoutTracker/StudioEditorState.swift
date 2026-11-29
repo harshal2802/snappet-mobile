@@ -186,6 +186,12 @@ enum BakedCheckOutcome: Equatable, Sendable {
     case changedInProject
 
     var changedAny: Bool { self != .unchanged }
+
+    /// Two checks run one after the other, as one finding: the one that changed the most.
+    func merged(with other: BakedCheckOutcome) -> BakedCheckOutcome {
+        if self == .changedInProject || other == .changedInProject { return .changedInProject }
+        return changedAny ? self : other
+    }
 }
 
 // MARK: - Editor state
@@ -339,7 +345,8 @@ struct StudioEditorState: Equatable {
     /// as a note once no check is running; a render stopped by the same check says it instead.
     var revertMovedTrim = false
     /// The note is up: a revert moved a trim and no render was waiting for the check.
-    var showsRevertNote: Bool { revertMovedTrim && checkingFor == nil }
+    /// Never during a check or a render: a render's own alert comes first.
+    var showsRevertNote: Bool { revertMovedTrim && checkingFor == nil && !isRendering }
 
     /// The first preview build has ended (with or without a player).
     var previewLoaded = false
