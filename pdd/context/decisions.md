@@ -13869,3 +13869,19 @@ clip, so two clips with the same start offset keep their own. Consequence, accep
 that hit the 3 s limit (a slow phone, many clips), a Regenerate reads more frames from where the
 last one stopped. It can therefore pick different clips than the first reel did, until every planned
 frame is cached.
+
+Second review (same day):
+- **Strikes.** A clip is given up only after two strikes (`Budget.strikesToGiveUp`). A strike is
+  the clip running over its OWN limit (`loadSeconds` 1 s for the Photos load, `frameSeconds` 1 s for
+  a decode). A clip that was slow once on a cold start gets another chance on the next reel. Within
+  one reel a struck clip is not tried again. When the reel's 3 s limit cuts a reader off, that is no
+  strike.
+- **iCloud-only clips.** A clip whose video is only in iCloud is never given up. It takes the mean
+  this reel and is looked at again on the next reel (cheap, no network), so a clip the person
+  downloads is scored.
+- **Cancelled Photos requests.** A timed-out or cancelled Photos request is cancelled with
+  `PHImageManager.cancelImageRequest`.
+- **Overlapping reels.** Two reels that share the scorer and overlap in time skip each other's
+  in-flight clips. Those clips take the mean, so the two reels may pick differently. They are
+  counted as `clipsBusy`, apart from given-up clips (`clipsUnavailable`) and iCloud-only clips
+  (`clipsNotLocal`).

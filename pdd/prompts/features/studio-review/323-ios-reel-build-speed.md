@@ -119,6 +119,14 @@ same clips, because the scene score is now known every 6–7 s, not every second
 
   After a reel that hit the 3 s limit, a Regenerate reads further and can pick different clips
   (decisions.md).
+- **After the second review:**
+  - a clip is given up only after two strikes. A strike is the clip's own 1 s load or frame limit;
+    being cut off by the reel's 3 s limit is no strike;
+  - an iCloud-only clip takes the mean and is looked at again on the next reel;
+  - timed-out or cancelled Photos requests are cancelled;
+  - stats count busy clips (another reel is reading them), given-up clips and iCloud-only clips
+    separately, and `framesRead = framesDecoded + framesFromCache`;
+  - sleep lengths are clamped.
 - **`AppModel.sceneSelector(for:)`** uses `visualScore(for:)`. The tuning gate is unchanged: no
   feedback, no scoring. The fusion weights still come only from the replayed log.
 - `HighlightEngine` is unchanged.

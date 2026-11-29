@@ -56,13 +56,17 @@ enum SceneScoring {
 /// Prompt 323 (a reel waited minutes on "Building your reel…"):
 /// - it reads only the frames `SceneSampling` plans (a few per clip, a cap per reel), every clip's middle
 ///   frame first, up to `Budget.width` clips at a time, one image generator per clip;
-/// - each Photos request and each frame decode has its own limit (`Budget.requestSeconds`); a clip that
-///   runs over is UNAVAILABLE until relaunch or until its modification date changes (it takes the reel's
-///   mean score), so a stuck clip neither starves the others nor costs every Regenerate again;
+/// - each Photos load and each frame decode has its own limit (`Budget.loadSeconds`, `frameSeconds`); a
+///   clip that runs over gets a strike and the reel's mean score this reel; after `strikesToGiveUp` it
+///   is given up until relaunch or until its modification date changes, so a stuck clip neither starves
+///   the others nor costs every Regenerate again. The reel's own limit cutting a reader off is no strike;
+/// - a clip whose video is only in iCloud takes the mean this reel and is looked at again next reel;
+/// - timed-out or cancelled Photos requests are cancelled (`cancelImageRequest`);
 /// - the whole read stops at `Budget.seconds` and when its task is cancelled;
 /// - raw signals stay in memory per asset version and frame, so the next reel of the same clips decodes
 ///   nothing; a frame that failed to decode is tried once more on a later reel;
-/// - at most one reader per clip at a time, across calls.
+/// - at most one reader per clip at a time, across calls: a reel that meets a clip another reel is
+///   reading skips it (mean score, `Stats.clipsBusy`), so two overlapping reels may pick differently.
 // `@unchecked Sendable`: the `CIContext` is documented thread-safe but not marked `Sendable`; every
 // mutable property is guarded by `lock`.
 final class SceneScorer: @unchecked Sendable {
@@ -81,12 +85,14 @@ final class SceneScorer: @unchecked Sendable {
     struct Stats: Sendable, Equatable {
         var clips = 0
         var framesPlanned = 0
-        var framesRead = 0          // scored frames this reel used (decoded now or cached)
-        var framesDecoded = 0
-        var framesFromCache = 0
+        var framesRead = 0          // scored frames this reel used = framesDecoded + framesFromCache
+        var framesDecoded = 0       // decoded by this call and used
+        var framesFromCache = 0     // read earlier
         var framesFailed = 0
-        var requestsTimedOut = 0
-        var clipsUnavailable = 0    // skipped: unavailable or another reel is reading them
+        var requestsTimedOut = 0    // a clip's own load or frame limit (a strike), not the reel's limit
+        var clipsUnavailable = 0    // given up for the session (strikes)
+        var clipsBusy = 0           // another reel is reading them right now: mean score this reel
+        var clipsNotLocal = 0       // video only in iCloud: mean score this reel, looked at again next reel
         var decodeSeconds = 0.0
         var visionSeconds = 0.0
         var seconds = 0.0
@@ -110,7 +116,7 @@ final class SceneScorer: @unchecked Sendable {
     }
     private let lock = NSLock()
     private var cache: [String: ClipEntry] = [:]   // by `SceneSampling.cacheKey`
-    private var unavailable: Set<String> = []
+    private var strikes: [String: Int] = [:]    // clip → times it ran over its own limit
     private var inFlight: Set<String> = []
     private var tick: UInt64 = 0
 
@@ -156,7 +162,9 @@ final class SceneScorer: @unchecked Sendable {
             await self.readFrames(videos: videos, plan: plan, sources: sources, keys: keys, progress: progress)
         } != nil
 
-        // This reel's frames, per clip, from the cache.
+        // This reel's frames, per clip, from the cache. Stats first: a reader cut off by the limit may
+        // still store a frame after this point; it then counts as cached, so read = decoded + cached.
+        var stats = progress.lock.withLock { progress.stats }
         var raw: [(clip: Int, offset: Double, signals: SceneFrameSignals)] = []
         lock.withLock {
             tick += 1
@@ -171,8 +179,9 @@ final class SceneScorer: @unchecked Sendable {
                 }
             }
         }
-        var stats = progress.lock.withLock { progress.stats }
         stats.framesRead = raw.count
+        stats.framesDecoded = min(stats.framesDecoded, raw.count)
+        stats.framesFromCache = raw.count - stats.framesDecoded
         stats.hitTimeLimit = !inTime
         stats.seconds = Self.seconds(clock.now - started)
         scenePoints.endInterval("sceneScores", interval)
@@ -180,6 +189,8 @@ final class SceneScorer: @unchecked Sendable {
             Scene scores: \(stats.framesRead, privacy: .public)/\(stats.framesPlanned, privacy: .public) frames of \
             \(stats.clips, privacy: .public) clips, \(stats.framesDecoded, privacy: .public) decoded, \
             \(stats.framesFromCache, privacy: .public) cached, \(stats.requestsTimedOut, privacy: .public) timed out, \
+            \(stats.clipsUnavailable, privacy: .public) given up, \(stats.clipsBusy, privacy: .public) busy, \
+            \(stats.clipsNotLocal, privacy: .public) not on the phone, \
             \(stats.seconds, format: .fixed(precision: 2), privacy: .public) s\
             \(stats.hitTimeLimit ? " (time limit)" : "", privacy: .public)
             """)
@@ -231,22 +242,31 @@ final class SceneScorer: @unchecked Sendable {
     private final class AssetCache: @unchecked Sendable {
         let lock = NSLock()
         var generators: [String: AVAssetImageGenerator] = [:]
+        var doneForThisReel: Set<String> = []   // struck or not on the phone: not tried again this reel
     }
 
     private func readClip(key: String, source: Source, times: [Double], assets: AssetCache,
                           protected: Set<String>, progress: Progress) async {
-        let missing: [Double]? = lock.withLock {
-            guard !unavailable.contains(key), !inFlight.contains(key) else { return nil }
+        if assets.lock.withLock({ assets.doneForThisReel.contains(key) }) { return }
+        enum Claim { case work([Double]), givenUp, busy }
+        let claim: Claim = lock.withLock {
+            if strikes[key, default: 0] >= budget.strikesToGiveUp { return .givenUp }
             let entry = cache[key]
             let todo = times.filter {
                 let tk = SceneSampling.timeKey($0)
                 return entry?.frames[tk] == nil && (entry?.failures[tk] ?? 0) < 2
             }
-            if !todo.isEmpty { inFlight.insert(key) }
-            return todo
+            if todo.isEmpty { return .work([]) }
+            if inFlight.contains(key) { return .busy }
+            inFlight.insert(key)
+            return .work(todo)
         }
-        guard let missing else { progress.add { $0.clipsUnavailable += 1 }; return }
-        progress.add { $0.framesFromCache += times.count - missing.count }
+        let missing: [Double]
+        switch claim {
+        case .givenUp: progress.add { $0.clipsUnavailable += 1 }; return
+        case .busy: progress.add { $0.clipsBusy += 1 }; return
+        case .work(let todo): missing = todo
+        }
         guard !missing.isEmpty else { return }
         defer { _ = lock.withLock { inFlight.remove(key) } }
 
@@ -254,11 +274,17 @@ final class SceneScorer: @unchecked Sendable {
         var gen = assets.lock.withLock { assets.generators[key] }
         if gen == nil {
             let load = source.load
-            guard let loaded = await Self.race(seconds: budget.requestSeconds, { Box(await load()) }) else {
-                markUnavailable(key, progress: progress, timedOut: true)
+            guard let loaded = await Self.race(seconds: budget.loadSeconds, { Box(await load()) }) else {
+                if Task.isCancelled { return }   // the reel's own limit, not this clip's fault
+                strike(key, assets: assets, progress: progress)
                 return
             }
-            guard let asset = loaded.value else { markUnavailable(key, progress: progress, timedOut: false); return }
+            // Only in iCloud (or gone): the mean this reel, looked at again next reel (no network).
+            guard let asset = loaded.value else {
+                assets.lock.withLock { _ = assets.doneForThisReel.insert(key) }
+                progress.add { $0.clipsNotLocal += 1 }
+                return
+            }
             let made = Self.generator(for: asset)
             assets.lock.withLock { assets.generators[key] = made }
             gen = made
@@ -271,14 +297,14 @@ final class SceneScorer: @unchecked Sendable {
             if Task.isCancelled { return }
             let tk = SceneSampling.timeKey(time)
             let t0 = clock.now
-            let decoded = await Self.race(seconds: budget.requestSeconds) {
+            let decoded = await Self.race(seconds: budget.frameSeconds) {
                 Box(try? await genBox.value.image(at: CMTime(seconds: time, preferredTimescale: 600)).image)
             }
             let t1 = clock.now
             guard let decoded else {
-                if Task.isCancelled { return }   // the whole read ran out of time, not this clip's fault
                 gen.cancelAllCGImageGeneration()
-                markUnavailable(key, progress: progress, timedOut: true)
+                if Task.isCancelled { return }   // the whole read ran out of time, not this clip's fault
+                strike(key, assets: assets, progress: progress)
                 return
             }
             guard let image = decoded.value else {
@@ -298,12 +324,12 @@ final class SceneScorer: @unchecked Sendable {
         }
     }
 
-    private func markUnavailable(_ key: String, progress: Progress, timedOut: Bool) {
-        _ = lock.withLock { unavailable.insert(key) }
-        progress.add {
-            $0.clipsUnavailable += 1
-            if timedOut { $0.requestsTimedOut += 1 }
-        }
+    /// The clip ran over its own load or frame limit: skipped for this reel; given up for the session
+    /// after `Budget.strikesToGiveUp` (a cold start that was slow once gets another chance).
+    private func strike(_ key: String, assets: AssetCache, progress: Progress) {
+        lock.withLock { strikes[key, default: 0] += 1 }
+        assets.lock.withLock { _ = assets.doneForThisReel.insert(key) }
+        progress.add { $0.requestsTimedOut += 1 }
     }
 
     /// Change one clip's entry. A new entry over the limit evicts the least recently used clip that is
@@ -322,6 +348,10 @@ final class SceneScorer: @unchecked Sendable {
 
     /// Clips in the cache (tests).
     var cachedClipCount: Int { lock.withLock { cache.count } }
+    func isCached(id: String, modified: Date?) -> Bool {
+        let key = SceneSampling.cacheKey(id: id, modified: modified)
+        return lock.withLock { cache[key] != nil }
+    }
 
     // MARK: - Racing a request against a limit
 
@@ -340,7 +370,7 @@ final class SceneScorer: @unchecked Sendable {
                 }
                 if seconds.isFinite {
                     once.attach(Task {
-                        try? await Task.sleep(for: .milliseconds(Int(max(0, seconds) * 1000)))
+                        try? await Task.sleep(for: .milliseconds(SceneSampling.sleepMilliseconds(seconds)))
                         once.resume(nil)
                     })
                 }
@@ -474,16 +504,39 @@ final class SceneScorer: @unchecked Sendable {
 
     /// The video of a Photos asset, only when it is on the phone. Scoring never downloads (prompt 323): a
     /// clip that is only in iCloud is not scored and takes the reel's mean scene score.
+    /// A request that runs over its limit (or whose reel ends) is cancelled with `cancelImageRequest`, so
+    /// abandoned requests do not pile up in Photos.
     private static func photosVideo(_ phAsset: PHAsset) async -> AVAsset? {
-        let boxed: Box<AVAsset?> = await withCheckedContinuation { cont in
-            let opts = PHVideoRequestOptions()
-            opts.isNetworkAccessAllowed = false
-            opts.deliveryMode = .highQualityFormat
-            PHImageManager.default().requestAVAsset(forVideo: phAsset, options: opts) { avAsset, _, _ in
-                cont.resume(returning: Box(avAsset))
+        let request = PhotosRequest()
+        let boxed: Box<AVAsset?> = await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                let opts = PHVideoRequestOptions()
+                opts.isNetworkAccessAllowed = false
+                opts.deliveryMode = .highQualityFormat
+                let id = PHImageManager.default().requestAVAsset(forVideo: phAsset, options: opts) { avAsset, _, _ in
+                    cont.resume(returning: Box(avAsset))
+                }
+                request.set(id)
             }
+        } onCancel: {
+            request.cancel()
         }
         return boxed.value
+    }
+
+    /// A Photos request id that may be cancelled from another thread, before or after it is known.
+    private final class PhotosRequest: @unchecked Sendable {
+        private let lock = NSLock()
+        private var id: PHImageRequestID?
+        private var cancelled = false
+        func set(_ newID: PHImageRequestID) {
+            let cancelNow = lock.withLock { id = newID; return cancelled }
+            if cancelNow { PHImageManager.default().cancelImageRequest(newID) }
+        }
+        func cancel() {
+            let known = lock.withLock { cancelled = true; return id }
+            if let known { PHImageManager.default().cancelImageRequest(known) }
+        }
     }
 
     private static func seconds(_ d: Duration) -> Double {

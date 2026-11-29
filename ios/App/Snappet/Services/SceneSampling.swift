@@ -25,19 +25,28 @@ enum SceneSampling {
         var minSpacing: Double
         /// Wall-clock seconds after which the reel uses what was read by then.
         var seconds: Double
-        /// Limit for ONE request — loading a clip's video, decoding one frame. A clip that runs over is
-        /// unavailable for the session (until relaunch or an edit of the asset).
-        var requestSeconds: Double = 1
+        /// Limit for loading ONE clip's video from Photos.
+        var loadSeconds: Double = 1
+        /// Limit for decoding ONE frame. A clip that runs over either limit is skipped for that reel
+        /// (a strike); after `strikesToGiveUp` it is unavailable until relaunch or an edit of the asset.
+        var frameSeconds: Double = 1
+        var strikesToGiveUp: Int = 2
         /// Clips read at the same time.
         var width: Int = 3
 
         static let standard = Budget(perClip: 6, total: 36, minSpacing: 1, seconds: 3)
         /// The standard plan with no time limits (tests that compare picks, on a busy machine).
         static let unlimited = Budget(perClip: 6, total: 36, minSpacing: 1, seconds: .infinity,
-                                      requestSeconds: .infinity)
+                                      loadSeconds: .infinity, frameSeconds: .infinity)
         /// The old behavior (one frame a second, no limits) — the reference the tests compare against.
         static let everySecond = Budget(perClip: .max, total: .max, minSpacing: 1, seconds: .infinity,
-                                        requestSeconds: .infinity)
+                                        loadSeconds: .infinity, frameSeconds: .infinity)
+    }
+
+    /// Milliseconds for a sleep of `seconds`, clamped to 0…1 day (a huge finite value must not trap).
+    static func sleepMilliseconds(_ seconds: Double) -> Int {
+        guard seconds.isFinite else { return 86_400_000 }
+        return Int(min(max(0, seconds), 86_400) * 1000)
     }
 
     /// Frames per clip: `min(perClip, clips' room at minSpacing)`, then shrunk evenly (longest clips

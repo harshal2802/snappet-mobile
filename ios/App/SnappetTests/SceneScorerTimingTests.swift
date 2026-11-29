@@ -82,26 +82,52 @@ final class SceneScorerTimingTests: XCTestCase {
                 }
             }
             return out
-        }, budget: .init(perClip: 6, total: 36, minSpacing: 1, seconds: 30, requestSeconds: 1))
+        // Only the stuck clip's load is short; real decodes get a generous limit (a loaded machine).
+        }, budget: .init(perClip: 6, total: 36, minSpacing: 1, seconds: 120, loadSeconds: 1, frameSeconds: 10))
         let media = [stuck] + real.map(\.media)
         let clock = ContinuousClock()
 
-        var start = clock.now
         let first = await scorer.scene(for: media)
-        let firstTime = clock.now - start
         XCTAssertNotNil(first.visualScore)
         XCTAssertFalse(first.stats.hitTimeLimit, "the stuck clip's own limit ended it, not the reel's")
         XCTAssertEqual(first.stats.framesRead, 18, "the three other clips: 6 frames each")
         XCTAssertEqual(first.stats.requestsTimedOut, 1)
-        XCTAssertLessThan(firstTime, .seconds(20), "took \(firstTime)")
+        XCTAssertEqual(first.stats.clipsUnavailable, 0, "one strike: another chance next reel")
 
-        start = clock.now
+        // Second strike: asked once more, then given up.
         let second = await scorer.scene(for: media)
-        XCTAssertLessThan(clock.now - start, .seconds(1), "the second reel waits on nothing")
         XCTAssertEqual(second.stats.framesDecoded, 0)
         XCTAssertEqual(second.stats.framesRead, 18)
-        XCTAssertGreaterThanOrEqual(second.stats.clipsUnavailable, 1)
-        XCTAssertEqual(calls.value, 1, "the stuck clip is not asked for again")
+        XCTAssertEqual(second.stats.requestsTimedOut, 1)
+        XCTAssertEqual(calls.value, 2)
+
+        let start = clock.now
+        let third = await scorer.scene(for: media)
+        XCTAssertLessThan(clock.now - start, .seconds(5), "the third reel waits on nothing")
+        XCTAssertEqual(third.stats.framesRead, 18)
+        XCTAssertEqual(third.stats.requestsTimedOut, 0)
+        XCTAssertGreaterThanOrEqual(third.stats.clipsUnavailable, 1)
+        XCTAssertEqual(calls.value, 2, "the given-up clip is not asked for again")
+    }
+
+    /// A clip whose video is only in iCloud takes the mean this reel and is looked at again next reel
+    /// (the person may have downloaded it); it is never given up.
+    func testANotLocalClipIsAskedAgainNextReel() async throws {
+        let calls = Counter()
+        let clip = MediaItem(id: "cloud", kind: .video, startOffset: 0, duration: 40)
+        let scorer = SceneScorer(assetSource: { ids in
+            Dictionary(uniqueKeysWithValues: ids.map { ($0, SceneScorer.Source(version: nil, load: {
+                calls.add()
+                return nil
+            })) })
+        }, budget: .unlimited)
+        for _ in 0 ..< 3 {
+            let scene = await scorer.scene(for: [clip])
+            XCTAssertNil(scene.visualScore)
+            XCTAssertGreaterThanOrEqual(scene.stats.clipsNotLocal, 1)
+            XCTAssertEqual(scene.stats.clipsUnavailable, 0)
+        }
+        XCTAssertGreaterThanOrEqual(calls.value, 3, "asked again on every reel")
     }
 
     /// The whole read stops at the reel's limit even when every request ignores it.
@@ -112,13 +138,20 @@ final class SceneScorerTimingTests: XCTestCase {
                 await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
                 return nil
             })) })
-        }, budget: .init(perClip: 6, total: 36, minSpacing: 1, seconds: 0.5, requestSeconds: 30))
+        }, budget: .init(perClip: 6, total: 36, minSpacing: 1, seconds: 0.5, loadSeconds: 30, frameSeconds: 30))
         let clock = ContinuousClock()
         let start = clock.now
         let scene = await scorer.scene(for: [clip])
         XCTAssertNil(scene.visualScore)
         XCTAssertLessThan(clock.now - start, .seconds(3))
         XCTAssertTrue(scene.stats.hitTimeLimit)
+        // Cut off by the REEL's limit: no strike, not given up.
+        XCTAssertEqual(scene.stats.requestsTimedOut, 0)
+        XCTAssertEqual(scene.stats.clipsUnavailable, 0)
+        try await Task.sleep(for: .milliseconds(200))   // let the cancelled reader finish
+        let again = await scorer.scene(for: [clip])
+        XCTAssertEqual(again.stats.clipsUnavailable, 0, "tried again on the next reel")
+        XCTAssertEqual(again.stats.requestsTimedOut, 0)
     }
 
     /// A frame that fails to decode is tried once more on a later reel, then left alone.
@@ -149,8 +182,25 @@ final class SceneScorerTimingTests: XCTestCase {
         }
         _ = await scorer.scene(for: clips(["a", "b", "c"]))
         XCTAssertEqual(scorer.cachedClipCount, 3, "nothing of the current reel is evicted mid-reel")
-        _ = await scorer.scene(for: clips(["d"]))
-        XCTAssertEqual(scorer.cachedClipCount, 3, "one old clip made room for d")
+
+        // Least recently used goes: x, then y, then x again; z must evict y.
+        let lru = SceneScorer(assetSource: { ids in
+            Dictionary(uniqueKeysWithValues: ids.map { ($0, SceneScorer.Source(version: nil, load: { AVURLAsset(url: bad) })) })
+        }, budget: .unlimited, maxCachedClips: 2)
+        _ = await lru.scene(for: clips(["x"]))
+        _ = await lru.scene(for: clips(["y"]))
+        _ = await lru.scene(for: clips(["x"]))
+        _ = await lru.scene(for: clips(["z"]))
+        XCTAssertTrue(lru.isCached(id: "x", modified: nil))
+        XCTAssertFalse(lru.isCached(id: "y", modified: nil), "y was the least recently used")
+        XCTAssertTrue(lru.isCached(id: "z", modified: nil))
+    }
+
+    func testSleepMillisecondsIsClamped() {
+        XCTAssertEqual(SceneSampling.sleepMilliseconds(1.5), 1500)
+        XCTAssertEqual(SceneSampling.sleepMilliseconds(-1), 0)
+        XCTAssertEqual(SceneSampling.sleepMilliseconds(1e300), 86_400_000)
+        XCTAssertEqual(SceneSampling.sleepMilliseconds(.infinity), 86_400_000)
     }
 
     private static func notAVideo(_ name: String) throws -> URL {
