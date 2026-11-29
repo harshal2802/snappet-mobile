@@ -290,6 +290,9 @@ final class ReelExporter: Sendable {
                 Self.placedScorebugs(plan: plan, placements: built.placements,
                                      totalDuration: composition.duration.seconds, overlay: $0)
             } ?? []
+            #if DEBUG
+            ReelHRDebug.shared.exported(scorebugs)   // read by the device test of prompt 319
+            #endif
             if !scorebugs.isEmpty || !captionOverlays.isEmpty,
                let tool = StudioOverlays.makeAnimationTool(
                     overlays: captionOverlays, canvas: mvc.renderSize,

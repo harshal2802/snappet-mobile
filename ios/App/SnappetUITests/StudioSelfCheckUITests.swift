@@ -30,6 +30,9 @@ final class StudioSelfCheckUITests: XCTestCase {
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
 
     func testEverySceneThatIsRenderedPasses() throws {
+        // On a phone the capture is a reference and the timed export is wanted: that is
+        // `StudioSelfCheckDeviceUITests` (prompt 319).
+        if TestStoreGuard.isRealDevice { throw XCTSkip("simulator variant; StudioSelfCheckDeviceUITests runs on a phone") }
         let settings = app.buttons["home.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()

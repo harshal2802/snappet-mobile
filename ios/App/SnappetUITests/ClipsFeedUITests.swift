@@ -73,7 +73,12 @@ import XCTest
     /// the app can SEE the whole library. A seeded clip's identifier resolves to nothing here, but with
     /// no Photos access that proves nothing — the surface must keep the generic "Couldn’t load this
     /// clip". (The `.missing` copy itself needs full access + a really-deleted asset: device-owed.)
-    func testUnresolvableClipWithoutPhotosAccessIsNotCalledMissing() {
+    func testUnresolvableClipWithoutPhotosAccessIsNotCalledMissing() throws {
+        // Needs Snappet WITHOUT Photos access, which only the simulator can set up: on a phone the
+        // person's own grant stands (prompt 320 never resets it), so the premise does not hold.
+        if TestStoreGuard.isRealDevice {
+            throw XCTSkip("needs Snappet without Photos access; on a phone the person's own grant stands (prompt 319)")
+        }
         let app = XCUIApplication()
         // Never on a phone (prompt 320): it would reset the person's own Photos permission for Snappet.
         if !TestStoreGuard.isRealDevice { app.resetAuthorizationStatus(for: .photos) }

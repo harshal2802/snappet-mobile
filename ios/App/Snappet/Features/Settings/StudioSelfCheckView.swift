@@ -147,6 +147,11 @@ final class StudioSelfCheckModel {
     func cleanUp() {
         guard !isRunning, capture != .running else { return }
         StudioGoldenRenderer.removeLeftovers()
+        // The saved reports of an earlier visit (prompt 319): a pulled folder holds this visit's runs only.
+        if runCount == 0 {
+            try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory
+                .appendingPathComponent(Self.reportFolderName, isDirectory: true))
+        }
     }
 
     private var task: Task<Void, Never>?
@@ -202,6 +207,38 @@ final class StudioSelfCheckModel {
             }
         }
         phase = .finished
+        runCount += 1
+        writeReportFiles()
+    }
+
+    /// How many runs finished since the screen opened (numbers the saved reports).
+    private(set) var runCount = 0
+
+    /// The folder in the app's temporary directory where a finished run leaves its report and the
+    /// frames of every failing check (prompt 319), so a device test can pull them with
+    /// `devicectl device copy from … --source tmp/studio-self-check`.
+    static let reportFolderName = "studio-self-check"
+
+    /// Writes `report.txt` (the last run), `report-<n>.txt` (each run since the screen opened) and,
+    /// for each failing frame, `frames-<n>/<scene>-<path>-<frame>-{rendered,diff}.png`. Debug only;
+    /// nothing leaves the phone unless pulled.
+    private func writeReportFiles() {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(Self.reportFolderName, isDirectory: true)
+        let fm = FileManager.default
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let text = report
+        try? Data(text.utf8).write(to: folder.appendingPathComponent("report.txt"))
+        try? Data(text.utf8).write(to: folder.appendingPathComponent("report-\(runCount).txt"))
+        let frames = folder.appendingPathComponent("frames-\(runCount)", isDirectory: true)
+        for result in results {
+            for check in result.frames where !check.passed {
+                try? fm.createDirectory(at: frames, withIntermediateDirectories: true)
+                let stem = "\(result.id)-\(check.id)"
+                try? check.actualPNG?.write(to: frames.appendingPathComponent("\(stem)-rendered.png"))
+                try? check.diffPNG?.write(to: frames.appendingPathComponent("\(stem)-diff.png"))
+            }
+        }
     }
 }
 
