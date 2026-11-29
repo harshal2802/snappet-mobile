@@ -65,6 +65,8 @@ struct StudioEditorView: View {
         .background(alignment: .topLeading) { StudioHRTimingDebugView(vm: vm) }
         // A revert-in-Photos control, only on a launch with the device Photos seed (prompt 319).
         .overlay(alignment: .bottomLeading) { StudioDevicePhotosDebugControl(vm: vm) }
+        // Its stand-in on the simulator seed (prompt 326).
+        .overlay(alignment: .bottomLeading) { StudioHRTimingRevertControl(vm: vm) }
         #endif
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
@@ -176,6 +178,14 @@ struct StudioEditorView: View {
             Button("OK") { vm.acknowledgeExportFailure() }
         } message: {
             if case .failed(let msg) = vm.exportState { Text(msg) }
+        }
+        // A revert in Photos cleared a trim made on the baked video (prompt 326).
+        .alert(StudioEditorState.revertMovedTrimTitle,
+               isPresented: Binding(get: { vm.state.showsRevertNote },
+                                    set: { if !$0 { vm.dismissRevertNote() } })) {
+            Button("OK") { vm.dismissRevertNote() }
+        } message: {
+            Text(StudioEditorState.revertMovedTrimMessage)
         }
     }
 

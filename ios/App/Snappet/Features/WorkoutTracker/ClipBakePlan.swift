@@ -201,6 +201,131 @@ enum ClipBakePlan {
         return map.revertedMap.map(RevertFinding.backToReplaced) ?? .backToRecording
     }
 
+    // MARK: The trim after a revert (prompt 326)
+
+    /// A clip's kept range after its "Save to original" was reverted in Photos.
+    struct RevertedTrim: Equatable, Sendable {
+        enum Fit: Equatable, Sendable {
+            /// The clip kept the whole baked video, so it keeps the whole restored video: the
+            /// revert undoes what the bake cut, as it always did.
+            case whole
+            /// Every edge the user trimmed on the baked video is at the same moment of the
+            /// recording; an edge at the baked video's start or end is at the restored video's.
+            case kept
+            /// A trimmed edge is a moment the restored video does not hold: the whole video is kept.
+            case cleared
+        }
+        var trimStart: Double
+        var trimEnd: Double?
+        var fit: Fit
+        /// The user's own trim could not be kept: the Studio says so.
+        var needsNote: Bool { fit == .cleared }
+    }
+
+    /// The shortest kept range a revert leaves (a shorter one is `cleared`).
+    static let minRevertedKeptSec = 0.1
+
+    /// Where a clip's kept range goes when the video it was trimmed on is reverted in Photos.
+    ///
+    /// The trim was set on the BAKED video: `trimStart`/`trimEnd` are seconds of it (`trimEnd`
+    /// `nil` = to its end, `bakedLengthSec`), and `bakedMap` says which second of the recording
+    /// each of its seconds shows. Photos brings back the recording (`restored` `nil`) or a
+    /// replaced video with its own map (`backToReplaced`); `restoredLengthSec` is its length when
+    /// Photos gave it.
+    ///
+    /// The rule, one edge at a time:
+    /// - An edge the user moved (a start after the baked video's first frame, an end before its
+    ///   last) stays at the same MOMENT: it is read through `bakedMap` and found again in the
+    ///   restored video. A start trim of 5 s on a video baked with the first 10 s cut is 15 s
+    ///   into the recording.
+    /// - An edge at the baked video's start or end goes to the restored video's start or end.
+    ///   Reverting is how the user undoes the bake, so what the bake cut comes back, as it did
+    ///   before this rule. A clip never trimmed after its bake keeps the whole restored video.
+    /// - The bake's speed is not kept (the restored video plays at its own rate) and footage the
+    ///   bake left out between the two edges comes back: both are the bake, undone.
+    /// - An edge whose moment the restored video does not hold (cut from a replaced video), or
+    ///   edges that end up less than `minRevertedKeptSec` apart, clear the trim: `cleared`, and
+    ///   the Studio tells the user.
+    static func trimAfterRevert(trimStart: Double, trimEnd: Double?, bakedMap: BakedTimeMap,
+                                bakedLengthSec: Double?, restored: BakedTimeMap? = nil,
+                                restoredLengthSec: Double?) -> RevertedTrim {
+        let edge = 0.01
+        // The baked video's length: the longer of the length read after the render and the
+        // length the bake planned (one that was not read, or read short, never cuts a trim).
+        let oldLength = max(bakedLengthSec.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 0,
+                            bakedMap.renditionDurationSec)
+        let newLength = restoredLengthSec.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let a = max(0, trimStart)
+        let b = min(trimEnd ?? oldLength, oldLength)
+        let movedStart = a > edge
+        let movedEnd = trimEnd != nil && b < oldLength - edge
+        let cleared = RevertedTrim(trimStart: 0, trimEnd: nil, fit: .cleared)
+        guard movedStart || movedEnd else { return RevertedTrim(trimStart: 0, trimEnd: nil, fit: .whole) }
+        guard b - a > BakedTimeMap.tolerance else { return cleared }
+        let target = restored ?? .identity(durationSec: newLength ?? oldLength, isRevertible: true)
+        // The moments at the two edges: the first frame the range plays and the last.
+        let pieces = bakedMap.sourcePieces(from: a, to: b)
+        guard let first = pieces.first, let last = pieces.last else { return cleared }
+        var start = 0.0
+        if movedStart {
+            guard let t = target.renditionTime(sourceTime: first.sourceStart) else { return cleared }
+            start = t
+        }
+        var end: Double?
+        if movedEnd {
+            guard let t = target.renditionTime(sourceTime: last.sourceEnd, asEnd: true) else { return cleared }
+            end = t
+        }
+        if let n = newLength {
+            guard start < n - edge else { return cleared }
+            if let e = end, e >= n - edge { end = nil }
+        }
+        if start <= edge { start = 0 }
+        guard (end ?? newLength ?? .infinity) - start >= minRevertedKeptSec else { return cleared }
+        return RevertedTrim(trimStart: start, trimEnd: end, fit: .kept)
+    }
+
+    /// One row a revert check found reverted, as the trim mapping needs it: the map and length it
+    /// had while the clip was edited, and what Photos brought back.
+    struct RevertedRow: Equatable, Sendable {
+        var mediaID: UUID
+        var localIdentifier: String
+        var bakedMap: BakedTimeMap
+        var bakedLengthSec: Double?
+        /// `nil` = the recording (`backToRecording`); else the replaced video's map.
+        var restored: BakedTimeMap?
+        var restoredLengthSec: Double?
+    }
+
+    /// The project after a revert, with every part of a reverted video trimmed through
+    /// `trimAfterRevert`. Only the trims change:
+    /// - the clip's own speed (set after the bake), the transitions and the HR window (seconds
+    ///   before the first kept frame and after the last, not positions) stay;
+    /// - a climb tag bound to the clip follows its slot, as after any trim;
+    /// - text, stickers and picture-in-picture keep their stored output times, as after any trim
+    ///   (prompt 297). When the kept range played at the restored video's own rate with nothing
+    ///   cut inside it, the clip's length and slot are unchanged and each of them is over the
+    ///   same moment as before.
+    /// `noted` holds the clips whose trim was cleared.
+    static func revertingTrims(_ s: StudioProjectSnapshot, rows: [RevertedRow])
+        -> (snapshot: StudioProjectSnapshot, noted: Set<UUID>) {
+        var out = s
+        var noted: Set<UUID> = []
+        for i in out.clips.indices where !out.clips[i].isPhoto {
+            let c = out.clips[i]
+            guard let row = rows.first(where: { row in
+                c.sessionMediaID.map { $0 == row.mediaID } ?? (c.localIdentifier == row.localIdentifier)
+            }) else { continue }
+            let t = trimAfterRevert(trimStart: c.trimStart, trimEnd: c.trimEnd, bakedMap: row.bakedMap,
+                                    bakedLengthSec: row.bakedLengthSec, restored: row.restored,
+                                    restoredLengthSec: row.restoredLengthSec)
+            out.clips[i].trimStart = t.trimStart
+            out.clips[i].trimEnd = t.trimEnd
+            if t.needsNote { noted.insert(c.id) }
+        }
+        return (out, noted)
+    }
+
     /// Re-point a project's timeline at the replacement asset (destructive bake): neutralize the
     /// baked edit state (`neutralizedClips`) AND swap the `localIdentifier` on the old asset's parts.
     static func repointedClips(_ clips: [TimelineClip], from oldID: String, to newID: String) -> [TimelineClip] {

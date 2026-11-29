@@ -9,13 +9,18 @@ import AVFoundation
 /// `-uiTestSeedStudioHRTiming` (implies the fresh in-memory store, like its siblings) seeds one
 /// completed `WorkoutSession` whose heart rate is a straight ramp, `bpm = 60 + seconds / 2`, so a
 /// reading names the second it was taken at: a clip read 20 s too early shows 10 bpm too little.
-/// It has three video clips, all playing the same generated 10 s video:
+/// It has four video clips, all playing the same generated 10 s video:
 ///
 /// | Clip | Row | Capture time of rendition time `t` |
 /// |---|---|---|
 /// | A | never baked, offset 60 s | 60 + t |
 /// | B | "Save to original" with the first 20 s of a 30 s recording trimmed off, offset 200 s | 200 + 20 + t |
 /// | C | "Save to original" at 2× of a 20 s recording, offset 120 s | 120 + 2t |
+/// | D | "Save to original" with the first 4 s of a 10 s recording trimmed off, offset 30 s | 30 + 4 + t |
+///
+/// D (prompt 326): its recording IS the generated video, so the UI test can stand in for Photos'
+/// "Revert to Original" (`StudioHRTimingDebug.simulateRevert`). The probe then says "no edited
+/// video", and the restored video is the one the composer already plays.
 ///
 /// The baked rows are written the way `StudioEditorViewModel.bake` writes them: the map comes
 /// from `ClipBakePlan.timeMap` for the part the bake would have rendered, and the row values from
@@ -42,7 +47,7 @@ enum StudioHRTimingSeed {
     static func rampBPM(at seconds: Double) -> Double { 60 + seconds / 2 }
 
     enum Clip: String, CaseIterable, Sendable {
-        case a, b, c
+        case a, b, c, d
 
         var localIdentifier: String { StudioHRTimingSeed.scheme + rawValue }
 
@@ -52,13 +57,14 @@ enum StudioHRTimingSeed {
             case .a: return 60
             case .b: return 200
             case .c: return 120
+            case .d: return 30
             }
         }
 
         /// The recording's length before the bake.
         var recordedSeconds: Double {
             switch self {
-            case .a: return StudioHRTimingSeed.videoSeconds
+            case .a, .d: return StudioHRTimingSeed.videoSeconds
             case .b: return 30
             case .c: return 20
             }
@@ -75,6 +81,9 @@ enum StudioHRTimingSeed {
             case .c:
                 return TimelineClip(sessionMediaID: mediaID, localIdentifier: localIdentifier, isPhoto: false,
                                     order: 0, trimEnd: recordedSeconds, speed: 2)
+            case .d:
+                return TimelineClip(sessionMediaID: mediaID, localIdentifier: localIdentifier, isPhoto: false,
+                                    order: 0, trimStart: 4, trimEnd: recordedSeconds)
             }
         }
     }
@@ -110,7 +119,7 @@ enum StudioHRTimingSeed {
         stride(from: 0.0, through: sessionSeconds, by: 1).map { HRPoint(t: $0, bpm: rampBPM(at: $0)) }
     }
 
-    /// The three rows. A baked row starts as the row of its recording and then gets what a
+    /// The four rows. A baked row starts as the row of its recording and then gets what a
     /// "Save to original" writes, from the same pure functions the bake calls.
     static func mediaRows(sessionID: UUID) -> [SessionMedia] {
         Clip.allCases.map { clip in
@@ -229,6 +238,24 @@ final class StudioHRTimingDebug: @unchecked Sendable {
         }
     }
 
+    /// Seeded clips the simulator UI test has "reverted in Photos" (prompt 326).
+    private var reverted: Set<String> = []
+
+    /// Stand in for Photos' "Revert to Original" on the seeded clips among `localIdentifiers`:
+    /// from now on the probe says they have no edited video and play the generated 10 s video.
+    /// Only on a launch with the simulator seed; every other identifier is left alone.
+    func simulateRevert(_ localIdentifiers: [String]) {
+        guard StudioHRTimingSeed.isActive else { return }
+        let seeded = localIdentifiers.filter { $0.hasPrefix(StudioHRTimingSeed.scheme) }
+        lock.withLock { reverted.formUnion(seeded) }
+    }
+
+    /// What the probe says for a clip `simulateRevert` reverted, or `nil` (ask Photos).
+    func simulatedRevert(of localIdentifier: String) -> BakedAssetProbe? {
+        guard StudioHRTimingSeed.isActive, lock.withLock({ reverted.contains(localIdentifier) }) else { return nil }
+        return BakedAssetProbe(hasEditedRendition: false, currentDuration: StudioHRTimingSeed.videoSeconds)
+    }
+
     /// One answer of the app's own Photos probe.
     func probed(_ localIdentifier: String, _ said: BakedAssetProbe) {
         guard Self.isRecording else { return }
@@ -307,6 +334,26 @@ struct StudioHRTimingDebugView: View {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return (try? encoder.encode(report)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+}
+
+/// Prompt 326, simulator seed only: a stand-in for Photos' "Revert to Original" on the seeded
+/// clips on the timeline (`StudioHRTimingDebug.simulateRevert`), followed by the check the app
+/// runs when it comes back to the front. A small, nearly clear button in the bottom-left corner.
+struct StudioHRTimingRevertControl: View {
+    let vm: StudioEditorViewModel
+
+    var body: some View {
+        if StudioHRTimingSeed.isActive {
+            Button {
+                StudioHRTimingDebug.shared.simulateRevert(vm.clips.map(\.localIdentifier))
+                _ = vm.reconcileBakedFlags()
+            } label: {
+                Color.white.opacity(0.04).frame(width: 24, height: 24)
+            }
+            .accessibilityIdentifier("studioDebug.simulateRevert")
+            .ignoresSafeArea()
+        }
     }
 }
 

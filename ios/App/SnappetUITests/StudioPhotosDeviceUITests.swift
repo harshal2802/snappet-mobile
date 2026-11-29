@@ -11,9 +11,11 @@ import XCTest
 /// 2. trims about 10 s off the start of `save`, "Save to original" (answers iOS's modify prompt),
 ///    adds the heart-rate tile, and reads that the tile starts at the trimmed start; exports and
 ///    checks the heart rate the export was given; `sibling` still has its trim;
-/// 3. reverts `save` the way Photos' "Revert to Original" does, then saves again: the app notices
-///    the revert (a stop message, or the clip back at full length before the save) and the second
-///    save reads from its new trim;
+/// 3. trims about 5 s more off the start of the BAKED `save`, reverts it the way Photos' "Revert to
+///    Original" does, then saves again: the app notices the revert (a stop message, or the clip
+///    back at full length before the save), the trim keeps its moment of the recording (prompt
+///    326: the tile at the start reads the same bpm as before the revert), and the second save
+///    reads from that trim;
 /// 4. "Replace original" on `replace` (answers iOS's delete prompt): reopened, the clip is still
 ///    baked and points at the new asset;
 /// 5. starts an export at 4K and cancels it: the editor is unlocked;
@@ -95,7 +97,20 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         closeShareSheet()
         waitFor("studioDebug.export", "idle", timeout: 15)
 
-        // 3. "Revert to Original", then save again.
+        // 3. Item 10 (prompt 326): a start trim on the BAKED video, then "Revert to Original", then
+        // save again. The trim must keep its moment of the recording: the tile at the start reads
+        // the same second before and after the revert.
+        try trimStart(by: 5)
+        let trimOnBaked = try XCTUnwrap(visibleClip()).trimStart
+        seekToStart()
+        let preRevert = try reading()
+        XCTAssertEqual(preRevert.bpm, ramp(60 + trim + trimOnBaked + preRevert.time), accuracy: bpmTolerance,
+                       "on the baked video the tile reads through the bake's map")
+        let preLine = String(format: "trim %.3f on the baked video; t=%.3f bpm %.2f", trimOnBaked,
+                             preRevert.time, preRevert.bpm)
+        print("STUDIO-DEVICE before revert: \(preLine)")
+        observed("Read: \(preLine)", screen: "Studio editor")
+
         let revert = any("studioDebug.revertInPhotos")
         XCTAssertTrue(revert.waitForExistence(timeout: 5))
         step("Tap the debug \"Revert to Original\" (Photos' own revert, test asset only)", screen: "Studio editor") {
@@ -115,64 +130,67 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         print("STUDIO-DEVICE after revert, before saving: \(save), total \(debug("total"))")
         observed("Wait: reverted; clip now \(save), total \(debug("total")) s", screen: "Studio editor")
         let restoredOnReturn = save.rowBaked == false
-        try trimStart(by: 5)
-        let trim2 = try XCTUnwrap(visibleClip()).trimStart
-        openExportMenu()
-        step("Tap \"Save to original\" (after the revert)", screen: "Studio editor — checking") {
-            app.buttons["studioBakeRevertible"].tap()
-        }
-        // Either the save stops with the message (the return check had not run), or the clip was
-        // back at full length before the tap and the save goes ahead.
         var stoppedWith: String?
-        let deadline = Date().addingTimeInterval(90)
-        var saved = false
-        while Date() < deadline, stoppedWith == nil, !saved {
-            let alert = app.alerts.firstMatch
-            if alert.exists {
-                let text = alert.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator: " | ")
-                print("STUDIO-DEVICE alert: \(text)")
-                if text.contains("reverted in Photos") {
-                    stoppedWith = text
-                    observed("Alert: \(text)", screen: "Reverted-in-Photos alert")
-                    step("Tap OK", screen: "Studio editor") { alert.buttons.firstMatch.tap() }
-                } else if text.contains("Saved to original") {
-                    saved = true
-                    observed("Wait: the save finished", screen: "Saved to original alert")
-                    step("Tap OK", screen: "Studio editor") { alert.buttons["OK"].tap() }
-                } else if text.contains("Couldn't") {
-                    observed("Alert: \(text)", screen: "Couldn't save alert")
-                    XCTFail("the save failed: \(text)")
-                    return
-                }
+        if !restoredOnReturn {
+            // The return check did not run: the save asks Photos first and stops with the message.
+            openExportMenu()
+            step("Tap \"Save to original\" (after the revert)", screen: "Studio editor — checking") {
+                app.buttons["studioBakeRevertible"].tap()
             }
-            tapPhotosButton(["Modify"])
-            usleep(500_000)
-        }
-        print("STUDIO-DEVICE revert: restoredOnReturn=\(restoredOnReturn) stoppedWith=\(stoppedWith ?? "nil") saved=\(saved)")
-        XCTAssertTrue(stoppedWith != nil || restoredOnReturn,
-                      "a reverted clip is never saved on its stale trim without the app noticing")
-        if stoppedWith != nil {
-            XCTAssertFalse(saved, "nothing is saved on the first tap")
+            var saved = false
+            let deadline = Date().addingTimeInterval(90)
+            while Date() < deadline, stoppedWith == nil, !saved {
+                let alert = app.alerts.firstMatch
+                if alert.exists {
+                    let text = alert.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator: " | ")
+                    print("STUDIO-DEVICE alert: \(text)")
+                    if text.contains("reverted in Photos") {
+                        stoppedWith = text
+                        observed("Alert: \(text)", screen: "Reverted-in-Photos alert")
+                        step("Tap OK", screen: "Studio editor") { alert.buttons.firstMatch.tap() }
+                    } else if text.contains("Saved to original") {
+                        saved = true
+                        observed("Wait: the save finished", screen: "Saved to original alert")
+                        step("Tap OK", screen: "Studio editor") { alert.buttons["OK"].tap() }
+                    } else if text.contains("Couldn't") {
+                        observed("Alert: \(text)", screen: "Couldn't save alert")
+                        XCTFail("the save failed: \(text)")
+                        return
+                    }
+                }
+                tapPhotosButton(["Modify"])
+                usleep(500_000)
+            }
+            XCTAssertFalse(saved, "a reverted clip is never saved on its stale trim without the app noticing")
+            XCTAssertNotNil(stoppedWith, "the save stops with the reverted-in-Photos message")
             waitFor("studioDebug.phase", "ready", timeout: 30)
-            save = try XCTUnwrap(visibleClip())
-            print("STUDIO-DEVICE after the stop message: \(save), total \(debug("total"))")
-            XCTAssertNotEqual(save.rowBaked, true, "the stop message clears the baked flag")
-            // The source is the full recording again. (The start trim made on the baked video just before
-            // the save is kept on the restored clip; recorded, not asserted.)
-            XCTAssertEqual(save.sourceSeconds, 40, accuracy: 0.3, "the clip's video has its full length again")
-            // The second save works.
-            try trimStart(by: 5)
-            let trim3 = try XCTUnwrap(visibleClip()).trimStart
-            // With the tile on, the save would burn it and the live tile would stand down over the baked
-            // clip (prompt 295): switch it off for the save, on again after, and read the map.
-            setHeartRateTile(on: false)
-            try saveToOriginal()
-            setHeartRateTile(on: true)
-            try assertTileStarts(atCapture: 60 + trim3)
-        } else {
-            XCTAssertTrue(saved, "the save on the restored clip goes ahead")
-            try assertTileStarts(atCapture: 60 + trim2)
         }
+        print("STUDIO-DEVICE revert: restoredOnReturn=\(restoredOnReturn) stoppedWith=\(stoppedWith ?? "nil")")
+        save = try XCTUnwrap(visibleClip())
+        print("STUDIO-DEVICE after the revert was noticed: \(save), total \(debug("total"))")
+        XCTAssertNotEqual(save.rowBaked, true, "the revert clears the baked flag")
+        XCTAssertEqual(save.sourceSeconds, 40, accuracy: 0.3, "the clip's video has its full length again")
+        // Prompt 326: the trim made on the baked video is now the same moment of the recording.
+        XCTAssertEqual(save.trimStart, trim + trimOnBaked, accuracy: 0.01,
+                       "the trim keeps its moment: \(trim) cut by the bake + \(trimOnBaked) on the baked video")
+        XCTAssertNil(save.trimEnd)
+        seekToStart()
+        let postRevert = try reading()
+        let postLine = String(format: "trim %.3f on the recording; t=%.3f bpm %.2f (before the revert %.2f)",
+                              save.trimStart, postRevert.time, postRevert.bpm, preRevert.bpm)
+        print("STUDIO-DEVICE after revert: \(postLine)")
+        observed("Read: \(postLine)", screen: "Studio editor")
+        XCTAssertEqual(postRevert.bpm, preRevert.bpm, accuracy: bpmTolerance,
+                       "after the revert the tile at the start reads the same second as before it")
+
+        // The second save works, from the kept trim. With the tile on, the save would burn it and
+        // the live tile would stand down over the baked clip (prompt 295): switch it off for the
+        // save, on again after, and read the map.
+        let keptTrim = save.trimStart
+        setHeartRateTile(on: false)
+        try saveToOriginal()
+        setHeartRateTile(on: true)
+        try assertTileStarts(atCapture: 60 + keptTrim)
         closeStudio()
 
         // 4. Replace original.

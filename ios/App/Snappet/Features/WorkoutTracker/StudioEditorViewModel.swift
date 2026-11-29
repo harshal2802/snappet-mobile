@@ -1708,6 +1708,8 @@ final class StudioEditorViewModel {
     }
     /// The result alert closed.
     func acknowledgeBake() { send(.bakeAcknowledged) }
+    /// Close the note that a revert in Photos moved a clip's trim (prompt 326).
+    func dismissRevertNote() { send(.revertNoteDismissed) }
 
     /// Bake is offered only when the composition renders into ONE source asset that this session
     /// actually tracks (a `SessionMedia` row exists to stamp/re-point). `ClipBakePlan` owns the rule
@@ -2043,6 +2045,13 @@ final class StudioEditorViewModel {
         guard !rows.isEmpty else { return .done(.unchanged) }
         let probes = rows.map { (id: $0.id, localIdentifier: $0.localIdentifier) }
         let probe = bakedAssetProbe ?? { localIdentifier in
+            #if DEBUG
+            // The simulator UI test's stand-in for "Revert to Original" (prompt 326).
+            if let simulated = StudioHRTimingDebug.shared.simulatedRevert(of: localIdentifier) {
+                StudioHRTimingDebug.shared.probed(localIdentifier, simulated)
+                return simulated
+            }
+            #endif
             let said = BakedAssetProbe(
                 hasEditedRendition: ClipBakeService.hasEditedRendition(localIdentifier: localIdentifier),
                 currentDuration: ClipBakeService.currentDuration(localIdentifier: localIdentifier))
@@ -2093,12 +2102,18 @@ final class StudioEditorViewModel {
         reconcileOwed = false
         var changed: [SessionMedia] = []        // the asset plays another video than recorded
         var backToRecording: [SessionMedia] = []
+        // The trims on these clips were set on the video that is gone (prompt 326).
+        var retrimmed: [ClipBakePlan.RevertedRow] = []
         for m in rows where found[m.id] != nil {
-            switch ClipBakePlan.revertFinding(map: m.bakeTimeMap) {
+            let bakedMap = m.bakeTimeMap
+            let bakedLength = m.durationSec
+            var restored: BakedTimeMap?
+            switch ClipBakePlan.revertFinding(map: bakedMap) {
             case .nothingToRevert:
                 continue                        // the asset IS the bake: flag, record and map stay
             case .backToReplaced(let replaced):
                 m.bakeTimeMap = replaced        // still a baked video: the flag stays
+                restored = replaced
                 changed.append(m)
             case .backToRecording:
                 // The asset plays the original recording again: the map goes with the flag.
@@ -2110,6 +2125,12 @@ final class StudioEditorViewModel {
             // The bake recorded the rendered length; the earlier video's is back (prompt 303).
             m.durationSec = ClipBakePlan.revertedDuration(recorded: m.durationSec,
                                                           asset: found[m.id] ?? nil)
+            // A row with no map changed no timing: its trims already name the restored seconds.
+            if let bakedMap {
+                retrimmed.append(.init(mediaID: m.id, localIdentifier: m.localIdentifier,
+                                       bakedMap: bakedMap, bakedLengthSec: bakedLength,
+                                       restored: restored, restoredLengthSec: found[m.id] ?? nil))
+            }
         }
         guard !changed.isEmpty else { return .done(.unchanged) }
         mediaClocks = [:]
@@ -2118,14 +2139,19 @@ final class StudioEditorViewModel {
         // The reverted asset's pixels carry nothing any more, so its clips' `baked` records
         // go and the project's items draw over it again (prompt 295). Like a bake, this is
         // an undo barrier: an older step would bring the record back.
+        // The clips' trims are moved onto the restored video through the bake's map, so they
+        // keep the same moments of the recording (prompt 326); an older step would bring back a
+        // trim measured on the video that is gone.
+        let retrim = ClipBakePlan.revertingTrims(undo.current, rows: retrimmed)
         let cleared = ClipBakePlan.clearingBakeRecords(
-            undo.current, mediaIDs: Set(backToRecording.map(\.id)),
+            retrim.snapshot, mediaIDs: Set(backToRecording.map(\.id)),
             localIdentifiers: Set(backToRecording.map(\.localIdentifier)))
-        let recordsCleared = cleared != undo.current
-        if recordsCleared {
+        let projectChanged = cleared != undo.current   // records cleared or trims moved
+        if projectChanged {
             undo = UndoStack(cleared)
             cleared.apply(to: project)
         }
+        if !retrim.noted.isEmpty { send(.revertMovedTrim) }
         project.updatedAt = .now   // SessionMedia-only change → nudge the feed's rebuild key
         saveStore()
         // The asset's video changed under its identifier: the length read earlier and the
@@ -2160,7 +2186,7 @@ final class StudioEditorViewModel {
         } else {
             send(.mediaSourcesChanged(mediaSources))
         }
-        if recordsCleared || stale { await rebuildPreview() }
+        if projectChanged || stale { await rebuildPreview() }
         return .done(inProject ? .changedInProject : .changedElsewhere)
     }
 

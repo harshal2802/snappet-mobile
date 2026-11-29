@@ -13939,3 +13939,23 @@ since a button label alone ("Delete", "Allow") could belong to any alert. Device
 their own, `SnappetDevice`, with `systemAttachmentLifetime = keepNever`, so XCTest takes no automatic
 screenshot or UI snapshot at a failure (they could show another app); the simulator and CI keep
 theirs on the `Snappet` scheme. The report script shows named steps only.
+
+## 2026-11-29 — After "Revert to Original", a trim made on the baked video keeps its moment (prompt 326)
+
+A trim made on a "Save to original" video is in seconds of that video. When the revert check finds
+the bake reverted, each trimmed edge is moved through the bake's time map to the same moment of the
+recording (or of the replaced video, for `backToReplaced`): a 5 s start trim on a video baked from
+second 10 becomes 15 s. An edge at the baked video's start or end goes to the restored video's start
+or end, so a clip not trimmed after its bake gets the whole restored video, as before: the revert is
+how the user undoes the bake, and what the bake cut, sped up or left out between the edges comes
+back. Mapping the whole kept range instead (keeping 10…40 of an untouched bake) would leave the bake's
+cut in the Studio and the feed after the user reverted it in Photos. Clearing every trim instead
+loses an edit that can be kept. Only when an edge's moment is not in the restored video, or the two
+edges end up less than 0.1 s apart, is the trim cleared, and the Studio says so (in the render's stop
+message, or a "Reverted in Photos" note). Overlays, transitions, the HR window and the clip's own
+speed are not changed (the editor never ripples overlays on a trim, prompt 297); with a start-trim
+bake the clip's length and slot are unchanged, so every overlay stays over the same moment. The move
+is part of the revert's undo barrier. The pure rule is `ClipBakePlan.trimAfterRevert` /
+`revertingTrims`, with `BakedTimeMap.renditionTime(sourceTime:asEnd:)` (a start at a join belongs to
+the part after it, an end to the part before). The simulator UI test stands in for Photos' revert
+with a DEBUG-only probe answer on a seeded clip (`StudioHRTimingDebug.simulateRevert`).
