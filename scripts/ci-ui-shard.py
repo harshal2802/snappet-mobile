@@ -104,7 +104,7 @@ AREAS = {
         "paths": [f"{WT}/Studio*", f"{APP}/Services/Studio*", f"{APP}/Features/Settings/StudioSelfCheck*",
                   "ios/App/SnappetTests/GoldenFrames/*"],
         # The two *Device* classes (prompt 319) skip themselves on the simulator and without opt-in.
-        "classes": ["StudioSelfCheckUITests", "StudioHRTimingUITests", "LiveWorkoutStudioWalkthroughTests",
+        "classes": ["StudioSelfCheckUITests", "StudioHRTimingUITests", "LiveWorkoutStudioWalkthroughTests", "StudioTimelineTouchUITests",
                     "StudioSelfCheckDeviceUITests", "StudioPhotosDeviceUITests", "ReelHRDeviceUITests",
                     "StudioDeviceCleanUpUITests"],
     },
