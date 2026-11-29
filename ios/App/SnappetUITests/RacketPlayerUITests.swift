@@ -34,28 +34,48 @@ final class RacketPlayerUITests: XCTestCase {
     private var controls: XCUIElement { app.buttons["racket.player.playPause"] }
 
     private func tapWhenHittable(_ el: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        var tries = 0
-        while !el.waitForExistence(timeout: tries == 0 ? 4 : 1) && tries < 8 { app.swipeUp(velocity: .slow); tries += 1 }
-        XCTAssertTrue(el.exists, "\(el) should exist", file: file, line: line)
-        tries = 0
-        while !el.isHittable && tries < 6 { app.swipeUp(velocity: .slow); tries += 1 }
-        el.tap()
+        app.tapWhenReady(el, file: file, line: line)
     }
 
     /// History → the seeded session → Your videos → Play on row `k`.
     private func openPlayer(row k: Int = 0) {
         app.tabBars.buttons["Apps"].tap()
-        XCTAssertTrue(app.buttons["moduleCard.workout-log"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["moduleCard.workout-log"].waitForExistence(timeout: UITestWait.ceiling))
         app.buttons["moduleCard.workout-log"].tap()
         app.segmentedControls.buttons["History"].tap()
         let row = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == 'historyRow' AND label CONTAINS 'Racket videos'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 6), "the seeded session")
+        XCTAssertTrue(row.waitForExistence(timeout: UITestWait.ceiling), "the seeded session")
         row.tap()
         tapWhenHittable(app.buttons["racket.recap.videos"])
-        XCTAssertTrue(any("racket.videos.header").waitForExistence(timeout: 6))
+        XCTAssertTrue(any("racket.videos.header").waitForExistence(timeout: UITestWait.ceiling))
         tapWhenHittable(app.buttons["racket.videos.play.\(k)"])
-        XCTAssertTrue(surface.waitForExistence(timeout: 8) || any("racket.player.missing.title").exists, "the Watch-mode player")
+        let opened = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN %@", ["racket.player.surface", "racket.player.missing.title"])).firstMatch
+        XCTAssertTrue(opened.waitForExistence(timeout: UITestWait.ceiling), "the Watch-mode player")
+    }
+
+    /// Double taps on the video's right half (+10 s each) until PlayerEnd shows. A busy Mac can deliver a double tap's
+    /// two taps more than 0.3 s apart, and the app then reads them as two single taps: the controls toggle twice and the
+    /// playhead stays (prompt 328). So the loop doesn't count on a fixed number of pairs. It first proves that a double
+    /// tap skips, so a game that just plays to its end doesn't pass for one: the clock must jump ≈10 s more than the
+    /// time spent playing, within three tries. Then it double-taps until the end.
+    /// `proveSkip: false` only where the game may already be near its end when the skipping starts.
+    private func skipToTheEnd(proveSkip: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
+        let replay = app.buttons["racket.player.replay"]
+        var skipped = !proveSkip
+        for _ in 0..<3 where !skipped {
+            let before = seconds(surface), started = Date()
+            surface.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.33)).doubleTap()
+            let after = seconds(surface)
+            let played = Int(Date().timeIntervalSince(started).rounded(.up))
+            skipped = before >= 0 && after >= 0 && after - before - played >= 8
+        }
+        XCTAssertTrue(skipped, "a double tap on the right skips 10 s (clock \(surface.value as? String ?? "?"))",
+                      file: file, line: line)
+        for _ in 0..<40 where !replay.exists {
+            surface.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.33)).doubleTap()
+        }
     }
 
     /// The player's controls (shared: `RacketPlayerControls`).
@@ -107,17 +127,19 @@ final class RacketPlayerUITests: XCTestCase {
         let clock = surface.value as? String ?? ""
         expectation(for: NSPredicate(format: "value != %@", clock), evaluatedWith: surface)
         waitForExpectations(timeout: 10)
-        XCTAssertTrue(controls.waitForNonExistence(timeout: 20), "playing, the controls hide by themselves")
+        XCTAssertTrue(controls.waitForNonExistence(timeout: UITestWait.ceiling), "playing, the controls hide by themselves")
         XCTAssertTrue(any("racket.player.progress").exists, "the thin progress line stays")
 
         // A tap on the video brings them back; still playing, they go again.
         tapVideo()
         XCTAssertTrue(controls.exists || controls.waitForExistence(timeout: 2), "a tap brings the controls back")
-        XCTAssertTrue(controls.waitForNonExistence(timeout: 20), "and they hide again while playing")
+        XCTAssertTrue(controls.waitForNonExistence(timeout: UITestWait.ceiling), "and they hide again while playing")
 
         // Skip to the end of the game (double taps on the video, never a control): it stops, the controls show and stay.
-        for _ in 0..<7 { surface.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.33)).doubleTap() }
-        XCTAssertTrue(app.buttons["racket.player.replay"].waitForExistence(timeout: 15), "PlayerEnd")
+        // The 1:00 game has been playing since the player opened (on a busy Mac, most of it), so this test does not
+        // prove the skip; testNoRalliesAndEndOfGame and testTapTogglesControlsSpeedMenuSkipAndModes do.
+        skipToTheEnd(proveSkip: false)
+        XCTAssertTrue(app.buttons["racket.player.replay"].waitForExistence(timeout: UITestWait.ceiling), "PlayerEnd")
         XCTAssertTrue(playPause("Play").exists, "not playing, with the controls showing")
         XCTAssertFalse(controls.waitForNonExistence(timeout: 6), "not playing: the controls stay")
         XCTAssertEqual(controls.label, "Play")
@@ -128,14 +150,14 @@ final class RacketPlayerUITests: XCTestCase {
         openPlayer()
         // It opens playing with the controls showing. (They hide by themselves while playing: that is
         // `testControlsHideByThemselvesWhilePlaying`, with the real 3 s; this launch holds them.)
-        XCTAssertTrue(playPause("Pause").waitForExistence(timeout: 4), "Play opens playing, with the controls showing")
+        XCTAssertTrue(playPause("Pause").waitForExistence(timeout: UITestWait.ceiling), "Play opens playing, with the controls showing")
 
         // Tap hides them (the thin progress line stays), tap again shows them.
         tapVideo()
-        XCTAssertTrue(controls.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(controls.waitForNonExistence(timeout: UITestWait.ceiling))
         XCTAssertTrue(any("racket.player.progress").exists, "the thin progress line stays")
         tapVideo()
-        XCTAssertTrue(controls.waitForExistence(timeout: 2))
+        XCTAssertTrue(controls.waitForExistence(timeout: UITestWait.ceiling))
 
         // Paused: the controls.
         pause()
@@ -153,7 +175,7 @@ final class RacketPlayerUITests: XCTestCase {
 
         // Speed menu: 0.5× → the button and, with the controls hidden, a small label.
         app.buttons["racket.player.speed"].tap()
-        XCTAssertTrue(app.buttons["racket.player.speed.0.5"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["racket.player.speed.0.5"].waitForExistence(timeout: UITestWait.ceiling))
         XCTAssertTrue(app.buttons["racket.player.loop"].exists)
         XCTAssertTrue(app.buttons["racket.player.ralliesOnly"].exists)
         app.buttons["racket.player.speed.0.5"].tap()
@@ -162,7 +184,7 @@ final class RacketPlayerUITests: XCTestCase {
         app.buttons["racket.player.speed"].tap()
         app.buttons["racket.player.loop"].tap()
         tapVideo()
-        XCTAssertTrue(controls.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(controls.waitForNonExistence(timeout: UITestWait.ceiling))
         XCTAssertEqual(any("racket.player.badge.0").label, "Loop · rally 2")
         XCTAssertEqual(any("racket.player.badge.1").label, "0.5×")
         XCTAssertEqual(any("racket.player.scorePill").label, "2 – 0")
@@ -187,23 +209,23 @@ final class RacketPlayerUITests: XCTestCase {
         showControls()
         app.buttons["racket.player.speed"].tap()
         app.buttons["racket.player.ralliesOnly"].tap()
-        XCTAssertTrue(app.buttons["racket.player.ralliesOnly"].waitForNonExistence(timeout: 2), "the menu closes")
+        XCTAssertTrue(app.buttons["racket.player.ralliesOnly"].waitForNonExistence(timeout: UITestWait.ceiling), "the menu closes")
         tapVideo()
-        XCTAssertTrue(controls.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(controls.waitForNonExistence(timeout: UITestWait.ceiling))
         XCTAssertEqual(any("racket.player.badge.0").label, "Rallies only")
 
         // Pinch zooms; Reset returns.
         surface.pinch(withScale: 2.5, velocity: 2)
-        XCTAssertTrue(any("racket.player.zoomLabel").waitForExistence(timeout: 3))
+        XCTAssertTrue(any("racket.player.zoomLabel").waitForExistence(timeout: UITestWait.ceiling))
         app.buttons["racket.player.zoomReset"].tap()
-        XCTAssertTrue(any("racket.player.zoomLabel").waitForNonExistence(timeout: 3))
+        XCTAssertTrue(any("racket.player.zoomLabel").waitForNonExistence(timeout: UITestWait.ceiling))
 
         // Edit opens Edit mode (prompt 254) on the same video; Cancel with no changes goes straight back.
         showControls()
         app.buttons["racket.player.edit"].tap()
-        XCTAssertTrue(app.buttons["racket.edit.done"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["racket.edit.done"].waitForExistence(timeout: UITestWait.ceiling))
         app.buttons["racket.edit.cancel"].tap()
-        XCTAssertTrue(surface.waitForExistence(timeout: 5))
+        XCTAssertTrue(surface.waitForExistence(timeout: UITestWait.ceiling))
     }
 
     func testNoRalliesAndEndOfGame() {
@@ -217,28 +239,28 @@ final class RacketPlayerUITests: XCTestCase {
 
         // The end of game 2 (playing, skip to the end): Replay only (it is the last game).
         controls.tap()
-        for _ in 0..<7 { surface.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.33)).doubleTap() }
+        skipToTheEnd()
         Thread.sleep(forTimeInterval: 1)   // past the skip streak, so the next tap is a tap
-        XCTAssertTrue(app.buttons["racket.player.replay"].waitForExistence(timeout: 8), "PlayerEnd")
+        XCTAssertTrue(app.buttons["racket.player.replay"].waitForExistence(timeout: UITestWait.ceiling), "PlayerEnd")
         XCTAssertFalse(app.buttons["racket.player.nextGame"].exists, "no game after the last")
         XCTAssertEqual(any("racket.player.label").label, "Game 2 ended")
         XCTAssertEqual(controls.label, "Play")
 
         // Mark by hand opens the timeline.
         app.buttons["racket.player.markByHand"].tap()
-        XCTAssertTrue(app.buttons["racket.tl.markStart"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["racket.tl.markStart"].waitForExistence(timeout: UITestWait.ceiling))
     }
 
     func testMissingOriginalKeepsTheStats() {
         launch("missing")
         openPlayer()
-        XCTAssertTrue(any("racket.player.missing.title").waitForExistence(timeout: 8))
+        XCTAssertTrue(any("racket.player.missing.title").waitForExistence(timeout: UITestWait.ceiling))
         XCTAssertEqual(any("racket.player.missing.title").label, "This video is no longer in Photos")
         XCTAssertEqual(any("racket.player.subtitle").label, "Video missing")
         XCTAssertFalse(app.buttons["racket.player.missing.relink"].isEnabled, "relink is not built yet, and says so")
         XCTAssertFalse(app.buttons["racket.player.share"].isEnabled)
         app.buttons["racket.player.missing.keep"].tap()
-        XCTAssertTrue(any("racket.videos.header").waitForExistence(timeout: 5), "back to Your videos")
+        XCTAssertTrue(any("racket.videos.header").waitForExistence(timeout: UITestWait.ceiling), "back to Your videos")
     }
 
     // MARK: Screenshot walk (board check)
@@ -256,11 +278,11 @@ final class RacketPlayerUITests: XCTestCase {
         pause()
         shot("PlayerPaused")
         controls.tap()
-        XCTAssertTrue(playPause("Pause").waitForExistence(timeout: 2), "playing, with the controls showing")
+        XCTAssertTrue(playPause("Pause").waitForExistence(timeout: UITestWait.ceiling), "playing, with the controls showing")
         shot("PlayerChrome", delay: 0.2, hold: 0.8)
         pause()
         tapVideo()
-        XCTAssertTrue(controls.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(controls.waitForNonExistence(timeout: UITestWait.ceiling))
         shot("Main")
         surface.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.33)).doubleTap()
         shot("PlayerSkip", delay: 0.05, hold: 1.5)
@@ -304,12 +326,12 @@ final class RacketPlayerUITests: XCTestCase {
         app.buttons["racket.player.speed.1"].tap()
         for _ in 0..<10 where app.buttons["racket.player.nextRally"].isEnabled { app.buttons["racket.player.nextRally"].tap() }
         controls.tap()
-        XCTAssertTrue(playPause("Pause").waitForExistence(timeout: 2), "playing again")
+        XCTAssertTrue(playPause("Pause").waitForExistence(timeout: UITestWait.ceiling), "playing again")
         for _ in 0..<3 { surface.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.33)).doubleTap(); Thread.sleep(forTimeInterval: 0.8) }
-        XCTAssertTrue(app.buttons["racket.player.replay"].waitForExistence(timeout: 15), "PlayerEnd")
+        XCTAssertTrue(app.buttons["racket.player.replay"].waitForExistence(timeout: UITestWait.ceiling), "PlayerEnd")
         shot("PlayerEnd")
         app.buttons["racket.player.nextGame"].tap()
-        XCTAssertTrue(surface.waitForExistence(timeout: 8))
+        XCTAssertTrue(surface.waitForExistence(timeout: UITestWait.ceiling))
         pause()
         shot("PlayerNoRallies")
     }
@@ -323,8 +345,8 @@ final class RacketPlayerUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         pause()
         tapVideo()
-        XCTAssertTrue(controls.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(any("racket.player.turnHint").waitForExistence(timeout: 3), "a sideways video on an upright phone")
+        XCTAssertTrue(controls.waitForNonExistence(timeout: UITestWait.ceiling))
+        XCTAssertTrue(any("racket.player.turnHint").waitForExistence(timeout: UITestWait.ceiling), "a sideways video on an upright phone")
         shot("PlayerLetterbox")
     }
 
@@ -342,7 +364,7 @@ final class RacketPlayerUITests: XCTestCase {
         XCTAssertFalse(any("racket.player.turnHint").exists)
         shot("PlayerLandscapeChrome")
         tapVideo()
-        XCTAssertTrue(controls.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(controls.waitForNonExistence(timeout: UITestWait.ceiling))
         XCTAssertTrue(any("racket.player.rallyPill").exists, "Rally 12 · 6.2 s beside the score")
         shot("PlayerLandscape")
     }
@@ -350,14 +372,14 @@ final class RacketPlayerUITests: XCTestCase {
     func testBoardWalkStates() {
         launch("opening")
         openPlayer()
-        XCTAssertTrue(any("racket.player.downloading").waitForExistence(timeout: 8))
+        XCTAssertTrue(any("racket.player.downloading").waitForExistence(timeout: UITestWait.ceiling))
         XCTAssertEqual(any("racket.player.downloading").label, "Downloading from iCloud · 42%")
         showControls()
         shot("PlayerOpening")
         app.terminate()
         launch("missing")
         openPlayer()
-        XCTAssertTrue(any("racket.player.missing.title").waitForExistence(timeout: 8))
+        XCTAssertTrue(any("racket.player.missing.title").waitForExistence(timeout: UITestWait.ceiling))
         shot("PlayerMissing")
     }
 }

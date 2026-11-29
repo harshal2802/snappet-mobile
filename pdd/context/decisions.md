@@ -13783,6 +13783,25 @@ what found the bug. Audit method, kept for next time: list the functions in the 
 call `swift_task_isCurrentExecutor` (`otool -tV` + `swift-demangle`) and check each one that a
 framework calls back.
 
+## 2026-11-28 — UI tests wait on the state they expect, with a 30 s ceiling; a test pauses a video it does not test (prompt 328)
+
+Ten UI tests failed in a full run at load average 200–330 and passed alone. Each assumed a screen,
+label or value would be ready within 3–8 s, or read it straight after the step that changed it. Rule: a
+UI test waits for the state it expects (`waitForExistence`, `waitForNonExistence`, or an
+`XCTNSPredicateExpectation` on `label` / `value` / `isSelected` / `hittable`), and `UITestWait.ceiling`
+(30 s) is only a ceiling. A wait returns as soon as its condition holds, so a quiet Mac pays nothing.
+Short timeouts stay only where the check is negative ("does not appear within 1 s") or the screen
+changes on a clock (the interval runner's 7 s hang: wait across the reps instead). Taps on elements
+that may still be sliding in, under a sheet or below the fold go through `tapWhenReady` (wait, scroll,
+wait until hittable, tap). A fixed number of gestures that a busy Mac can mis-deliver (double taps
+read as two single taps) loops until its result shows.
+
+Second rule: XCUITest waits for the app to go idle before every step, and a playing video keeps it busy,
+so each step then costs the ~60 s idle timeout. A test that is not about playback pauses the video once
+it has checked it plays. The tag sheet's looping rally took the tagging test from ~1 min of steps to
+5–11 min. Helper names in `UITestTaps.swift` avoid generic names (`waitUntil…`, not `wait(for:)` /
+`waitForLabel`), because `scripts/ci-ui-shard.py` selects a helper's users by grepping for its names.
+
 ## 2026-11-28 — The Studio timeline has one drag and one tap; where a drag starts decides what it does (prompt 324)
 
 The ruler did not scrub and the leading trim handle scrubbed under the playhead line (prompt 319's

@@ -93,8 +93,8 @@ class SelectionTests(unittest.TestCase):
         # UITestTaps' `tap(_:until:)` must not match every `.tap()` in the suite.
         users = shard.users_of("UITestTaps.swift", self.tree)
         self.assertIn("RacketDrillUITests", users)          # startQuickSession()
-        self.assertNotIn("FestivalUITests", users)          # only .tap()
-        self.assertLess(len(users), 10)
+        self.assertNotIn("KilterStatsTests", users)         # only .tap()
+        self.assertLess(len(users), 15)                     # 10 since prompt 328 (UITestWait, tapWhenReady)
 
     def test_helper_everyone_uses_runs_the_full_suite(self):
         plan = self.select(UI + "TestStoreGuard.swift")
