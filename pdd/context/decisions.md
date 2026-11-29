@@ -13885,3 +13885,20 @@ Second review (same day):
   in-flight clips. Those clips take the mean, so the two reels may pick differently. They are
   counted as `clipsBusy`, apart from given-up clips (`clipsUnavailable`) and iCloud-only clips
   (`clipsNotLocal`).
+
+CI hang (2026-11-29, run 46245264556): the CI job was killed after `testFiveShortClipsWithFeedbackScoreInAFewSeconds` ran
+for 70 minutes. The log shows three VideoToolbox `-12900` errors ("property not supported") from encoder threads
+53 s in, then silence, and no "Scene scores" line at all. Every `scene()` call logs one, and the first call in
+this test has a 3 s limit. So the hang was in the TEST's video writer, before any scoring.
+`while !input.isReadyForMoreMediaData { sleep }` never ends once the writer has failed. Fix:
+- **Test writer.** A failed writer, a failed `append`, or a writer past its deadline is an error, and
+  `finishWriting` has a limit. The phone-like keyframe/bitrate settings are tried first, then the encoder's
+  defaults; if neither works the test is skipped with the reason, never hung.
+- **Finite test budgets.** No test budget is infinite any more (`Budget.generous`: 120 s per reel, 20 s per
+  request).
+- **Hard cap per test.** Every scorer test runs under a hard cap that fails it (`guarded`, 60–900 s).
+- **Scorer hardening.** This hang was not reproduced locally, even with
+  `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`. The scorer changes anyway, so the limits can never depend on
+  Swift's cooperative thread pool: the timer is a dispatch timer, frames are decoded with the callback API,
+  and Vision, Core Image and `cancelAllCGImageGeneration` run on a dispatch queue. Before, blocking work
+  that filled a small pool (a CI VM has ~3 threads) could have kept a task-based timer from firing.

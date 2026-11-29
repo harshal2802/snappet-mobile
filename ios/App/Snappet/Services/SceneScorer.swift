@@ -297,12 +297,10 @@ final class SceneScorer: @unchecked Sendable {
             if Task.isCancelled { return }
             let tk = SceneSampling.timeKey(time)
             let t0 = clock.now
-            let decoded = await Self.race(seconds: budget.frameSeconds) {
-                Box(try? await genBox.value.image(at: CMTime(seconds: time, preferredTimescale: 600)).image)
-            }
+            let decoded = await Self.race(seconds: budget.frameSeconds) { await Self.decode(genBox, at: time) }
             let t1 = clock.now
             guard let decoded else {
-                gen.cancelAllCGImageGeneration()
+                Self.workQueue.async { genBox.value.cancelAllCGImageGeneration() }   // may block: off the pool
                 if Task.isCancelled { return }   // the whole read ran out of time, not this clip's fault
                 strike(key, assets: assets, progress: progress)
                 return
@@ -313,7 +311,7 @@ final class SceneScorer: @unchecked Sendable {
                 progress.add { $0.framesFailed += 1 }
                 continue
             }
-            let signals = frameSignals(image)
+            let signals = await signalsOffPool(image)
             let t2 = clock.now
             store(key, protected: protected) { $0.frames[tk] = signals; $0.failures[tk] = nil }
             progress.add {
@@ -353,11 +351,38 @@ final class SceneScorer: @unchecked Sendable {
         return lock.withLock { cache[key] != nil }
     }
 
-    // MARK: - Racing a request against a limit
+    // MARK: - Racing a request against a limit; blocking work off the cooperative pool
+
+    private static let timerQueue = DispatchQueue(label: "com.snappet.scene.timer")
+    /// Vision + Core Image run here, never on the cooperative pool (they block their thread).
+    private static let workQueue = DispatchQueue(label: "com.snappet.scene.work", qos: .userInitiated,
+                                                 attributes: .concurrent)
+
+    /// One frame through the callback API: the decode never blocks a cooperative thread, and
+    /// `cancelAllCGImageGeneration` resumes it (with no image).
+    private static func decode(_ gen: Box<AVAssetImageGenerator>, at seconds: Double) async -> Box<CGImage?> {
+        await withCheckedContinuation { cont in
+            gen.value.generateCGImageAsynchronously(for: CMTime(seconds: seconds, preferredTimescale: 600)) { image, _, _ in
+                cont.resume(returning: Box(image))
+            }
+        }
+    }
+
+    /// `frameSignals` on `workQueue`.
+    private func signalsOffPool(_ image: CGImage) async -> SceneFrameSignals {
+        let box = Box(image)
+        return await withCheckedContinuation { cont in
+            Self.workQueue.async { cont.resume(returning: self.frameSignals(box.value)) }
+        }
+    }
 
     /// Run `work` in its own task and return its value, or `nil` after `seconds` (the work is cancelled,
     /// but a request that ignores cancellation is left to finish on its own). Cancelling the caller
     /// cancels the work too. The timer is cancelled as soon as the work is done.
+    ///
+    /// The timer runs on a DISPATCH queue, not as a task: when blocking work fills Swift's small
+    /// cooperative thread pool (a CI VM has ~3 threads: CI hung 70 min on 2026-11-29), a task-based timer
+    /// never runs and the limit never fires.
     static func race<T: Sendable>(seconds: Double, _ work: @escaping @Sendable () async -> T) async -> T? {
         let worker = Task { await work() }
         let once = Once<T>()
@@ -369,10 +394,10 @@ final class SceneScorer: @unchecked Sendable {
                     once.resume(v)
                 }
                 if seconds.isFinite {
-                    once.attach(Task {
-                        try? await Task.sleep(for: .milliseconds(SceneSampling.sleepMilliseconds(seconds)))
-                        once.resume(nil)
-                    })
+                    let timer = DispatchWorkItem { once.resume(nil) }
+                    once.attach(timer)
+                    timerQueue.asyncAfter(deadline: .now() + .milliseconds(SceneSampling.sleepMilliseconds(seconds)),
+                                          execute: timer)
                 }
             }
         } onCancel: {
@@ -388,7 +413,7 @@ final class SceneScorer: @unchecked Sendable {
         private let lock = NSLock()
         private var continuation: CheckedContinuation<T?, Never>?
         private var result: T??          // set once: .some(value) — value nil = timed out
-        private var timer: Task<Void, Never>?
+        private var timer: DispatchWorkItem?
 
         func set(_ c: CheckedContinuation<T?, Never>) {
             let ready: T?? = lock.withLock {
@@ -398,7 +423,7 @@ final class SceneScorer: @unchecked Sendable {
             }
             if let ready { c.resume(returning: ready) }
         }
-        func attach(_ t: Task<Void, Never>) {
+        func attach(_ t: DispatchWorkItem) {
             let done = lock.withLock { () -> Bool in
                 if result != nil { return true }
                 timer = t
@@ -407,7 +432,7 @@ final class SceneScorer: @unchecked Sendable {
             if done { t.cancel() }
         }
         func resume(_ value: T?) {
-            let (c, t): (CheckedContinuation<T?, Never>?, Task<Void, Never>?) = lock.withLock {
+            let (c, t): (CheckedContinuation<T?, Never>?, DispatchWorkItem?) = lock.withLock {
                 guard result == nil else { return (nil, nil) }
                 result = .some(value)
                 defer { continuation = nil; timer = nil }

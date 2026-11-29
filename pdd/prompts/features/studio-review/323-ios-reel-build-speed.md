@@ -127,6 +127,12 @@ same clips, because the scene score is now known every 6–7 s, not every second
   - stats count busy clips (another reel is reading them), given-up clips and iCloud-only clips
     separately, and `framesRead = framesDecoded + framesFromCache`;
   - sleep lengths are clamped.
+- **After the CI hang (2026-11-29).** The test's video writer waited forever once the CI encoder failed.
+  - The writer now stops on failure, has a deadline, falls back to default settings, and otherwise skips
+    the test.
+  - No test budget is infinite, and every test has a hard cap that fails rather than hangs.
+  - The scorer's limits no longer depend on Swift's task thread pool: a dispatch timer, the callback decode
+    API, and Vision and Core Image on a dispatch queue (decisions.md).
 - **`AppModel.sceneSelector(for:)`** uses `visualScore(for:)`. The tuning gate is unchanged: no
   feedback, no scoring. The fusion weights still come only from the replayed log.
 - `HighlightEngine` is unchanged.
