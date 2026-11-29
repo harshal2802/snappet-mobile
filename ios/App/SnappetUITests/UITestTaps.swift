@@ -41,20 +41,26 @@ extension XCUIApplication {
         return el
     }
 
-    /// Scrolls `el` into view (`scrollIntoView`), waits until it can take a tap, then taps it (prompt 328). The
+    /// Waits until `el` can take a tap, scrolling only when waiting has not brought it, then taps it (prompt 328). The
     /// screen it sits on may still be sliding in, under a sheet or under the keyboard when the previous step returns;
-    /// on a busy Mac (load average 200+) that took longer than the 4–6 s the per-class helpers waited. `timeout` is
-    /// only a ceiling: the tap happens as soon as the element is hittable. The first wait is long and without a
-    /// swipe, so a slow screen is not scrolled past before it has drawn.
-    func tapWhenReady(_ el: XCUIElement, timeout: TimeInterval = UITestWait.ceiling, swipes: Int = 8,
-                      file: StaticString = #filePath, line: UInt = #line) {
-        if !el.waitForExistence(timeout: timeout / 2) {
+    /// on a busy Mac (load average 200+) that took longer than the 4–6 s the per-class helpers waited.
+    /// 1. Exists: `firstLook` s with no swipe (a lazy List has not built a row below the fold, so waiting the whole
+    ///    ceiling here would cost every such tap on every run), then up to `swipes` slow swipes up, then the rest of
+    ///    `timeout`.
+    /// 2. Hittable: `firstLook` s of waiting before any scroll, so a sheet still sliding in is not swiped (a swipe down
+    ///    could dismiss it); then `scrollIntoView`'s direction-aware swipes; then up to `timeout`.
+    /// `timeout` is only a ceiling: the tap happens as soon as the element is hittable.
+    func tapWhenReady(_ el: XCUIElement, timeout: TimeInterval = UITestWait.ceiling, firstLook: TimeInterval = 5,
+                      swipes: Int = 8, file: StaticString = #filePath, line: UInt = #line) {
+        if !el.waitForExistence(timeout: firstLook) {
             var n = 0
             while !el.waitForExistence(timeout: 2) && n < swipes { swipeUp(velocity: .slow); n += 1 }
         }
-        XCTAssertTrue(el.exists, "\(el) should exist", file: file, line: line)
-        scrollIntoView(el, swipes: 0)
-        XCTAssertTrue(el.waitUntilHittable(timeout: timeout / 2), "\(el) should be hittable", file: file, line: line)
+        XCTAssertTrue(el.exists || el.waitForExistence(timeout: timeout), "\(el) should exist", file: file, line: line)
+        if !el.waitUntilHittable(timeout: firstLook) {
+            scrollIntoView(el, swipes: 0)
+            XCTAssertTrue(el.waitUntilHittable(timeout: timeout), "\(el) should be hittable", file: file, line: line)
+        }
         el.tap()
     }
 }

@@ -168,20 +168,20 @@ final class RacketRecordingUITests: XCTestCase {
         app.buttons["racket.rec.stop"].tap()
         XCTAssertTrue(any("racket.split.recorded").waitForExistence(timeout: UITestWait.ceiling), "the split prompt should show")
         // One "New game starts" ⇒ two games proposed.
-        XCTAssertTrue(any("racket.split.line").waitUntil(NSPredicate(format: "label BEGINSWITH 'Looks like 2 games'")),
+        XCTAssertTrue(any("racket.split.line").waitUntil(NSPredicate(format: "exists == true AND label BEGINSWITH 'Looks like 2 games'")),
                       any("racket.split.line").label)
 
         // Later: both games are logged "Score unconfirmed" (step 1's one state), and Your videos opens.
         app.buttons["racket.split.later"].tap()
         let whole = any("racket.videos.line.0")
         XCTAssertTrue(whole.waitForExistence(timeout: UITestWait.ceiling), "Your videos should open")
-        XCTAssertTrue(whole.waitUntil(NSPredicate(format: "label ENDSWITH 'not split yet'")), whole.label)
+        XCTAssertTrue(whole.waitUntil(NSPredicate(format: "exists == true AND label ENDSWITH 'not split yet'")), whole.label)
         app.buttons["racket.videos.close"].tap()
 
         // Back on the match page: both games read "Score unconfirmed" and can be confirmed from their chips.
         let line = any("racket.recording.line")
         XCTAssertTrue(line.waitForExistence(timeout: UITestWait.ceiling))
-        XCTAssertTrue(line.waitUntil(NSPredicate(format: "label ENDSWITH '2 marks'")), line.label)
+        XCTAssertTrue(line.waitUntil(NSPredicate(format: "exists == true AND label ENDSWITH '2 marks'")), line.label)
         let pending = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Score unconfirmed'"))
         XCTAssertEqual(pending.count, 2, "two unconfirmed game chips")
         pending.firstMatch.tap()

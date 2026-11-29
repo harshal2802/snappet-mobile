@@ -72,7 +72,8 @@ final class RacketTaggingUITests: XCTestCase {
         // waited out the ~60 s idle timeout (prompt 328: this test took 5–11 min for ~1 min of steps). Pause it, as a
         // person reading the sheet might; the loop itself is RacketRallyVideoUITests' job.
         let loop = any("racket.rallyVideo.play")
-        if loop.label == "Pause" { loop.tap() }
+        XCTAssertTrue(loop.waitUntilLabel("Pause"), "the rally loops by itself (reads \(loop.label))")
+        loop.tap()
         XCTAssertTrue(loop.waitUntilLabel("Play"), "the rally's loop pauses (reads \(loop.label))")
         XCTAssertEqual(any("racket.tag.title").label, "Your rally 1 of 1")
         XCTAssertTrue(any("racket.tag.marked").label.hasPrefix("Marked 0:05"), any("racket.tag.marked").label)

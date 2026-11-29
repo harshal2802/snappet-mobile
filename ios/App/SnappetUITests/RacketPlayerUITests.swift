@@ -55,12 +55,24 @@ final class RacketPlayerUITests: XCTestCase {
         XCTAssertTrue(opened.waitForExistence(timeout: UITestWait.ceiling), "the Watch-mode player")
     }
 
-    /// Double taps on the video's right half (+10 s each) until PlayerEnd shows. The games are 5:00 and 1:00, so a
-    /// fixed count used to be enough, but a busy Mac can deliver a double tap's two taps more than 0.3 s apart and the
-    /// app then reads two single taps (the controls toggle twice, the playhead stays; prompt 328). So: until it ends,
-    /// with a ceiling well past the longest game.
-    private func skipToTheEnd() {
+    /// Double taps on the video's right half (+10 s each) until PlayerEnd shows. A busy Mac can deliver a double tap's
+    /// two taps more than 0.3 s apart, and the app then reads them as two single taps: the controls toggle twice and the
+    /// playhead stays (prompt 328). So the loop doesn't count on a fixed number of pairs. It first proves that a double
+    /// tap skips, so a game that just plays to its end doesn't pass for one: the clock must jump ≈10 s more than the
+    /// time spent playing, within three tries. Then it double-taps until the end.
+    /// `proveSkip: false` only where the game may already be near its end when the skipping starts.
+    private func skipToTheEnd(proveSkip: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
         let replay = app.buttons["racket.player.replay"]
+        var skipped = !proveSkip
+        for _ in 0..<3 where !skipped {
+            let before = seconds(surface), started = Date()
+            surface.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.33)).doubleTap()
+            let after = seconds(surface)
+            let played = Int(Date().timeIntervalSince(started).rounded(.up))
+            skipped = before >= 0 && after >= 0 && after - before - played >= 8
+        }
+        XCTAssertTrue(skipped, "a double tap on the right skips 10 s (clock \(surface.value as? String ?? "?"))",
+                      file: file, line: line)
         for _ in 0..<40 where !replay.exists {
             surface.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.33)).doubleTap()
         }
@@ -124,7 +136,9 @@ final class RacketPlayerUITests: XCTestCase {
         XCTAssertTrue(controls.waitForNonExistence(timeout: UITestWait.ceiling), "and they hide again while playing")
 
         // Skip to the end of the game (double taps on the video, never a control): it stops, the controls show and stay.
-        skipToTheEnd()
+        // The 1:00 game has been playing since the player opened (on a busy Mac, most of it), so this test does not
+        // prove the skip; testNoRalliesAndEndOfGame and testTapTogglesControlsSpeedMenuSkipAndModes do.
+        skipToTheEnd(proveSkip: false)
         XCTAssertTrue(app.buttons["racket.player.replay"].waitForExistence(timeout: UITestWait.ceiling), "PlayerEnd")
         XCTAssertTrue(playPause("Play").exists, "not playing, with the controls showing")
         XCTAssertFalse(controls.waitForNonExistence(timeout: 6), "not playing: the controls stay")
