@@ -63,6 +63,8 @@ struct StudioEditorView: View {
         #if DEBUG
         // Invisible, and only on a launch with the heart-rate timing seed (prompt 306).
         .background(alignment: .topLeading) { StudioHRTimingDebugView(vm: vm) }
+        // A revert-in-Photos control, only on a launch with the device Photos seed (prompt 319).
+        .overlay(alignment: .bottomLeading) { StudioDevicePhotosDebugControl(vm: vm) }
         #endif
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)

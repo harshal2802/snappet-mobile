@@ -358,6 +358,9 @@ final class ReelViewModel {
             previewTrack = ReelHeartRate.track(
                 plan: plan, placements: built.placements, totalDuration: composition.duration.seconds,
                 input: source.heartRate(for: wk, usesManualMedia: usesManualMedia))
+            #if DEBUG
+            ReelHRDebug.shared.preview(plan: plan, placements: built.placements, track: previewTrack)   // prompt 319
+            #endif
             previewPlayer = AVPlayer(playerItem: item)
         } catch {
             previewPlayer = nil
@@ -425,6 +428,9 @@ final class ReelViewModel {
             let url = try await exporter.export(plan, hrOverlay: overlay, renderAspect: format.aspect,
                                                 captions: source.segmentCaptions)
             exportedDuration = plan.totalDuration
+            #if DEBUG
+            ReelHRDebug.shared.exportedFile(url)   // the device test pulls it (prompt 319); device seed only
+            #endif
             // Survivors are positive signal — kept + exported are logged HERE, after success,
             // so a failed attempt doesn't re-log `.kept` on every retry (review fix): both
             // land exactly once per successful export.

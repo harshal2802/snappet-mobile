@@ -1,0 +1,502 @@
+#if DEBUG
+import AVFoundation
+import Foundation
+import Observation
+import Photos
+import SwiftData
+import SwiftUI
+
+/// Test-only seed for the Studio's Photos round trips on a real iPhone (prompt 319).
+///
+/// `-uiTestSeedStudioDevicePhotos` implies the fresh in-memory store, like its siblings. On a
+/// **real device only** it writes three generated 40 s videos INTO PHOTOS as new assets the test
+/// owns, and seeds one completed workout that points at them, with the ramp heart rate of prompt
+/// 306 (`bpm = 60 + seconds / 2`):
+///
+/// | Clip | Offset | Used for |
+/// |---|---|---|
+/// | save | 60 s | "Save to original" after a start trim; Photos' Revert (`revertTestAssets`) |
+/// | sibling | 120 s | an edit that must survive the other clip's save |
+/// | replace | 200 s | "Replace original" |
+///
+/// Safety (with prompt 320's rules for a test launch):
+/// - every asset the seed makes is noted with `TestLaunchAssets.noteCreated`, so this launch may
+///   change it and no other; the revert and the delete below ask `TestLaunchAssets.mayChange` too;
+/// - every identifier the seed makes, and the new video a "Replace original" makes, is also written
+///   to `ownedAssetsFile`, the record a later clean-up reads;
+/// - the session and the assets carry a fixed date in 2001 (`sessionStart`).
+///
+/// Clean-up: the test taps `studioDevice.deleteTestAssets` at its end (`deleteTestAssetsNow`, same
+/// launch, owned assets only, one iOS prompt, Recently Deleted). If the run ended before that, the
+/// launch `-uiTestStudioDeviceCleanup` (with the seed argument) deletes the recorded assets whose
+/// creation date is inside the seed's 2001 session, and names any other it leaves.
+///
+/// On the simulator the seed does nothing but report `unsupported`.
+enum StudioDevicePhotosSeed {
+    static let argument = "-uiTestSeedStudioDevicePhotos"
+    static let cleanupArgument = "-uiTestStudioDeviceCleanup"
+
+    static var isActive: Bool { ProcessInfo.processInfo.arguments.contains(argument) }
+    static var isCleanup: Bool { isActive && ProcessInfo.processInfo.arguments.contains(cleanupArgument) }
+    /// With the seed argument: seed the reel sessions (`ReelSession`) instead of the Studio session.
+    static let reelsArgument = "-uiTestStudioDeviceReels"
+    static var isReels: Bool { isActive && ProcessInfo.processInfo.arguments.contains(reelsArgument) }
+
+    /// Every date the seed gives an asset is inside this window (the fallback clean-up's guard).
+    static let seedWindow = DateInterval(start: sessionStart, duration: 3 * 86_400)
+
+    /// The reel sessions (prompt 309's device checks), one day apart from `sessionStart`. Ramp heart
+    /// rate unless `hasHR` is false; each clip is a 40 s test video.
+    struct ReelSession: Sendable {
+        let name: String
+        let day: Int
+        let hasHR: Bool
+        let completedAfter: Double
+        /// Offsets of the clips; a clip at a negative offset does not exist. `bakedDouble` marks the
+        /// offset of a clip whose row is "Save to original" at 2× of an 80 s recording.
+        let offsets: [Double]
+        let bakedDouble: Double?
+
+        var start: Date { StudioDevicePhotosSeed.sessionStart.addingTimeInterval(Double(day) * 86_400) }
+        var routineID: UUID { UUID(uuidString: "5712D0DE-319B-0DEC-A57E-12340000000\(day)")! }
+    }
+
+    /// R1: two clips at different efforts (+60 s ≈ 90–110 bpm, +200 s ≈ 160–180) and one filmed two
+    /// minutes after the band stopped (the heart rate ends at 300 s; the clip is at +420).
+    /// R2: no band at all. R3: one clip baked at 2× (rendition `t` ↔ capture 60 + 2t).
+    static let reelSessions: [ReelSession] = [
+        ReelSession(name: "Reel Efforts", day: 0, hasHR: true, completedAfter: 480, offsets: [60, 200, 420], bakedDouble: nil),
+        ReelSession(name: "Reel No Band", day: 1, hasHR: false, completedAfter: 300, offsets: [30], bakedDouble: nil),
+        ReelSession(name: "Reel Baked 2x", day: 2, hasHR: true, completedAfter: 300, offsets: [60], bakedDouble: 60),
+    ]
+
+    static let routineID = UUID(uuidString: "5712D0DE-319A-0DEC-A57E-1234DEA00319")!
+    static let routineName = "Studio Device Check"
+    static let sessionSeconds: Double = 300
+    static let clipSeconds: Double = 40
+    /// 2001-02-03 04:05 UTC: no one's camera roll has a workout there.
+    static let sessionStart = Date(timeIntervalSince1970: 981_173_100)
+
+    static func rampBPM(at seconds: Double) -> Double { 60 + seconds / 2 }
+
+    enum Clip: String, CaseIterable, Sendable {
+        case save, sibling, replace
+        var offsetSec: Double {
+            switch self {
+            case .save: return 60
+            case .sibling: return 120
+            case .replace: return 200
+            }
+        }
+        /// The sibling is long (240 s) so that its 4K export runs long enough to be cancelled.
+        var seconds: Double { self == .sibling ? 240 : StudioDevicePhotosSeed.clipSeconds }
+    }
+
+    // MARK: Status (read by the test through `StudioDevicePhotosSeedMarker`)
+
+    @MainActor @Observable
+    final class Status {
+        static let shared = Status()
+        /// `waiting`, `writing`, `ready`, `cleaning`, `cleaned <n>[, left …]`, `unsupported`, or `failed: …`.
+        var word = "waiting"
+        /// The created identifiers, `clip=id;…`.
+        var assets = ""
+    }
+
+    // MARK: The record of what the test made
+
+    /// In the app's temporary folder, which iOS may empty at any time (low storage, a reinstall). If it
+    /// is gone, nothing more is deleted than before — a clean-up deletes only what the record names —
+    /// but test videos made by an interrupted run may stay in Photos (dated February 2001, and found
+    /// there by that date) until someone deletes them by hand.
+    static var ownedAssetsFile: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("studio-device-owned-assets.txt")
+    }
+
+    /// Every identifier recorded as created by a test, oldest first.
+    static func ownedIdentifiers() -> [String] {
+        guard let text = try? String(contentsOf: ownedAssetsFile, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
+
+    private static let ownedLock = NSLock()
+
+    static func recordOwned(_ id: String) {
+        ownedLock.withLock {
+            var ids = ownedIdentifiers()
+            guard !ids.contains(id) else { return }
+            ids.append(id)
+            try? Data(ids.joined(separator: "\n").utf8).write(to: ownedAssetsFile, options: .atomic)
+        }
+    }
+
+    private static func forget(_ ids: [String]) {
+        ownedLock.withLock {
+            let keep = ownedIdentifiers().filter { !ids.contains($0) }
+            if keep.isEmpty {
+                try? FileManager.default.removeItem(at: ownedAssetsFile)
+            } else {
+                try? Data(keep.joined(separator: "\n").utf8).write(to: ownedAssetsFile, options: .atomic)
+            }
+        }
+    }
+
+    /// Called by `ClipBakeService.replaceOriginal` with the new asset it made: on a seeded launch
+    /// that asset is the test's too (prompt 320's `noteCreated` makes it changeable in this launch).
+    static func createdByBake(_ id: String) {
+        guard isActive else { return }
+        recordOwned(id)
+    }
+
+    // MARK: Seed
+
+    @MainActor
+    static func seedIfRequested(into context: ModelContext) {
+        // Never into the real store (prompt 320).
+        guard isActive, UITestStore.isFreshStore(ProcessInfo.processInfo.arguments) else { return }
+        let status = Status.shared
+        #if targetEnvironment(simulator)
+        status.word = "unsupported"
+        #else
+        Task { @MainActor in
+            do {
+                if isCleanup {
+                    status.word = try await deleteLeftoverAssets()
+                    return
+                }
+                status.word = "writing"
+                if isReels {
+                    let ids = try await createReelAssets()
+                    status.assets = ids.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ";")
+                    insertReelSessions(ids: ids, into: context)
+                    status.word = "ready"
+                    return
+                }
+                let ids = try await createAssets()
+                status.assets = Clip.allCases.compactMap { c in ids[c].map { "\(c.rawValue)=\($0)" } }
+                    .joined(separator: ";")
+                insertSession(ids: ids, into: context)
+                status.word = "ready"
+            } catch {
+                status.word = "failed: \(error.localizedDescription)"
+            }
+        }
+        #endif
+    }
+
+    @MainActor
+    private static func insertSession(ids: [Clip: String], into context: ModelContext) {
+        let startedAt = sessionStart
+        let exercises = [SessionExercise(
+            exerciseId: "Bodyweight_Squat", targetSets: 1, targetReps: "12",
+            targetRestSeconds: 60, targetWeightUnit: .kg,
+            sets: [SetLog(actualReps: 12, actualWeight: nil, weightUnit: .kg,
+                          completedAt: startedAt.addingTimeInterval(30))])]
+        let session = WorkoutSession(
+            routineID: routineID, routineName: routineName, startedAt: startedAt,
+            completedAt: startedAt.addingTimeInterval(sessionSeconds), exercises: exercises,
+            hrSeries: stride(from: 0.0, through: sessionSeconds, by: 1).map { HRPoint(t: $0, bpm: rampBPM(at: $0)) })
+        context.insert(session)
+        for clip in Clip.allCases {
+            guard let id = ids[clip] else { continue }
+            context.insert(SessionMedia(sessionID: session.id, localIdentifier: id, kind: .video,
+                                        offsetSec: clip.offsetSec, durationSec: clip.seconds,
+                                        addedManually: false))
+        }
+        try? context.save()
+    }
+
+    enum SeedError: LocalizedError {
+        case photosAccess(String)
+        case video(String)
+        var errorDescription: String? {
+            switch self {
+            case .photosAccess(let s): return "Photos access is \(s); grant it in the real app first"
+            case .video(let s): return "the test video could not be made: \(s)"
+            }
+        }
+    }
+
+    /// Read-write access must already be there: the seed never asks (an answer would change the
+    /// real app's permission).
+    private static func requireAccess() throws {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        switch status {
+        case .authorized, .limited: return
+        case .notDetermined: throw SeedError.photosAccess("not decided")
+        default: throw SeedError.photosAccess("denied")
+        }
+    }
+
+    private static func createAssets() async throws -> [Clip: String] {
+        try requireAccess()
+        let url = try await makeVideo()
+        let long = try await makeVideo(seconds: Clip.sibling.seconds)
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: long)
+        }
+        var ids: [Clip: String] = [:]
+        for clip in Clip.allCases {
+            let date = sessionStart.addingTimeInterval(clip.offsetSec)
+            let url = clip == .sibling ? long : url
+            let box = IDBox()
+            try await PHPhotoLibrary.shared().performChanges {
+                let request = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                request?.creationDate = date
+                box.id = request?.placeholderForCreatedAsset?.localIdentifier
+            }
+            guard let id = box.id else { throw SeedError.video("Photos made no asset") }
+            TestLaunchAssets.noteCreated(id)   // this launch may change it, and no other asset (prompt 320)
+            recordOwned(id)
+            ids[clip] = id
+        }
+        return ids
+    }
+
+    private final class IDBox: @unchecked Sendable { var id: String? }
+
+    /// Key of a reel clip in the status and the id map: `<day>@<offset>`, e.g. `0@200`.
+    static func reelKey(_ session: ReelSession, _ offset: Double) -> String { "\(session.day)@\(Int(offset))" }
+
+    private static func createReelAssets() async throws -> [String: String] {
+        try requireAccess()
+        let url = try await makeVideo()
+        defer { try? FileManager.default.removeItem(at: url) }
+        var ids: [String: String] = [:]
+        for session in reelSessions {
+            for offset in session.offsets {
+                let date = session.start.addingTimeInterval(offset)
+                let box = IDBox()
+                try await PHPhotoLibrary.shared().performChanges {
+                    let request = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                    request?.creationDate = date
+                    box.id = request?.placeholderForCreatedAsset?.localIdentifier
+                }
+                guard let id = box.id else { throw SeedError.video("Photos made no asset") }
+                TestLaunchAssets.noteCreated(id)
+                recordOwned(id)
+                ids[reelKey(session, offset)] = id
+            }
+        }
+        return ids
+    }
+
+    @MainActor
+    private static func insertReelSessions(ids: [String: String], into context: ModelContext) {
+        for spec in reelSessions {
+            let exercises = [SessionExercise(
+                exerciseId: "Bodyweight_Squat", targetSets: 1, targetReps: "12",
+                targetRestSeconds: 60, targetWeightUnit: .kg,
+                sets: [SetLog(actualReps: 12, actualWeight: nil, weightUnit: .kg,
+                              completedAt: spec.start.addingTimeInterval(30))])]
+            let hr = spec.hasHR
+                ? stride(from: 0.0, through: sessionSeconds, by: 1).map { HRPoint(t: $0, bpm: rampBPM(at: $0)) } : []
+            let session = WorkoutSession(
+                routineID: spec.routineID, routineName: spec.name, startedAt: spec.start,
+                completedAt: spec.start.addingTimeInterval(spec.completedAfter), exercises: exercises, hrSeries: hr)
+            context.insert(session)
+            for offset in spec.offsets {
+                guard let id = ids[reelKey(spec, offset)] else { continue }
+                if spec.bakedDouble == offset {
+                    // Written the way a "Save to original" at 2× of an 80 s recording writes it (prompt 306's clip C).
+                    let row = SessionMedia(sessionID: session.id, localIdentifier: id, kind: .video,
+                                           offsetSec: offset, durationSec: 2 * clipSeconds, addedManually: false)
+                    let part = TimelineClip(sessionMediaID: row.id, localIdentifier: id, isPhoto: false,
+                                            order: 0, trimEnd: 2 * clipSeconds, speed: 2)
+                    let map = ClipBakePlan.timeMap(parts: [part], sourceDurations: [part.id: 2 * clipSeconds],
+                                                   transitions: [], existing: row.bakeTimeMap)
+                    let update = ClipBakePlan.revertibleMediaUpdate(
+                        oldOffsetSec: row.offsetSec, oldDurationSec: row.durationSec,
+                        renderedDurationSec: clipSeconds, timeMap: map, existing: row.bakeTimeMap)
+                    row.offsetSec = update.offsetSec
+                    row.durationSec = update.durationSec
+                    row.bakeTimeMap = update.timeMap
+                    row.isBaked = true
+                    context.insert(row)
+                } else {
+                    context.insert(SessionMedia(sessionID: session.id, localIdentifier: id, kind: .video,
+                                                offsetSec: offset, durationSec: clipSeconds, addedManually: false))
+                }
+            }
+        }
+        try? context.save()
+    }
+
+    /// The 540×960 overlay fixture of prompt 304 (drawn in code), looped for `seconds` (40 by
+    /// default), written as one .mov. Every second shows the same pattern; the test reads time from
+    /// the app, not the picture.
+    private static func makeVideo(seconds: Double = clipSeconds) async throws -> URL {
+        let directory = StudioGoldenRenderer.newFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = try await Task.detached(priority: .userInitiated) {
+            try StudioGoldenRenderer.makeFixture([.overlayBase], in: directory)
+        }.value
+        let unit = StudioGoldenSource.overlayBase.seconds
+        let movie = try await StudioGoldenRenderer.looped(fixture.url(.overlayBase), seconds: unit,
+                                                          times: Int(seconds / unit))
+        guard let session = AVAssetExportSession(asset: movie, presetName: AVAssetExportPresetHighestQuality)
+        else { throw SeedError.video("no export session") }
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("studio-device-\(UUID().uuidString).mov")
+        do {
+            try await session.export(to: out, as: .mov)
+        } catch {
+            throw SeedError.video(error.localizedDescription)
+        }
+        return out
+    }
+
+    // MARK: Clean-up
+
+    /// The end of a test, in the SAME launch that made the assets: deletes every recorded asset this
+    /// launch owns (`TestLaunchAssets`), in one change (iOS asks once). Sets `Status.word`.
+    @MainActor
+    static func deleteTestAssetsNow() {
+        let status = Status.shared
+        let ids = ownedIdentifiers().filter { TestLaunchAssets.mayChange([$0]) && TestLaunchAssets.owned.contains($0) }
+        status.word = "cleaning"
+        Task { @MainActor in
+            do {
+                let count = try await deleteAssets(ids)
+                forget(ids)
+                status.word = "cleaned \(count)"
+            } catch {
+                status.word = "failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// The Photos change itself, off the main actor: `performChanges` runs its block on Photos' own
+    /// queue, and a block made in a main-actor context traps there (Swift 6's isolation check).
+    nonisolated private static func deleteAssets(_ ids: [String]) async throws -> Int {
+        let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        let count = found.count
+        guard count > 0 else { return 0 }
+        let box = FetchBox(found)
+        try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(box.result) }
+        return count
+    }
+
+    private struct FetchBox: @unchecked Sendable {
+        let result: PHFetchResult<PHAsset>
+        init(_ result: PHFetchResult<PHAsset>) { self.result = result }
+    }
+
+    /// The fallback clean-up launch (`-uiTestStudioDeviceCleanup`), for a run that ended before
+    /// `deleteTestAssetsNow`. A new launch owns nothing, so this is stricter than the owned list: it
+    /// deletes only recorded assets whose creation date is inside the seed's 2001 sessions (the seed
+    /// set that date), and the new video of a recorded "Replace original" if it was made in the last
+    /// day. Any other recorded asset is left in Photos and named in the result.
+    private static func deleteLeftoverAssets() async throws -> String {
+        try requireAccess()
+        let ids = ownedIdentifiers()
+        guard !ids.isEmpty else { return "cleaned 0" }
+        let window = seedWindow
+        let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        var seeded: [PHAsset] = []
+        var left: [String] = []
+        found.enumerateObjects { asset, _, _ in
+            if let date = asset.creationDate, window.contains(date) {
+                seeded.append(asset)
+            } else if let date = asset.creationDate, date > Date().addingTimeInterval(-86_400) {
+                // Recorded, so made by this seed or by a "Replace original" on a seeded launch
+                // (`createdByBake`), and made in the last day.
+                seeded.append(asset)
+            } else {
+                left.append(asset.localIdentifier)
+            }
+        }
+        if !seeded.isEmpty {
+            let box = AssetsBox(seeded)
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.deleteAssets(box.assets as NSArray)
+            }
+        }
+        forget(ids.filter { !left.contains($0) })
+        return left.isEmpty ? "cleaned \(seeded.count)"
+            : "cleaned \(seeded.count), left \(left.joined(separator: ","))"
+    }
+
+    // MARK: Photos' "Revert to Original", for a test-owned asset
+
+    @MainActor @Observable
+    final class RevertStatus {
+        static let shared = RevertStatus()
+        /// `idle`, `running`, `reverted <n>`, or `failed: …`.
+        var word = "idle"
+    }
+
+    /// What Photos' "Revert to Original" does (`revertAssetContentToOriginal`), for each of `ids`
+    /// that this launch made (recorded, and `TestLaunchAssets.mayChange`) and that has an edited
+    /// version. Any other identifier is ignored.
+    @MainActor
+    static func revertTestAssets(_ ids: [String]) {
+        let status = RevertStatus.shared
+        let recorded = Set(ownedIdentifiers())
+        let targets = ids.filter { recorded.contains($0) && TestLaunchAssets.owned.contains($0) }
+        status.word = "running"
+        Task { @MainActor in
+            do {
+                let count = try await revertAssets(targets)
+                status.word = "reverted \(count)"
+            } catch {
+                status.word = "failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Off the main actor, for the same reason as `deleteAssets`.
+    nonisolated private static func revertAssets(_ ids: [String]) async throws -> Int {
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        var edited: [PHAsset] = []
+        assets.enumerateObjects { asset, _, _ in
+            if PHAssetResource.assetResources(for: asset).contains(where: { $0.type == .fullSizeVideo }) {
+                edited.append(asset)
+            }
+        }
+        guard !edited.isEmpty else { return 0 }
+        let box = AssetsBox(edited)
+        try await PHPhotoLibrary.shared().performChanges {
+            for asset in box.assets { PHAssetChangeRequest(for: asset).revertAssetContentToOriginal() }
+        }
+        return edited.count
+    }
+
+    private struct AssetsBox: @unchecked Sendable {
+        let assets: [PHAsset]
+        init(_ assets: [PHAsset]) { self.assets = assets }
+    }
+}
+
+/// "Delete the test videos" (`StudioDevicePhotosSeed.deleteTestAssetsNow`): a small, nearly clear
+/// button, only on a seed launch, in the app's top-right corner and over the Studio.
+struct StudioDevicePhotosDeleteButton: View {
+    var body: some View {
+        Button { StudioDevicePhotosSeed.deleteTestAssetsNow() } label: {
+            Color.white.opacity(0.04).frame(width: 24, height: 24)
+        }
+        .accessibilityIdentifier("studioDevice.deleteTestAssets")
+        .accessibilityLabel(StudioDevicePhotosSeed.Status.shared.word)
+    }
+}
+
+/// The seed's status as one invisible element, `studioDevice.seed` (its label is the status word,
+/// its value the identifiers), and the delete button. Shown on a launch with the seed argument only.
+struct StudioDevicePhotosSeedMarker: View {
+    var body: some View {
+        if StudioDevicePhotosSeed.isActive {
+            let status = StudioDevicePhotosSeed.Status.shared
+            VStack(alignment: .trailing, spacing: 0) {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityElement()
+                    .accessibilityIdentifier("studioDevice.seed")
+                    .accessibilityLabel(status.word)
+                    .accessibilityValue(status.assets)
+            }
+        }
+    }
+}
+#endif

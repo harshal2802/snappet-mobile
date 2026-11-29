@@ -46,7 +46,13 @@ final class LiveWorkoutStudioWalkthroughTests: XCTestCase {
     /// The seeded demo routine/session name (must match `StudioDemoSeed.routineName`).
     private let demoName = "Studio Demo — Full Body"
 
-    func testStudioWalkthrough() {
+    func testStudioWalkthrough() throws {
+        // `StudioDemoSeed`'s clips carry made-up Photos identifiers: on a phone the Studio reports them
+        // as "This clip can't be found" and has no preview canvas. The Studio's device path runs on
+        // videos a test puts into Photos (`StudioPhotosDeviceUITests`, prompt 319).
+        if TestStoreGuard.isRealDevice {
+            throw XCTSkip("simulator walkthrough: its seeded clips are not in this phone's Photos; StudioPhotosDeviceUITests covers the Studio on a phone")
+        }
         // 1 — Suite home (dashboard).
         snap("01-suite-home")
 

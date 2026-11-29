@@ -120,6 +120,9 @@ final class ClipBakeService: ClipBaking {
         }
         guard let newID = placeholderID else { throw BakeError.writeFailed("no asset was created") }
         TestLaunchAssets.noteCreated(newID)
+        #if DEBUG
+        StudioDevicePhotosSeed.createdByBake(newID)   // the device test's clean-up record (prompt 319); no-op otherwise
+        #endif
 
         if let old = PHAsset.fetchAssets(withLocalIdentifiers: [oldLocalIdentifier], options: nil).firstObject {
             do {
