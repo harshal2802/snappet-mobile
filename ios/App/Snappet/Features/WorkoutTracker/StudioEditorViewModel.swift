@@ -412,6 +412,39 @@ final class StudioEditorViewModel {
         timelineDurations[clip.id] ?? clip.trimEnd ?? outputDuration(of: clip)
     }
 
+    #if DEBUG
+    /// One clip of the project as the device test of prompt 319 reads it.
+    struct DebugClipSummary: Encodable {
+        var localIdentifier: String
+        var visible: Bool
+        var trimStart: Double
+        var trimEnd: Double?
+        var speed: Double
+        var filter: String
+        var sourceSeconds: Double
+        /// The session row's `isBaked`, and whether it carries a time map; `nil` = no row.
+        var rowBaked: Bool?
+        var rowHasMap: Bool?
+        var rowOffsetSec: Double?
+    }
+
+    /// Every clip of the session's project (not only this view's), with its row (prompt 319).
+    var debugClipSummaries: [DebugClipSummary] {
+        let sid = project.sessionID
+        let rows = (try? context.fetch(FetchDescriptor<SessionMedia>(predicate: #Predicate { $0.sessionID == sid }))) ?? []
+        let visibleIDs = Set(visibleSnapshotClips.map(\.id))
+        return StudioGeometry.ordered(snapshot.clips).map { clip in
+            let row = rows.first { $0.localIdentifier == clip.localIdentifier }
+            return DebugClipSummary(localIdentifier: clip.localIdentifier, visible: visibleIDs.contains(clip.id),
+                                    trimStart: clip.trimStart, trimEnd: clip.trimEnd, speed: clip.speed,
+                                    filter: String(describing: clip.filter),
+                                    sourceSeconds: sourceDuration(of: clip),
+                                    rowBaked: row?.isBaked, rowHasMap: row.map { $0.bakeTimeMap != nil },
+                                    rowOffsetSec: row?.offsetSec)
+        }
+    }
+    #endif
+
     // MARK: - Overlay render resolution (per-clip window + composed string — prompt 12)
 
     /// The on-screen window for an overlay, RESOLVED at render time. A clip-bound overlay (a per-clip

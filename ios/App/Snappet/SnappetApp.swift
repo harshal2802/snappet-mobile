@@ -224,6 +224,8 @@ struct SnappetApp: App {
         #if DEBUG
         // `-uiTestSeedStudioHRTiming` (prompt 306): a ramp heart rate and three clips, two of them baked.
         StudioHRTimingSeed.seedIfRequested(into: container.mainContext)   // no-op without its argument
+        // `-uiTestSeedStudioDevicePhotos` (prompt 319): test-owned videos in Photos, real device only.
+        StudioDevicePhotosSeed.seedIfRequested(into: container.mainContext)   // no-op without its argument
         #endif
         if seedRacketVideos {
             RacketVideoSeed.seedIfRequested(into: container.mainContext)
@@ -253,6 +255,16 @@ struct SnappetApp: App {
                                                                          prefs: TestLaunchPrefs.launchOutcome))
                 }
             }
+            #if DEBUG
+            // Prompt 319, seed launches only; in the status-bar strip, clear of the navigation bars' buttons.
+            .overlay(alignment: .topTrailing) { StudioDevicePhotosSeedMarker().ignoresSafeArea() }
+            // Its delete button, in the bottom-right corner (the status-bar strip takes no taps).
+            .overlay(alignment: .bottomTrailing) {
+                if StudioDevicePhotosSeed.isActive, !StudioDevicePhotosSeed.isCleanup {
+                    StudioDevicePhotosDeleteButton().ignoresSafeArea()
+                }
+            }
+            #endif
         }
         .modelContainer(container)
     }

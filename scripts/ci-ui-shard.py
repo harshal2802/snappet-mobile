@@ -21,7 +21,7 @@
     scripts/ci-ui-shard.py --only "<A B …>"     # `-only-testing:` lines for those classes; exits 2 if one does not exist
     scripts/ci-ui-shard.py --areas              # the area map with its classes and test counts
 
-Classes are found by reading the sources (no build needed): each `class X: XCTestCase` with at least one
+Classes are found by reading the sources (no build needed): each `class X: XCTestCase` (or a `…TestCase` base of the UI tests, prompt 319) with at least one
 `func test…`. A class is weighted by its number of tests and placed, heaviest first, on the lightest leg so far
 (ties: lowest leg, then class name), so a split is the same on every machine and a new test class lands in a leg
 without anyone editing a list.
@@ -103,7 +103,10 @@ AREAS = {
     "studio": {   # the Studio's render path; its golden frames are unit tests, these are the screens (prompt 304)
         "paths": [f"{WT}/Studio*", f"{APP}/Services/Studio*", f"{APP}/Features/Settings/StudioSelfCheck*",
                   "ios/App/SnappetTests/GoldenFrames/*"],
-        "classes": ["StudioSelfCheckUITests", "StudioHRTimingUITests", "LiveWorkoutStudioWalkthroughTests"],
+        # The two *Device* classes (prompt 319) skip themselves on the simulator and without opt-in.
+        "classes": ["StudioSelfCheckUITests", "StudioHRTimingUITests", "LiveWorkoutStudioWalkthroughTests",
+                    "StudioSelfCheckDeviceUITests", "StudioPhotosDeviceUITests", "ReelHRDeviceUITests",
+                    "StudioDeviceCleanUpUITests"],
     },
     "kilter": {
         "paths": [f"{APP}/Features/Kilter/*", f"{APP}/Services/Kilter*", "ios/App/Shared/Kilter*"],
@@ -152,7 +155,7 @@ AREAS = {
     "screenshots": {"paths": ["ios/App/fastlane/*"], "classes": ["SnappetSnapshotTests"]},
 }
 
-CLASS = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:public\s+|internal\s+)?(?:final\s+)?class\s+(\w+)\s*:\s*[^{]*\bXCTestCase\b")
+CLASS = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:public\s+|internal\s+)?(?:final\s+)?class\s+(\w+)\s*:\s*[^{]*\b\w*TestCase\b")
 TEST = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:public\s+|internal\s+)?func\s+test\w*\s*\(")
 # An async setUp / tearDown / test in a UI test class: when it fails with `continueAfterFailure = false`, the test
 # runner exits and xcodebuild restarts it at the NEXT test, so `-retry-tests-on-failure` never retries it (prompt 267).
@@ -220,11 +223,15 @@ def exported_symbols(text):
     Members of test classes and of other types are not exported (they are reached through the type). Private and
     fileprivate declarations are skipped."""
     pats, depth, in_ext = [], 0, False
+    # A test class is not shared, but a base class the test classes inherit from (one with no tests of its
+    # own, e.g. `DeviceStepTestCase`, prompt 319) is.
+    with_tests = set(Tree({"_": text}).classes())
     for line in _code_lines(text):
         m = DECL.match(line)
         if m and "private" not in m.group(1):
             kind, name = m.group(2), m.group(3)
-            if depth == 0 and kind in ("struct", "enum", "class", "protocol", "typealias") and not CLASS.match(line):
+            is_test_class = CLASS.match(line) and CLASS.match(line).group(1) in with_tests
+            if depth == 0 and kind in ("struct", "enum", "class", "protocol", "typealias") and not is_test_class:
                 pats.append(re.compile(rf"\b{name}\b"))
             elif depth == 0 and kind == "func":
                 pats.append(_call(name, line, member=False))

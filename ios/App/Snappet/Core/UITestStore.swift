@@ -17,7 +17,7 @@ enum UITestStore {
     /// Seeds that exist in DEBUG builds only (their code is not in a release build).
     private static var debugOnlyArguments: [String] {
         #if DEBUG
-        return [StudioHRTimingSeed.argument]
+        return [StudioHRTimingSeed.argument, StudioDevicePhotosSeed.argument]
         #else
         return []
         #endif

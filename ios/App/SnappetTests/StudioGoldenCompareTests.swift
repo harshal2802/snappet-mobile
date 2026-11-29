@@ -284,18 +284,24 @@ final class StudioGoldenCompareTests: XCTestCase {
     /// A fixture frame, as the golden image.
     private var scene: StudioGoldenImage { StudioGoldenPattern.frame(.portraitA, index: 10) }
 
+    /// The phone's tolerances (prompt 327). Every mistake below must fail at these too.
+    private let phoneExport = StudioSelfCheck.tolerance(for: .export, on: .device)
+    private let phonePreview = StudioSelfCheck.tolerance(for: .preview, on: .device)
+
+    /// At the simulator's two tolerances and at the phone's two.
     private func assertFailsOnBoth(_ actual: StudioGoldenImage, _ golden: StudioGoldenImage, _ what: String,
                                    file: StaticString = #filePath, line: UInt = #line) {
-        for (name, tolerance) in [("export", export), ("preview", preview)] {
+        for (name, tolerance) in [("simulator's export", export), ("simulator's preview", preview),
+                                  ("phone's export", phoneExport), ("phone's preview", phonePreview)] {
             let result = StudioGoldenCompare.compare(actual: actual, golden: golden, tolerance: tolerance)
-            XCTAssertFalse(result.passed, "\(what) passed at the simulator's \(name) tolerance: \(result.summary)",
+            XCTAssertFalse(result.passed, "\(what) passed at the \(name) tolerance: \(result.summary)",
                            file: file, line: line)
         }
     }
 
-    /// The control: a little noise on the same picture passes at both.
+    /// The control: a little noise on the same picture passes at all four.
     func testTheSamePictureWithALittleNoisePassesAtBothTolerances() {
-        for tolerance in [export, preview] {
+        for tolerance in [export, preview, phoneExport, phonePreview] {
             let result = StudioGoldenCompare.compare(actual: noisy(scene, amount: 3), golden: scene, tolerance: tolerance)
             XCTAssertTrue(result.passed, result.summary)
         }

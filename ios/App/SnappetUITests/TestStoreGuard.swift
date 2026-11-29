@@ -22,6 +22,7 @@ enum TestStoreGuard {
         "-uiTestSeedRunningWorkout",
         "-uiTestSeedRunningWorkoutOld",
         "-uiTestSeedStudioHRTiming",
+        "-uiTestSeedStudioDevicePhotos",
     ]
     /// `UITestStore.corruptStoreArgument`: the fallback-banner test's in-memory store, which carries the marker too.
     static let corruptStoreArgument = "-uiTestCorruptStore"
