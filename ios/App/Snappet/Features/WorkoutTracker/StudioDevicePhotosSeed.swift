@@ -105,6 +105,10 @@ enum StudioDevicePhotosSeed {
 
     // MARK: The record of what the test made
 
+    /// In the app's temporary folder, which iOS may empty at any time (low storage, a reinstall). If it
+    /// is gone, nothing more is deleted than before — a clean-up deletes only what the record names —
+    /// but test videos made by an interrupted run may stay in Photos (dated February 2001, and found
+    /// there by that date) until someone deletes them by hand.
     static var ownedAssetsFile: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("studio-device-owned-assets.txt")
     }

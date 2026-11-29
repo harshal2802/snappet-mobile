@@ -23,7 +23,7 @@ import XCTest
 /// which deletes every asset the seed recorded (one iOS prompt; Recently Deleted). No other asset
 /// is touched. Every action leaves a screenshot (`DeviceStepTestCase`). Opt-in, device only:
 ///
-///     TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1 xcodebuild test-without-building … \
+///     TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1 xcodebuild test-without-building -scheme SnappetDevice … \
 ///       -destination 'id=<udid>' -only-testing:SnappetUITests/StudioPhotosDeviceUITests
 final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
 
@@ -451,7 +451,10 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     private func openStudio(offset: Int) throws {
         let thumb = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == 'mediaThumb' AND label == %@", "Video at +\(offset)s")).firstMatch
-        for _ in 0 ..< 8 where !(thumb.exists && thumb.isHittable) { app.swipeUp() }
+        for _ in 0 ..< 8 where !(thumb.exists && thumb.isHittable) {
+            guard guardFront(before: "scroll to the clip") else { return }
+            app.swipeUp()
+        }
         XCTAssertTrue(thumb.waitForExistence(timeout: 5), "the clip at +\(offset)s is in the session")
         step("Tap the clip at +\(offset)s (Edit this clip)", screen: "Studio editor") {
             thumb.tap()

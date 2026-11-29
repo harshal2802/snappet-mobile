@@ -13826,3 +13826,12 @@ tapping. A screenshot is taken only while Snappet is in front, and never of the 
 (it lists the person's contacts): such a step is kept as a text note, and the report shows "screenshot
 removed". Screen recordings are deleted from the exported attachments. Device runs are made with
 Do Not Disturb on and Wi-Fi off.
+
+After review: the share sheet is detected by its view (`ActivityListView`), not by the step's name, so
+a step whose screen turned into the share sheet (an export that finished early) is not photographed
+either; swipes outside a step go through the same guard (`guardFront`); a system alert is answered
+only when its title names Snappet and speaks of videos, photos or the library (`systemAlertButton`),
+since a button label alone ("Delete", "Allow") could belong to any alert. Device runs use a scheme of
+their own, `SnappetDevice`, with `systemAttachmentLifetime = keepNever`, so XCTest takes no automatic
+screenshot or UI snapshot at a failure (they could show another app); the simulator and CI keep
+theirs on the `Snappet` scheme. The report script shows named steps only.

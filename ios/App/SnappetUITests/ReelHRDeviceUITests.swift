@@ -17,7 +17,7 @@ import XCTest
 /// (items 15, 16), reads the scorebug's readings over each placed clip from the app's record
 /// (`reelDebug.report`, `ReelHRDebug`), checks them against the ramp, exports, and checks the
 /// burned scorebugs equal the preview's. The exported files stay in the app's `tmp/reel-debug/`
-/// for the frames to be looked at on the Mac. Opt-in, device only.
+/// for the frames to be looked at on the Mac. Opt-in, device only, with the `SnappetDevice` scheme.
 final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
     override var extraArguments: [String] { ["-uiTestStudioDeviceReels"] }
     override var expectedAssetCount: Int { 5 }
@@ -37,7 +37,10 @@ final class ReelHRDeviceUITests: StudioDeviceSeedTestCase {
         // Items 14 and 18: the session's highlight reel.
         openSession(named: "Reel Efforts")
         let generate = app.buttons["generateHighlight"]
-        for _ in 0 ..< 6 where !(generate.exists && generate.isHittable) { app.swipeUp() }
+        for _ in 0 ..< 6 where !(generate.exists && generate.isHittable) {
+            guard guardFront(before: "scroll to Make a Highlight Reel") else { return }
+            app.swipeUp()
+        }
         sleep(1)   // let the scroll settle: a tap during it is lost
         step("Tap Make a Highlight Reel", screen: "Reel editor") {
             generate.tap()

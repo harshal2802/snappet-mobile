@@ -67,18 +67,16 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
     /// Taps the first of `labels` on a system (springboard) alert, if one is up. True when tapped.
     @discardableResult
     func tapPhotosButton(_ labels: [String]) -> Bool {
-        let alert = springboard.alerts.firstMatch
-        guard alert.exists else { return false }
-        let title = alert.label
-        print("STUDIO-DEVICE system alert: \(title) buttons: \(alert.buttons.allElementsBoundByIndex.map { $0.label })")
-        for label in labels where alert.buttons[label].exists {
-            step("Answer iOS \"\(title)\" — \(label)", screen: currentScreen == "Photos permission alert" ? "Studio editor" : currentScreen) {
-                alert.buttons[label].tap()
-                usleep(800_000)
-            }
-            return true
+        // Only Snappet's own Photos prompt is answered; any other alert stops the test (prompt 319).
+        guard let (button, title) = systemAlertButton(labels) else { return false }
+        let label = button.label
+        print("STUDIO-DEVICE system alert: \(title), answered \(label)")
+        step("Answer iOS \"\(title)\" — \(label)",
+             screen: currentScreen == "Photos permission alert" ? "Studio editor" : currentScreen) {
+            button.tap()
+            usleep(800_000)
         }
-        return false
+        return true
     }
 
     func answerPhotos(_ labels: [String], within seconds: TimeInterval) {
@@ -115,7 +113,8 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
             usleep(500_000)
         }
         let buttons = app.descendants(matching: .any).matching(identifier: "studioDevice.deleteTestAssets")
-        guard let button = buttons.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) else { return false }
+        guard let button = buttons.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }),
+              guardFront(before: "tap the test's delete button") else { return false }
         button.tap()
         let deadline = Date().addingTimeInterval(60)
         var result = ""
@@ -172,7 +171,10 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
         let row = app.staticTexts[name]
         step("Tap History, scroll to \"\(name)\"", screen: "Gym Tracker — History") {
             history.tap()
-            for _ in 0 ..< 15 where !(row.exists && row.isHittable) { app.swipeUp() }
+            for _ in 0 ..< 15 where !(row.exists && row.isHittable) {
+                guard guardFront(before: "scroll History") else { return }
+                app.swipeUp()
+            }
         }
         XCTAssertTrue(row.waitForExistence(timeout: 8), "\(name) is in History")
         step("Tap \"\(name)\"", screen: "Session detail") { row.tap() }

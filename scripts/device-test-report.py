@@ -14,8 +14,11 @@ Steps come from attachments named by `DeviceStepTestCase` (SnappetUITests/Device
 
     <TestClass>.<testMethod>|<NN>|<action>|<screen>
 
-Any other attachment of a test (an older test's `snap("…")`, XCTest's failure screenshot) is shown
-too, as a step without a screen name, in time order after the named steps.
+Any other image attachment of a test (an older test's `snap("…")`, XCTest's automatic failure
+screenshot) is left out: it could show anything on the phone. A step kept as text (its screenshot
+was not taken: another app or the share sheet was showing) is a card without a picture. Two runs of
+one test are two sections, never interleaved; a folder without a readable manifest.json is skipped
+with a note on stderr.
 
 Usage:
     python3 -I scripts/device-test-report.py --out <dir> [--title T] [--phone P] [--commit C]
@@ -26,6 +29,7 @@ a test covers and where its section goes. Tests without an entry come last, by n
 """
 import argparse
 import datetime
+import hashlib
 import html
 import json
 import os
@@ -48,9 +52,14 @@ def clean_name(human):
 
 
 def read_manifest(folder):
+    """The folder's manifest.json, or None (with a note on stderr) when it is missing or unreadable."""
     path = os.path.join(folder, "manifest.json")
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"skipped {folder}: no readable manifest.json ({e})", file=sys.stderr)
+        return None
 
 
 def test_key(identifier):
@@ -100,44 +109,53 @@ def convert(src, dst_dir, stem):
 
 
 def collect(folders, shots_dir):
-    tests = {}   # key → {"steps": [...], "result": ..., "messages": [...], "run": folder}
+    """Tests keyed by "<Class.method>@<run folder>", so two runs of one test are never interleaved.
+
+    Only named steps are shown: an image attachment that is not a step (an automatic failure
+    screenshot, an older test's snap) could show anything on the phone, so it is left out."""
+    tests = {}
+
+    def test(key, folder):
+        return tests.setdefault(f"{key}@{folder}", {"name": key, "run": folder, "steps": [],
+                                                    "result": None, "messages": []})
+
     for folder in folders:
+        manifest = read_manifest(folder)
+        if manifest is None:
+            continue
         results = read_results(folder)
-        for entry in read_manifest(folder):
+        for entry in manifest:
             key = test_key(entry.get("testIdentifier", "?"))
-            t = tests.setdefault(key, {"steps": [], "extra": [], "result": None, "messages": [], "run": folder})
+            t = test(key, folder)
             for a in entry.get("attachments", []):
                 file_name = a.get("exportedFileName")
                 if not file_name:
                     continue
                 human = a.get("suggestedHumanReadableName", file_name)
-                base = clean_name(re.sub(r"\.txt$", "", human))
-                m = STEP_NAME.match(base)
+                m = STEP_NAME.match(clean_name(re.sub(r"\.txt$", "", human)))
+                if not m:
+                    continue   # not a named step: never shown
                 is_image = file_name.lower().endswith((".png", ".jpg", ".jpeg", ".heic"))
-                # A step recorded as text: its screenshot was not taken (another app, the share sheet).
-                if not is_image and not (m and file_name.lower().endswith(".txt")):
+                if not is_image and not file_name.lower().endswith(".txt"):
                     continue
                 src = os.path.join(folder, file_name)
                 if not os.path.exists(src):
                     continue
-                stem = re.sub(r"[^A-Za-z0-9]+", "-", f"{key}-{len(t['steps']) + len(t['extra'])}")[:80]
+                # A short hash of where it came from keeps two shots from ever sharing a file name.
+                digest = hashlib.sha1(f"{folder}/{file_name}".encode()).hexdigest()[:8]
+                stem = re.sub(r"[^A-Za-z0-9]+", "-", key)[:60] + f"-{m.group('n')}-{digest}"
                 image = convert(src, shots_dir, stem) if is_image else None
-                record = {"image": image, "time": a.get("timestamp", 0),
-                          "failure": bool(a.get("isAssociatedWithFailure"))}
-                if m:
-                    record.update(n=int(m.group("n")), action=m.group("action"), screen=m.group("screen"))
-                    t["steps"].append(record)
-                else:
-                    record.update(n=None, action=base, screen="")
-                    t["extra"].append(record)
+                t["steps"].append({"image": image, "time": a.get("timestamp", 0),
+                                   "failure": bool(a.get("isAssociatedWithFailure")),
+                                   "n": int(m.group("n")), "action": m.group("action"),
+                                   "screen": m.group("screen")})
         for key, (result, messages) in results.items():
-            t = tests.setdefault(key, {"steps": [], "extra": [], "result": None, "messages": [], "run": folder})
+            t = test(key, folder)
             t["result"], t["messages"] = result, messages
     for t in tests.values():
         t["steps"].sort(key=lambda s: (s["n"], s["time"]))
-        t["extra"].sort(key=lambda s: s["time"])
         if t["result"] is None:
-            ends = [s for s in t["steps"] if s["action"].startswith("End:")]
+            ends = [s for s in t["steps"] if s["action"].startswith("End")]
             t["result"] = "Failed" if any("FAILED" in s["action"] for s in ends) else ("Passed" if ends else "?")
     return tests
 
@@ -240,7 +258,7 @@ def strip(steps):
         bad = s["failure"] or "FAILED" in s["action"]
         if i > 0:
             parts.append(f'<div class="arrow{" bad" if bad else ""}">{html.escape(s["action"])}</div>')
-        num = "" if s["n"] is None else f'{s["n"]:02d}'
+        num = f'{s["n"]:02d}'
         screen = s["screen"] or s["action"]
         note = f'<div class="fail" style="font-size:11px">{html.escape(s["action"])}</div>' if bad else ""
         picture = (f'<img loading="lazy" src="shots/{html.escape(s["image"])}" alt="Step {num}: {html.escape(screen)}">'
@@ -268,35 +286,45 @@ def main(argv):
         with open(a.items, encoding="utf-8") as f:
             items = json.load(f)
 
-    def meta(key):
-        return items.get(key) or items.get(key.split(".")[0]) or {}
+    def meta(k):
+        name = tests[k]["name"]
+        return items.get(name) or items.get(name.split(".")[0]) or {}
 
-    order = sorted(tests, key=lambda k: (meta(k).get("order", 999), k))
-    order = [k for k in order if tests[k]["steps"] or tests[k]["extra"] or tests[k]["result"] not in (None, "Skipped")]
+    names = [t["name"] for t in tests.values()]
+
+    def label(k):
+        t = tests[k]
+        if names.count(t["name"]) > 1:   # the same test in more than one run: say which
+            return f'{t["name"]} — run {os.path.basename(os.path.dirname(t["run"].rstrip("/"))) or t["run"]}'
+        return t["name"]
+
+    def anchor(k):
+        return re.sub(r"[^A-Za-z0-9]+", "-", k).strip("-")
+
+    order = sorted(tests, key=lambda k: (meta(k).get("order", 999), tests[k]["name"], tests[k]["run"]))
+    order = [k for k in order if tests[k]["steps"] or tests[k]["result"] not in (None, "Skipped")]
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     body = [f"<h1>{html.escape(a.title)}</h1>",
             f'<div class="muted">{now} · {html.escape(a.phone)} · build {html.escape(a.commit)}</div>',
             "<table><tr><th>Test</th><th>Phone-list items</th><th>Result</th><th>Steps</th></tr>"]
     for k in order:
         t = tests[k]
-        body.append(f'<tr><td><a href="#{html.escape(k)}">{html.escape(k)}</a></td><td>{html.escape(str(meta(k).get("items", "")))}</td>'
+        body.append(f'<tr><td><a href="#{anchor(k)}">{html.escape(label(k))}</a></td><td>{html.escape(str(meta(k).get("items", "")))}</td>'
                     f'<td class="{result_class(t["result"])}">{html.escape(t["result"] or "?")}</td>'
-                    f'<td>{len(t["steps"]) + len(t["extra"])}</td></tr>')
+                    f'<td>{len(t["steps"])}</td></tr>')
     body.append("</table>")
     for k in order:
         t = tests[k]
-        steps = t["steps"] + t["extra"]
-        body.append(f'<section id="{html.escape(k)}"><div class="head"><h2>{html.escape(k)}</h2>'
+        body.append(f'<section id="{anchor(k)}"><div class="head"><h2>{html.escape(label(k))}</h2>'
                     f'<span class="muted">items {html.escape(str(meta(k).get("items", "—")))}</span>'
                     f'<span class="{result_class(t["result"])}">{html.escape(t["result"] or "?")}</span></div>')
         if meta(k).get("note"):
             body.append(f'<p class="muted">{html.escape(meta(k)["note"])}</p>')
-        for m in t["messages"]:
-            body.append(f'<div class="msg">{html.escape(m)}</div>')
+        for msg in t["messages"]:
+            body.append(f'<div class="msg">{html.escape(msg)}</div>')
         if t["steps"]:
             body.append(diagram(t["steps"]))
-        if steps:
-            body.append(strip(steps))
+            body.append(strip(t["steps"]))
         else:
             body.append('<p class="muted">No screenshots: this test has no step recording.</p>')
         body.append("</section>")

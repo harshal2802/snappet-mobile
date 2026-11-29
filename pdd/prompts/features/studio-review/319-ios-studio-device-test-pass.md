@@ -36,8 +36,14 @@ and settings. That is prompt 320; this prompt is built on it and runs only on a 
   access it stops with a message.
 - Clean-up: at the end the test taps the seed's delete button in the same launch (owned assets only,
   one iOS prompt, Recently Deleted). If the run ended before that, the launch
-  `-uiTestStudioDeviceCleanup` deletes the recorded assets whose creation date is in the seed's
-  2001 window, and names any other it leaves.
+  `-uiTestStudioDeviceCleanup` (`StudioDeviceCleanUpUITests`) deletes the recorded assets whose
+  creation date is in the seed's 2001 window or within the last day, and names any other it leaves.
+  The last-day rule is for the new video a "Replace original" makes: it carries the day it was made,
+  not the seed's date (the pass of 2026-11-28 left one, and the clean-up test deleted it). Run the
+  clean-up within a day of an interrupted run; after that such a video is named, not deleted.
+- The record of what the test made is in the app's temporary folder, which iOS may empty. If it is
+  gone nothing more is deleted than before, but an interrupted run's test videos may stay in Photos
+  (dated February 2001) until deleted by hand.
 - A debug "Revert to Original" button over the Studio does what Photos' own Revert does
   (`revertAssetContentToOriginal`) to a test-owned asset that was saved to.
 
@@ -65,6 +71,14 @@ The reel sessions (`-uiTestStudioDeviceReels`), one day apart:
 `step("…", screen: "…")`, which waits for the next expected element and attaches a screenshot named
 `Class.method|NN|action|screen`; one at launch and one at the end ("End — passed" or
 "End — FAILED — <reason>", taken at the first failure). Screens are named by what the user sees.
+
+On the person's phone it also: waits out a notification banner and stops the test if Snappet is not
+in front, before every step and every swipe outside one (`guardFront`); takes no screenshot while
+another app or the system share sheet (`ActivityListView`, it lists the person's contacts) is
+showing, whatever the step is called, and keeps that step as text; answers a system alert only when
+its title is Snappet's Photos prompt (`systemAlertButton`), and stops on any other. Device runs use
+the `SnappetDevice` scheme, whose automatic screenshots and UI snapshots are off
+(`systemAttachmentLifetime = keepNever`), and the run script deletes screen recordings.
 
 `scripts/device-test-report.py` (Python standard library) reads `xcresulttool export attachments`
 folders and writes one folder with `index.html` and the screenshots: a summary with each test's

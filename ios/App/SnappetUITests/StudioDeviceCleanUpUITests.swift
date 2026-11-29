@@ -3,7 +3,8 @@ import XCTest
 /// Prompt 319: deletes test videos a device run left in Photos (a run that was stopped before its own
 /// clean-up). Launches with `-uiTestSeedStudioDevicePhotos -uiTestStudioDeviceCleanup`: the app seeds
 /// nothing and deletes the assets in its record (`tmp/studio-device-owned-assets.txt`) that carry the
-/// seed's 2001 date, then names any other it left. Answers iOS's one Delete prompt. Opt-in, device only.
+/// seed's 2001 date (or made in the last day), then names any other it left. Answers iOS's one Delete
+/// prompt. Opt-in, device only, with the `SnappetDevice` scheme.
 final class StudioDeviceCleanUpUITests: DeviceStepTestCase {
 
     func testDeleteLeftoverTestVideos() throws {
@@ -18,15 +19,13 @@ final class StudioDeviceCleanUpUITests: DeviceStepTestCase {
         app.launchOnTestStore()
         stepApp = app   // every step checks Snappet is in front before it acts (prompt 319)
         launched(screen: "Home")
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let marker = app.descendants(matching: .any).matching(identifier: "studioDevice.seed")
         var result = ""
         let deadline = Date().addingTimeInterval(90)
         while Date() < deadline {
-            let alert = springboard.alerts.firstMatch
-            if alert.exists, alert.buttons["Delete"].exists {
-                let title = alert.label
-                step("Answer iOS \"\(title)\" — Delete", screen: "Home") { alert.buttons["Delete"].tap() }
+            // Only Snappet's own Photos prompt is answered (prompt 319).
+            if let (delete, title) = systemAlertButton(["Delete"]) {
+                step("Answer iOS \"\(title)\" — Delete", screen: "Home") { delete.tap() }
             }
             let element = marker.firstMatch
             result = element.exists ? element.label : ""

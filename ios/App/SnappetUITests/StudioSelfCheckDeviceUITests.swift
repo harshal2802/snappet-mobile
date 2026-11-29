@@ -10,7 +10,7 @@ import XCTest
 /// written to Photos. Every action leaves a screenshot (`DeviceStepTestCase`). Opt-in, device only
 /// (a run takes several minutes):
 ///
-///     TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1 xcodebuild test-without-building … \
+///     TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1 xcodebuild test-without-building -scheme SnappetDevice … \
 ///       -destination 'id=<udid>' -only-testing:SnappetUITests/StudioSelfCheckDeviceUITests
 final class StudioSelfCheckDeviceUITests: DeviceStepTestCase {
     var app: XCUIApplication!
@@ -52,7 +52,10 @@ final class StudioSelfCheckDeviceUITests: DeviceStepTestCase {
         XCTAssertEqual(app.switches["studioSelfCheck.timedToggle"].value as? String, "1", "the timed export is on")
         for index in 1 ... 2 {
             // Back to the top (stops as soon as Run is on screen: a swipe down at the top closes Settings).
-            for _ in 0 ..< 12 where !(run.exists && run.isHittable) { app.swipeDown(velocity: .slow) }
+            for _ in 0 ..< 12 where !(run.exists && run.isHittable) {
+                guard guardFront(before: "scroll to Run the check") else { return }
+                app.swipeDown(velocity: .slow)
+            }
             step("Tap \"Run the check\" (run \(index), with the 20 s export)", screen: "Studio render check — running") {
                 run.tap()
                 let started = expectation(for: NSPredicate(format: "value == 'running'"), evaluatedWith: status)

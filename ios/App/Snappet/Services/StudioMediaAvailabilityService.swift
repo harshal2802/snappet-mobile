@@ -48,7 +48,9 @@ struct StudioMediaAvailabilityService: StudioMediaAvailabilityChecking {
         #if DEBUG
         // The heart-rate timing seed's generated video is not in Photos; the composer opens it
         // (`StudioHRTimingSeed.asset`), so on a phone it is on this phone too (prompt 319).
-        for id in ids where id.hasPrefix(StudioHRTimingSeed.scheme) { result[id] = .available }
+        if StudioHRTimingSeed.isActive {
+            for id in ids where id.hasPrefix(StudioHRTimingSeed.scheme) { result[id] = .available }
+        }
         #endif
         let probes = found.map { (id: $0.key, asset: AssetBox($0.value)) }
         await withTaskGroup(of: (String, StudioAssetStatus).self) { group in
