@@ -101,7 +101,8 @@ same clips, because the scene score is now known every 6–7 s, not every second
     the time limit, whichever is first. A frame or an asset that never comes back cannot hold the
     reel. Cancelling the caller cancels the reading;
   - is `@concurrent` (off the main actor);
-  - never downloads from iCloud;
+  - never downloads from iCloud. Each clip's version comes from one `PHAsset` fetch for the whole
+    reel, and the video is requested from Photos only for a clip that has a frame the cache lacks;
   - logs one line per reel (`SceneScorer` category: frames planned, decoded, from the cache, time,
     whether the limit was hit) and an `os_signpost` interval `sceneScores`.
 - **`AppModel.sceneSelector(for:)`** uses `visualScore(for:)`. The tuning gate is unchanged: no
@@ -139,3 +140,12 @@ launch):
    `TEST_RUNNER_SNAPPET_MEASURE_SCENE=1`, optional `TEST_RUNNER_SNAPPET_REAL_FEEDBACK_LOG=<local copy>`).
 2. Full `SnappetTests`; the reel and feed UI classes (`Feed*UITests`, `Clips*UITests`,
    `ReelHR*` simulator tests, `ActivityProgressUITests`); a device compile.
+
+Results (2026-11-28/29, own simulator, a loaded Mac):
+- `SnappetTests`: 3833 tests, 0 failures, 14 skipped.
+- `ActivityProgressUITests`, `ClipsFeedUITests`, `ClipsPostUITests`, `FeedHRCardUITests`,
+  `FeedMediaCarouselUITests`, `FeedViewUITests`, `FeedWallUITests`, `RecapClipExportUITests`,
+  `ReelHRDeviceUITests` (skips off a phone): 31 tests, 1 skipped. One failure,
+  `testSessionDetailOpensPastClipsAndViewer`: a 6 s wait for the Apps tab's Gym Tracker card, before
+  any reel code runs. It passed on rerun (50 s).
+- The Scene* classes ran again after the last change: all pass. Device compile (`generic/platform=iOS`, fresh folder): BUILD SUCCEEDED.
