@@ -38,7 +38,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
 
         // 1. An edit on the sibling clip that the other clip's save must not touch.
         try openStudio(offset: 120)
-        trimStart(points: 150)
+        try trimStart(by: 3)
         let siblingTrim = try XCTUnwrap(visibleClip()).trimStart
         XCTAssertEqual(siblingTrim, 3, accuracy: 0.6, "the sibling's start trim")
         print("STUDIO-DEVICE sibling trimStart \(siblingTrim)")
@@ -46,7 +46,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
 
         // 2. Save to original after a ~10 s start trim.
         try openStudio(offset: 60)
-        trimStart(points: 200); trimStart(points: 200); trimStart(points: 100)
+        try trimStart(by: 10)
         let trim = try XCTUnwrap(visibleClip()).trimStart
         XCTAssertEqual(trim, 10, accuracy: 1, "about 10 s trimmed off the start")
         try saveToOriginal()
@@ -98,19 +98,24 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         // 3. "Revert to Original", then save again.
         let revert = any("studioDebug.revertInPhotos")
         XCTAssertTrue(revert.waitForExistence(timeout: 5))
-        step("Tap the debug \"Revert to Original\" (Photos' own revert, test asset only)", screen: "Photos permission alert") {
+        step("Tap the debug \"Revert to Original\" (Photos' own revert, test asset only)", screen: "Studio editor") {
             revert.tap()
-            _ = springboard.alerts.firstMatch.waitForExistence(timeout: 15)
+            _ = springboard.alerts.firstMatch.waitForExistence(timeout: 3)
         }
-        answerPhotos(["Modify", "Revert", "Allow"], within: 30)
-        waitForLabel(revert, prefix: "reverted", timeout: 30)
+        // iOS may or may not ask (it did not on the phone for an asset this app made): answer it if it
+        // does, and wait for the revert's own status either way.
+        let revertDeadline = Date().addingTimeInterval(45)
+        while Date() < revertDeadline, !(revert.label.hasPrefix("reverted") || revert.label.hasPrefix("failed")) {
+            tapPhotosButton(["Modify", "Revert", "Allow"])
+            usleep(500_000)
+        }
         XCTAssertEqual(revert.label, "reverted 1", "Photos reverted the test's asset")
         sleep(2)   // the return check (didBecomeActive after the system prompt), if it runs
         save = try XCTUnwrap(visibleClip())
         print("STUDIO-DEVICE after revert, before saving: \(save), total \(debug("total"))")
         observed("Wait: reverted; clip now \(save), total \(debug("total")) s", screen: "Studio editor")
         let restoredOnReturn = save.rowBaked == false
-        trimStart(points: 250)
+        try trimStart(by: 5)
         let trim2 = try XCTUnwrap(visibleClip()).trimStart
         openExportMenu()
         step("Tap \"Save to original\" (after the revert)", screen: "Studio editor — checking") {
@@ -152,11 +157,17 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
             save = try XCTUnwrap(visibleClip())
             print("STUDIO-DEVICE after the stop message: \(save), total \(debug("total"))")
             XCTAssertNotEqual(save.rowBaked, true, "the stop message clears the baked flag")
-            XCTAssertEqual(try XCTUnwrap(Double(debug("total"))), 40, accuracy: 0.3, "the clip has its full length")
+            // The source is the full recording again. (The start trim made on the baked video just before
+            // the save is kept on the restored clip; recorded, not asserted.)
+            XCTAssertEqual(save.sourceSeconds, 40, accuracy: 0.3, "the clip's video has its full length again")
             // The second save works.
-            trimStart(points: 250)
+            try trimStart(by: 5)
             let trim3 = try XCTUnwrap(visibleClip()).trimStart
+            // With the tile on, the save would burn it and the live tile would stand down over the baked
+            // clip (prompt 295): switch it off for the save, on again after, and read the map.
+            setHeartRateTile(on: false)
             try saveToOriginal()
+            setHeartRateTile(on: true)
             try assertTileStarts(atCapture: 60 + trim3)
         } else {
             XCTAssertTrue(saved, "the save on the restored clip goes ahead")
@@ -166,7 +177,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
 
         // 4. Replace original.
         try openStudio(offset: 200)
-        trimStart(points: 100)
+        try trimStart(by: 2)
         let replaceTrim = try XCTUnwrap(visibleClip()).trimStart
         openExportMenu()
         let confirm = app.alerts["Replace the original video?"]
@@ -326,6 +337,19 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     }
 
     /// Drag the selected clip's leading trim handle to the right.
+    /// Trim about `seconds` off the start of the selected clip: drag the handle (50 points a second at
+    /// the default zoom), read the trim back, and drag again for what is missing — a synthesized drag on
+    /// the phone is sometimes not taken. Ends within half a second of the target.
+    private func trimStart(by seconds: Double) throws {
+        let target = try XCTUnwrap(visibleClip()).trimStart + seconds
+        for _ in 0 ..< 6 {
+            let now = try XCTUnwrap(visibleClip()).trimStart
+            let missing = target - now
+            if abs(missing) < 0.5 { return }
+            trimStart(points: CGFloat(min(200, max(-200, missing * 50))))
+        }
+    }
+
     private func trimStart(points: CGFloat) {
         // Every element of the timeline carries the timeline's identifier (the outer one wins), and the
         // two trim handles are images labelled like their clip: the leading one is the left-most.
@@ -365,7 +389,9 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         usleep(400_000)
     }
 
-    private func addHeartRateTile() {
+    private func addHeartRateTile() { setHeartRateTile(on: true) }
+
+    private func setHeartRateTile(on: Bool) {
         let bar = app.scrollViews["studioActionBar"]
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         let tool = app.buttons["studioHRTool"]
@@ -374,12 +400,13 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         }
         let enable = app.switches["hrTileEnable"]
         step("Tap the HR tool", screen: "Heart-rate tile sheet", until: enable, timeout: 5) { tool.tap() }
-        if enable.value as? String == "0" {
-            step("Switch the heart-rate tile on", screen: "Heart-rate tile sheet") {
+        let want = on ? "1" : "0"
+        if enable.value as? String != want {
+            step("Switch the heart-rate tile \(on ? "on" : "off")", screen: "Heart-rate tile sheet") {
                 enable.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
             }
         }
-        XCTAssertEqual(enable.value as? String, "1")
+        XCTAssertEqual(enable.value as? String, want)
         let title = app.staticTexts["Heart-rate tile"]
         step("Close the sheet", screen: "Studio editor") {
             if title.exists {
