@@ -180,25 +180,44 @@ final class SceneScorer: @unchecked Sendable {
     /// Resolve each clip, then decode the frames the cache lacks in `SceneSampling.readingOrder` (every
     /// clip's middle frame first), one generator per clip. Each frame goes into the cache as it is read.
     private func readFrames(videos: [MediaItem], plan: [[Double]], progress: Progress) async {
+        // Each clip's version first (one Photos fetch for all), so a cached clip needs no video at all.
         var sources: [Int: Source] = [:]
-        for (i, item) in videos.enumerated() {
-            if Task.isCancelled { return }
-            guard let source = await resolve(item.id) else { continue }
-            sources[i] = source
-            let key = SceneSampling.cacheKey(id: item.id, modified: source.version)
-            progress.lock.withLock { progress.keys[i] = key }
+        var phAssets: [Int: PHAsset] = [:]
+        if assetSource == nil {
+            let fetched = PHAsset.fetchAssets(withLocalIdentifiers: videos.map(\.id), options: nil)
+            var byID: [String: PHAsset] = [:]
+            fetched.enumerateObjects { asset, _, _ in byID[asset.localIdentifier] = asset }
+            for (i, item) in videos.enumerated() {
+                guard let asset = byID[item.id] else { continue }
+                phAssets[i] = asset
+                let key = SceneSampling.cacheKey(id: item.id, modified: asset.modificationDate ?? asset.creationDate)
+                progress.lock.withLock { progress.keys[i] = key }
+            }
+        } else if let assetSource {
+            for (i, item) in videos.enumerated() {
+                if Task.isCancelled { return }
+                guard let source = await assetSource(item.id) else { continue }
+                sources[i] = source
+                let key = SceneSampling.cacheKey(id: item.id, modified: source.version)
+                progress.lock.withLock { progress.keys[i] = key }
+            }
         }
         let keys = progress.lock.withLock { progress.keys }
         var generators: [Int: AVAssetImageGenerator] = [:]
+        var unavailable: Set<Int> = []
         let clock = ContinuousClock()
         for (clip, time) in SceneSampling.readingOrder(plan) {
             if Task.isCancelled { return }
-            guard let source = sources[clip], let key = keys[clip] else { continue }
+            guard let key = keys[clip], !unavailable.contains(clip) else { continue }
             let tk = SceneSampling.timeKey(time)
             if lock.withLock({ cache[key]?[tk] != nil }) {
                 progress.lock.withLock { progress.stats.framesFromCache += 1 }
                 continue
             }
+            if sources[clip] == nil, let phAsset = phAssets[clip] {
+                sources[clip] = await Self.photosVideo(phAsset)
+            }
+            guard let source = sources[clip] else { unavailable.insert(clip); continue }
             let gen = generators[clip] ?? Self.generator(for: source.asset)
             generators[clip] = gen
             let t0 = clock.now
@@ -338,10 +357,9 @@ final class SceneScorer: @unchecked Sendable {
         return min(1, max(0, largest))
     }
 
-    private func resolve(_ id: String) async -> Source? {
-        if let assetSource { return await assetSource(id) }
-        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil)
-        guard let phAsset = assets.firstObject else { return nil }
+    /// The video of a Photos asset, only when it is on the phone. Requested only for a clip with a frame
+    /// the cache lacks.
+    private static func photosVideo(_ phAsset: PHAsset) async -> Source? {
         let version = phAsset.modificationDate ?? phAsset.creationDate
         let boxed: AssetBox = await withCheckedContinuation { cont in
             let opts = PHVideoRequestOptions()
