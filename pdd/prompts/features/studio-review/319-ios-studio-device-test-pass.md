@@ -177,3 +177,31 @@ same hash); the settings restore ran after every class; every test video was del
 - How real footage looks after an export, and scroll feel.
 - Feed Animate with and without heart rate (item 17), and the no-band day in a weekly/month reel
   (item 15), which the reel did not pick on its own.
+
+## Fourth pass (2026-12-02, studio-v2 `0693ea27`, prompt 310 on the phone)
+
+Added for it:
+- `StudioPhotosDeviceUITests.testSaveToOriginalWithATextOverlay` (310, owed on device 7). It takes three
+  pictures of the paused preview at 0 s: before the text, with the live text, and after "Save to
+  original". The text then stands down and is in the video's pixels. In the text's box, the baked
+  picture must match the live one and differ from the one without text. The canvas sits inside the
+  preview, whose identifier replaces the chip's, so the text is found by its label and value.
+- The scrub check now asserts the ruler drag (fixed by 324) instead of recording it as a finding.
+- The `SnappetDeviceUnit` scheme runs a UNIT test on the phone (310's playing-player check). The
+  hosted unit test's host is the app itself, so the scheme launches it with `-uiTestFreshStore` (a
+  test launch). `DeviceUnitHostTests` proves that the host got the argument (it is skipped under the
+  other schemes). On the simulator this was proved before the phone run. The device UI class run
+  next puts the settings back.
+- `testAPlayingPlayerShowsAnOverlayEditWithinAFewFrames` prints the player's state when it does not
+  play.
+
+Results on MrRobot: the render check passed 15, failed 0, measured 3, skipped 3, in both runs. Text,
+stickers and climb tags each had 0 frames over the device limits. The timed export ran 4.65–5.30 s
+(it was 3.47 s in pass 3). The playing player showed the edit 201 ms after it was made (a first run
+did not play: 0.054 s in 0.5 s, and that did not repeat). The text bake measured 15.25 for the live
+text against the clip without text, 1.60 for baked against live, and 15.49 for baked against no text.
+The timeline touch tests passed 3/3. In the recaptured overlay reference, the HR frames are
+byte-identical. The text, sticker and climb-tag frames have the same elements in the same colours,
+but the base video is 4–11 levels lighter. The goldens drawn by the compositor show the same base
+with and without overlays, so the darker base belongs to the Core Animation tool's export. The real
+store and settings were byte-identical before and after.

@@ -14223,3 +14223,19 @@ From the review of #512:
   project are not drawn again every frame. A feed's set is released when it goes.
 - **Two quick drags**: the second takes over the first's pending hand-over, ending it at the same
   rendered frame. An overlay removed mid-gesture stops being live and canvas-drawn.
+
+## 2026-12-02 — A unit test on the person's phone runs on the test store (prompt 319, fourth pass)
+
+- **A hosted unit test on a device runs inside the real app**, so its host would open the person's
+  store, backup and Health. The `SnappetDeviceUnit` scheme passes `-uiTestFreshStore` to the test
+  host. That makes it a test launch (prompt 320): the in-memory store, nothing outside it, and
+  settings saved before anything touches them. The device UI class run next restores the settings.
+  The alternative was to treat every XCTest host as a test launch in the app. It was rejected
+  because it changes what the simulator's unit tests run against.
+- **`DeviceUnitHostTests` proves it**: it asserts `UITestStore.onTestLaunch` and is run first in
+  every device unit run. The argument reaching the host was first proved on the simulator. It is
+  skipped under the other schemes (`SNAPPET_DEVICE_UNIT`).
+- **"Save to original" with a text is checked in screenshots of the paused preview**. The check
+  compares the text's box before the text, with the live text, and after the bake. After the bake
+  the text stands down and must come from the pixels. No new read-out was needed: the chip's
+  absence shows the stand-down.
