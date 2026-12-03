@@ -1,6 +1,7 @@
 import XCTest
 import AVFoundation
 import SwiftData
+import UIKit
 @testable import Snappet
 
 /// Text, stickers and climb tags drawn by the Studio compositor (prompt 310): the pictures
@@ -421,6 +422,10 @@ final class StudioOverlayCompositorTests: StudioFixtureTestCase {
         try await Task.sleep(for: .milliseconds(500))
         let moving = p.item.currentTime().seconds - from
         guard moving > 0.1 else {
+            print("StudioOverlayCompositorTests: not playing — status \(p.player.timeControlStatus.rawValue), "
+                  + "waiting for \(p.player.reasonForWaitingToPlay?.rawValue ?? "nothing"), rate \(p.player.rate), "
+                  + "at \(p.item.currentTime().seconds) s of \(p.item.duration.seconds) s, "
+                  + "likely to keep up \(p.item.isPlaybackLikelyToKeepUp), app state \(UIApplication.shared.applicationState.rawValue)")
             p.player.pause()
             #if targetEnvironment(simulator)
             throw XCTSkip("simulator only: the test host's player clock does not run (\(moving) s in 0.5 s)")

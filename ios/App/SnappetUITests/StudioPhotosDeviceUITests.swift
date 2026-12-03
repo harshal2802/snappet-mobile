@@ -19,7 +19,9 @@ import XCTest
 /// 4. "Replace original" on `replace` (answers iOS's delete prompt): reopened, the clip is still
 ///    baked and points at the new asset;
 /// 5. starts an export at 4K and cancels it: the editor is unlocked;
-/// 6. drags from the clip strip and from the ruler: the playhead moves and settles.
+/// 6. drags from the clip strip and from the ruler: the playhead moves and settles;
+/// 7. (prompt 310) adds a text, "Save to original": the baked video shows the text where the live
+///    text was (`testSaveToOriginalWithATextOverlay`).
 ///
 /// At the end (also after a failure) the app is launched with `-uiTestStudioDeviceCleanup`,
 /// which deletes every asset the seed recorded (one iOS prompt; Recently Deleted). No other asset
@@ -280,18 +282,100 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
             let settled = try XCTUnwrap(Double(debug("playhead")))
             print(String(format: "STUDIO-DEVICE scrub from the %@: %.3f → %.3f (settled %.3f)", name, start, moved, settled))
             XCTAssertEqual(settled, moved, accuracy: 0.001, "the playhead settles after a drag from the \(name)")
-            if name == "ruler" {
-                // Found on the phone (prompt 319; seen on the simulator in 306): a drag that starts in the
-                // ruler does not scrub. Recorded, not asserted, until it is fixed.
-                let line = String(format: "Finding — a drag from the ruler moved the playhead %.3f s (a working scrub moves it 3 s)",
-                                  moved - start)
-                print("STUDIO-DEVICE \(line)")
-                observed(line, screen: "Studio editor")
-            } else {
-                XCTAssertEqual(moved - start, 3, accuracy: 0.6, "a 150-point drag from the \(name) moves the playhead 3 s")
-            }
+            // The ruler scrubs since prompt 324 (the phone's first pass found it did not).
+            XCTAssertEqual(moved - start, 3, accuracy: 0.6, "a 150-point drag from the \(name) moves the playhead 3 s")
         }
         closeStudio()
+    }
+
+    /// Prompt 310, owed on device 7: "Save to original" with a text overlay — the baked clip shows the
+    /// text as the preview did. Three pictures of the paused preview at 0 s, the same frame of the video:
+    /// before the text, with the live text (drawn by the compositor), and after the save (the text
+    /// stands down from the project and is in the video's pixels). In the text's box the last two match
+    /// and differ from the first.
+    func testSaveToOriginalWithATextOverlay() throws {
+        openSession(named: sessionName)
+        try openStudio(offset: 60)
+        seekToStart()
+        let preview = any("studioPreview")
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        sleep(1)
+        let plain = XCUIScreen.main.screenshot()
+
+        let addText = app.buttons["studioAddText"]
+        let bar = app.scrollViews["studioActionBar"]
+        for _ in 0 ..< 3 where !addText.isHittable {
+            guard guardFront(before: "swipe the action bar") else { return }
+            bar.swipeLeft()
+        }
+        let alert = app.alerts["Add text"]
+        step("Tap Text", screen: "Add text alert", until: alert) { addText.tap() }
+        step("Type \"SNAPPET 310\" and tap Add", screen: "Studio editor") {
+            alert.textFields.firstMatch.tap()
+            alert.textFields.firstMatch.typeText("SNAPPET 310")
+            alert.buttons["Add"].tap()
+        }
+        // The canvas sits inside the preview, whose identifier replaces the chip's own: find the
+        // text by its accessibility label and value.
+        let chip = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Text overlay' AND value == 'SNAPPET 310'")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the text is on the canvas")
+        // Deselect (an empty spot of the canvas), so no selection ring is in the picture.
+        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
+            preview.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.08)).tap()
+            usleep(800_000)
+        }
+        XCTAssertFalse(chip.isSelected, "the text is not selected")
+        XCTAssertEqual(try XCTUnwrap(Double(debug("playhead"))), 0, accuracy: 0.001, "still at the start")
+        let box = chip.frame.insetBy(dx: -6, dy: -6)
+        let live = XCUIScreen.main.screenshot()
+        observed("Read: the live text's box \(Int(box.minX)),\(Int(box.minY)) \(Int(box.width))×\(Int(box.height)) pt",
+                 screen: "Studio editor")
+
+        try saveToOriginal()
+        let saved = try XCTUnwrap(visibleClip())
+        XCTAssertEqual(saved.rowBaked, true, "the clip is baked")
+        seekToStart()
+        XCTAssertFalse(chip.exists, "the text stands down: it is in the baked video's pixels")
+        sleep(1)
+        let baked = XCUIScreen.main.screenshot()
+
+        let textShows = try Self.meanDifference(plain, live, in: box)
+        let bakedVsLive = try Self.meanDifference(live, baked, in: box)
+        let bakedVsPlain = try Self.meanDifference(plain, baked, in: box)
+        let line = String(format: "text box mean |Δ| (0–255): live vs no text %.2f; baked vs live %.2f; baked vs no text %.2f",
+                          textShows, bakedVsLive, bakedVsPlain)
+        print("STUDIO-DEVICE text bake: \(line)")
+        observed("Read: \(line)", screen: "Studio editor")
+        XCTAssertGreaterThan(textShows, 4, "the live text changes its box")
+        XCTAssertGreaterThan(bakedVsPlain, 4, "the baked video has the text")
+        XCTAssertLessThan(bakedVsLive, textShows / 3, "the baked text is where and as the live text was")
+        closeStudio()
+    }
+
+    /// Mean absolute difference per channel (0–255) of two screenshots inside `rect` (points).
+    private static func meanDifference(_ a: XCUIScreenshot, _ b: XCUIScreenshot, in rect: CGRect) throws -> Double {
+        let pa = try pixels(a, in: rect), pb = try pixels(b, in: rect)
+        XCTAssertEqual(pa.count, pb.count)
+        var sum = 0.0
+        for i in 0 ..< min(pa.count, pb.count) where i % 4 != 3 { sum += abs(Double(pa[i]) - Double(pb[i])) }
+        return sum / Double(max(1, min(pa.count, pb.count) / 4 * 3))
+    }
+
+    private static func pixels(_ shot: XCUIScreenshot, in rect: CGRect) throws -> [UInt8] {
+        let image = shot.image
+        let cg = try XCTUnwrap(image.cgImage)
+        let s = image.scale
+        let crop = CGRect(x: rect.minX * s, y: rect.minY * s, width: rect.width * s, height: rect.height * s)
+            .integral.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        let part = try XCTUnwrap(cg.cropping(to: crop))
+        let w = part.width, h = part.height
+        var out = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = try XCTUnwrap(CGContext(data: &out, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(part, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return out
     }
 
     // MARK: Steps

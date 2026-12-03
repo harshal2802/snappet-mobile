@@ -3,7 +3,9 @@ import XCTest
 
 /// The compositor's text, stickers and climb tags against the phone's overlay reference
 /// (prompt 310). The reference (`GoldenFrames/OverlayReference`, prompts 307 / 319) is what the
-/// Core Animation tool drew on an iPhone 13 Pro Max; the same scenes are rendered here through
+/// compositor drew on an iPhone 13 Pro Max (captured in prompt 319's fourth pass; the earlier
+/// reference was the Core Animation tool's, and the compositor matched it element by element
+/// before it was replaced); the same scenes are rendered here through
 /// the compositor on the simulator, on the export and on the preview, and compared **element by
 /// element** with `StudioOverlayElementCompare` (present or not, centre, size, turn, colour). The
 /// heart-rate scenes are prompt 311's.

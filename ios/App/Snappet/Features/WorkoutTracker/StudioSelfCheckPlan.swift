@@ -168,8 +168,9 @@ enum StudioSelfCheck {
     /// What a scene's frames add up to. A render error fails the scene. A scene with no frames
     /// did not check anything, so it fails too. Otherwise every frame on every path must pass.
     ///
-    /// `gated: false` (prompt 310: text, stickers and climb tags on a phone, until a phone run sets
-    /// their limits): a scene that rendered every frame is `measured`, with how many frames are
+    /// `gated: false` (a scene whose phone limits are not set yet, `StudioGoldenScene.gatedOnDevice`;
+    /// none today: text, stickers and climb tags, measured this way until prompt 319's fourth pass,
+    /// are gated now): a scene that rendered every frame is `measured`, with how many frames are
     /// over today's limits; a render error or a missing frame still fails it.
     static func status(frames: [FrameCheck], expectedFrames: Int, error: String? = nil,
                        gated: Bool = true) -> Status {
