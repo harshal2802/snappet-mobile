@@ -14327,3 +14327,23 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
 - **The phone render check measures, does not gate, the two tile scenes** (`hr-tile`,
   `hr-tile-transition`), as prompt 310 did for text, until a phone run measures them. The
   simulator gates them.
+
+## 2026-12-03 — Prompt 311 review: the preview's tile follows the loaded context; one fade per tile; a cached resolve
+
+- **The overlay context refreshes the preview.** The view loads the session's max/rest HR and the
+  profile after `onAppear`, i.e. after the first preview build. `setOverlayContext` now pushes the
+  heart-rate content into the live feed, so the preview's tile is resolved like the export's from
+  the moment the context exists (it kept the 190 fallback and dropped profile metrics until the
+  next overlay edit).
+- **A tile fades as one group.** The compositor lays a tile's dot on its face and fades the pair
+  once, as the Core Animation tool faded the tile's layer tree; faded apart, the curve showed
+  through the dot below full opacity.
+- **The per-clip heart rate is cached on its inputs** (series, clips, source lengths, capture
+  clocks, max/rest HR, kcal, HRV, profile, the tile), compared by value. Every overlay-only edit
+  pushes the heart-rate content to the feed, slider ticks and text drags included, on the main
+  thread; a by-value key was chosen over invalidating at each mutation site, which would miss one
+  sooner or later. The comparison costs a pass over the series; the resolve it saves is up to 60
+  readings per metric per clip.
+- **The HR timing read-out reports the per-clip tiles only** (`StudioComposer.placedHR`, never the
+  session-wide fallback), so a failed per-clip resolve cannot pass prompt 306's "one clip, one
+  tile" check on the fallback.

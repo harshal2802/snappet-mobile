@@ -259,3 +259,43 @@ iPhone 17 Pro simulator, iOS 26.5, own simulator and derived data:
   `StudioSelfCheckUITests`, `StudioTimelineTouchUITests` (3): 6 tests, 0 failures.
   `scripts/ci-ui-shard.py`: no new UI class.
 - Device compile (`SnappetDevice`, `generic/platform=iOS`, Debug, fresh folder): BUILD SUCCEEDED.
+
+## Review follow-up (2026-12-03)
+
+The review of #514 asked for these.
+
+1. **The preview's tile was stale when the Studio opened.** The first preview build runs in
+   `onAppear`, before the view loads the overlay context (the session's max / rest HR, the
+   profile), and `setOverlayContext` did not push anything to the feed: the preview's zones used
+   the 190 fallback and profile metrics were missing until the first overlay edit, while the
+   export resolved fresh. `setOverlayContext` now refreshes the preview's overlays.
+   `testThePreviewsTileTakesTheContextLoadedAfterTheFirstBuild` (a Studio with real heart rate
+   and a session max HR of 150, the context loaded after the first build): the feed's tile has
+   max HR 150 and equals the export's. Without the fix it fails (190).
+2. `testTheGateIsTheExportsRule` compared the gate with itself (the old function calls the new
+   one); now `testTheGateIsTheSlotNarrowedToTheOwnedStretch` checks literal windows.
+3. The editor test's feed checks never ran (no slots, no heart rate). It now runs on a Studio with
+   a session's heart rate, a clip's capture row and the clip's slot in the feed, and unwraps the
+   tile (the dropped frame's centre and width are checked).
+4. **A tile fades as one group.** The face and the dot were faded separately, so below full
+   opacity the curve showed through the dot (the Core Animation tool faded the tile's tree once).
+   The compositor now lays the dot on its face and fades the pair once.
+   `testTheTileFadesAsOneGroup` draws the tile over black with `StudioCompositor.compose` and
+   reads the dot's centre in the blend's encoded values: at 100 % (255, 138, 0), at 50 %
+   (128, 69, 0), half. With the faces faded apart it reads (191, 104, 0) and fails.
+5. The HR timing read-out (`StudioHRTimingDebug.exportPlaced`) reports the per-clip tiles only
+   (`StudioComposer.placedHR`), never the session-wide fallback, so prompt 306's "one clip, one
+   tile" check cannot pass on the fallback.
+6. **The per-clip heart rate is cached** on everything it reads (series, clips, source lengths,
+   capture clocks, max / rest HR, kcal, HRV, profile, the tile), compared by value; the session
+   tile likewise. Every overlay-only edit pushes the heart-rate content to the feed, slider ticks
+   and text drags included; they now read the cache.
+   `testTheClipsHeartRateIsNotResolvedAgainForATextEdit`: a text added and dragged ten times
+   resolves nothing; a tile opacity edit resolves once; a new context once.
+
+Runs after the review follow-up (iPhone 17 Pro simulator, iOS 26.5, own simulator and derived
+data): `StudioHRTilePlanTests` (11) and `StudioHRTileCompositorTests` (9): 20 tests, 0 failures;
+with the fixes 1 and 4 taken out, their two new tests fail as above. Full unit suite, end to end:
+Executed 3968 tests, with 12 tests skipped and 0 failures. UI: `LiveWorkoutStudioWalkthroughTests`,
+`StudioHRTimingUITests` (2), `StudioSelfCheckUITests`, `StudioTimelineTouchUITests` (3): 7 tests,
+0 failures.

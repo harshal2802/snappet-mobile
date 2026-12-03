@@ -326,7 +326,9 @@ final class StudioComposer: Sendable {
         // rest, so an export with a tile has the same base picture as one without.
         #if DEBUG
         if !forPlayback {
-            StudioHRTimingDebug.shared.exportPlaced(overlayFeed.placedHR)   // read by the UI test of prompt 306
+            // Read by the UI test of prompt 306: the per-clip tiles only, never the session-wide
+            // fallback, so a per-clip heart rate that failed is not counted as one (311 review).
+            StudioHRTimingDebug.shared.exportPlaced(Self.placedHR(clips: plan.clips, clipHRByID: clipHRByID))
         }
         #endif
 

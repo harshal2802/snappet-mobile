@@ -1681,6 +1681,10 @@ final class StudioEditorViewModel {
     private(set) var hrHRV: HRVMetrics = .empty
     func setOverlayContext(maxHR: Double?, restHR: Double?, kcal: Double?, hrv: HRVMetrics) {
         hrMaxHR = maxHR; hrRestHR = restHR; hrKcal = kcal; hrHRV = hrv
+        // The preview's first build ran before the context loaded (the view loads it after
+        // `onAppear`): its tile was resolved against the 190 fallback with no profile. Give the
+        // compositor the tile the export will resolve (prompt 311 review).
+        refreshPreviewOverlays()
     }
 
     /// Load the overlay context for the session (workout **or** Kilter) — the bounds for zones/%HRR/
@@ -1720,7 +1724,13 @@ final class StudioEditorViewModel {
     private func resolvedSessionTile() -> ResolvedHRTile? {
         guard ClipBakePlan.allowsSessionWideTile(visible: visibleSnapshotClips),
               let tile = snapshot.hrOverlay?.tile else { return nil }
-        return overlayValues.resolveTile(tile)
+        let inputs = HeartRateInputs(series: hrSeries, clips: visibleSnapshotClips, tile: tile,
+                                     sourceDurations: [:], clocks: [:], clocksByLocalID: [:],
+                                     maxHR: hrMaxHR, restHR: hrRestHR, kcal: hrKcal, hrv: hrHRV, profile: nil)
+        if let cached = sessionTileCache, cached.inputs == inputs { return cached.tile }
+        let resolved = overlayValues.resolveTile(tile)
+        sessionTileCache = (inputs, resolved)
+        return resolved
     }
 
     // MARK: - Per-clip HR (the fix: each clip shows its OWN capture-window HR, not the whole session)
@@ -1733,6 +1743,39 @@ final class StudioEditorViewModel {
     func clipHRContent() -> [UUID: StudioClipHRContent] {
         // No tile → no per-clip HR content (asked first: the preview asks on every overlay edit).
         guard !hrSeries.isEmpty, let tile = snapshot.hrOverlay?.tile else { return [:] }
+        // The preview asks on every overlay edit, slider ticks and text drags included, on the main
+        // thread: resolve again only when something the resolver reads changed (prompt 311 review).
+        let inputs = HeartRateInputs(series: hrSeries, clips: visibleSnapshotClips, tile: tile,
+                                     sourceDurations: sourceDurations, clocks: mediaClocks,
+                                     clocksByLocalID: mediaClocksByLocalID, maxHR: hrMaxHR, restHR: hrRestHR,
+                                     kcal: hrKcal, hrv: hrHRV, profile: hrProfile)
+        if let cached = clipHRCache, cached.inputs == inputs { return cached.content }
+        let content = resolveClipHRContent(tile: tile)
+        clipHRCache = (inputs, content)
+        clipHRResolveCount += 1
+        return content
+    }
+
+    /// Everything `clipHRContent()` and the session tile read. Equal inputs, equal content.
+    private struct HeartRateInputs: Equatable {
+        var series: [HRPoint]
+        var clips: [TimelineClip]
+        var tile: HRTile
+        var sourceDurations: [UUID: Double]
+        var clocks: [UUID: ClipCaptureClock]
+        var clocksByLocalID: [String: ClipCaptureClock]
+        var maxHR: Double?
+        var restHR: Double?
+        var kcal: Double?
+        var hrv: HRVMetrics
+        var profile: UserHRProfile?
+    }
+    @ObservationIgnored private var clipHRCache: (inputs: HeartRateInputs, content: [UUID: StudioClipHRContent])?
+    @ObservationIgnored private var sessionTileCache: (inputs: HeartRateInputs, tile: ResolvedHRTile?)?
+    /// How many times the per-clip heart rate was resolved (not read from the cache). Tests.
+    @ObservationIgnored private(set) var clipHRResolveCount = 0
+
+    private func resolveClipHRContent(tile: HRTile) -> [UUID: StudioClipHRContent] {
         // A clip baked with a tile gets no entry (prompt 295): the tile is in its pixels.
         let videoClips = visibleSnapshotClips.filter { !$0.isPhoto && !ClipBakePlan.hidesHRTile(over: $0) }
         // Each clip's EXTENDED window (prompt 115): footage widened by its lead-in/tail, so the burned

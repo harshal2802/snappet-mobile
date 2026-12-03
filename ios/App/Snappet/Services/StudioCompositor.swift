@@ -269,10 +269,29 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
         // Text, stickers and climb tags (prompt 310), then the heart-rate tile's face and its dot
         // (prompt 311): each one's finished picture, placed, turned and faded. Nothing is laid out
         // here; `StudioOverlayRaster` drew each picture once (a tile's face once per reading).
+        // A tile's dot is laid on its face first and the two are faded together, once, as the
+        // Core Animation tool faded the tile's layer group: faded apart, the curve showed through
+        // a dot below full opacity (prompt 311 review).
+        var tile: (image: CIImage, opacity: Double)?
+        func layTile() {
+            if let group = tile { result = faded(group.image, group.opacity).composited(over: result) }
+            tile = nil
+        }
         for (layer, opacity) in overlays ?? instruction.overlays?.visible(at: t) ?? [] {
             guard let picture = StudioOverlayRaster.picture(for: layer.look) else { continue }
-            result = faded(encoded(overlayImage(picture, layer)), opacity).composited(over: result)
+            let image = encoded(overlayImage(picture, layer))
+            switch layer.look {
+            case .hrTile:
+                layTile()
+                tile = (image, opacity)
+            case .hrDot where tile != nil:
+                if let face = tile { tile = (image.composited(over: face.image), face.opacity) }
+            default:
+                layTile()
+                result = faded(image, opacity).composited(over: result)
+            }
         }
+        layTile()
         let finished = result.cropped(to: canvasRect)
         return finished.matchedToWorkingSpace(from: blendSpace) ?? finished
     }

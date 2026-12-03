@@ -80,16 +80,22 @@ final class StudioHRTilePlanTests: XCTestCase {
         XCTAssertEqual(tileFaces(layers, at: -0.01).count, 0)
     }
 
-    /// The gate is the one the Core Animation export used (`StudioOverlays.tileGate`).
-    func testTheGateIsTheExportsRule() {
-        for (start, dur, vs, ve) in [(0.0, 1.0, nil, nil), (0.4, 1.0, 0.7, 1.4), (1.0, 2.0, 0.5, 4.0), (0, 1, 0.6, 0.6)]
-            as [(Double, Double, Double?, Double?)] {
-            let plan = StudioRenderPlan.hrTileGate(slotStartSec: start, slotDurationSec: dur,
-                                                   visibleStartSec: vs, visibleEndSec: ve)
-            let old = StudioOverlays.tileGate(slotStartSec: start, slotDurationSec: dur,
-                                              visibleStartSec: vs, visibleEndSec: ve)
-            XCTAssertEqual(plan.start, old.start)
-            XCTAssertEqual(plan.end, old.end)
+    /// The gate: the slot, narrowed to the owned stretch, never outside the slot; an empty
+    /// stretch draws nothing (the rule the composer's tiles have been gated with since prompt 303).
+    func testTheGateIsTheSlotNarrowedToTheOwnedStretch() {
+        typealias Case = (start: Double, dur: Double, vs: Double?, ve: Double?, gate: (Double, Double), shown: Bool)
+        let cases: [Case] = [
+            (0, 1, nil, nil, (0, 1), true),            // the whole slot
+            (0.4, 1, 0.7, 1.4, (0.7, 1.4), true),      // the incoming clip of a transition
+            (1, 2, 0.5, 4, (1, 3), true),              // a stretch reaching outside the slot is cut to it
+            (0, 1, 0.6, 0.6, (0.6, 0.6), false),       // owns nothing: not drawn
+            (0, 1, 0.8, 0.2, (0.8, 0.8), false)]       // an end before the start: empty
+        for c in cases {
+            let gate = StudioRenderPlan.hrTileGate(slotStartSec: c.start, slotDurationSec: c.dur,
+                                                   visibleStartSec: c.vs, visibleEndSec: c.ve)
+            XCTAssertEqual(gate.start, c.gate.0, accuracy: 1e-12, "\(c)")
+            XCTAssertEqual(gate.end, c.gate.1, accuracy: 1e-12, "\(c)")
+            XCTAssertEqual(StudioRenderPlan.hrTileHasWindow(gate), c.shown, "\(c)")
         }
     }
 

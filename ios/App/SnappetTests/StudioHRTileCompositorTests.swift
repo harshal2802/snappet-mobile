@@ -187,28 +187,142 @@ final class StudioHRTileCompositorTests: StudioFixtureTestCase {
         StudioOverlayRaster.removeAll()
     }
 
+    // MARK: The tile's opacity
+
+    /// The tile fades as one group (face and dot together), as the Core Animation tool faded the
+    /// tile's layer tree: below full opacity the curve under the dot does not show through it.
+    /// Drawn by `StudioCompositor.compose` over black, read in the blend's encoded values: at the
+    /// dot's centre a tile at 50 % is half the tile at 100 % (faded apart, the face under the dot
+    /// would add a quarter of itself).
+    func testTheTileFadesAsOneGroup() throws {
+        let canvas = CGSize(width: 540, height: 960)
+        let id = UUID()
+        func pixel(opacity: Double) throws -> (rgb: [Double], center: CGPoint) {
+            var tile = StudioOverlayReference.tile
+            tile.opacity = opacity
+            let feed = StudioOverlayFeed(
+                overlays: [], canvas: canvas, totalDuration: 1, isLive: false,
+                hrSlots: [StudioRenderPlan.HRSlot(clipID: id, startSec: 0, durationSec: 1, ownedStartSec: 0, ownedEndSec: 1)],
+                heartRate: .init(clipHRByID: [id: StudioClipHRContent(samples: StudioGoldenScene.heartRate, tile: tile)]))
+            let instruction = StudioCompositionInstruction(
+                timeRange: CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1)), canvas: canvas,
+                background: .black, main: [], pips: [], overlays: feed)
+            let t = 0.5
+            let layer = try XCTUnwrap(feed.hrLayers.first)
+            let dot = try XCTUnwrap(StudioRenderPlan.hrDot(layer, at: t))
+            let size = StudioHRTileRaster.dotSize(dot.look)
+            // The dot's picture lands on whole pixels; its centre pixel is inside its core disc.
+            let x = (dot.center.x - size.width / 2).rounded() + floor(size.width / 2)
+            let y = (dot.center.y - size.height / 2).rounded() + floor(size.height / 2)
+            let image = StudioCompositor.compose(instruction, at: t) { _ in nil }
+                .transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: canvas.height))
+            var rgba = [UInt8](repeating: 0, count: 4)
+            StudioCompositor.context.render(image, toBitmap: &rgba, rowBytes: 4,
+                                            bounds: CGRect(x: x, y: canvas.height - y - 1, width: 1, height: 1),
+                                            format: .RGBA8, colorSpace: StudioCompositor.videoColorSpace)
+            return (rgba.prefix(3).map(Double.init), CGPoint(x: x, y: y))
+        }
+        let full = try pixel(opacity: 1), half = try pixel(opacity: 0.5)
+        print("StudioHRTileCompositorTests: dot centre \(full.center): 100 % \(full.rgb), 50 % \(half.rgb)")
+        XCTAssertGreaterThan(full.rgb.max() ?? 0, 100, "the dot is there")
+        for c in 0 ..< 3 {
+            XCTAssertEqual(half.rgb[c], full.rgb[c] / 2, accuracy: 3, "channel \(c): one fade for face and dot")
+        }
+    }
+
     // MARK: The editor
+
+    private final class Available: StudioMediaAvailabilityChecking, @unchecked Sendable {
+        func statuses(for localIdentifiers: [String]) async -> [String: StudioAssetStatus] {
+            Dictionary(uniqueKeysWithValues: localIdentifiers.map { ($0, StudioAssetStatus.available) })
+        }
+        func download(localIdentifier: String,
+                      progress: @escaping @MainActor @Sendable (Double) -> Void) async throws {}
+    }
+
+    /// A Studio over one 3 s clip filmed 100 s into a session whose heart rate rises from 100 to
+    /// 160 bpm (max HR 150 on the session), opened with the view's order: `onAppear` (the first
+    /// preview build), then the heart-rate tile on, the overlay context NOT loaded yet. The
+    /// preview's feed has the clip's slot, as the composer gives it.
+    @MainActor
+    private func studioWithHeartRate() async throws
+        -> (vm: StudioEditorViewModel, feed: StudioOverlayFeed, container: ModelContainer) {
+        let container = try ModelContainer(
+            for: Schema(SnappetSchema.models),
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let series = stride(from: 0.0, through: 600, by: 1).map { HRPoint(t: $0, bpm: 100 + $0 / 10) }
+        let session = WorkoutSession(routineName: "HR", startedAt: start, completedAt: start.addingTimeInterval(600),
+                                     hrSeries: series, maxHR: 150, restHR: 60)
+        let media = SessionMedia(sessionID: session.id, localIdentifier: "CLIP-311", kind: .video,
+                                 offsetSec: 100, durationSec: 3)
+        let project = StudioProject(sessionID: session.id, title: "Tile")
+        let clip = TimelineClip(sessionMediaID: media.id, localIdentifier: media.localIdentifier,
+                                isPhoto: false, order: 0, trimStart: 0, trimEnd: 3)
+        project.clips = [clip]
+        container.mainContext.insert(session)
+        container.mainContext.insert(media)
+        container.mainContext.insert(project)
+        try container.mainContext.save()
+        let vm = StudioEditorViewModel(project: project, context: container.mainContext,
+                                       visibleClipMediaIDs: nil, availability: Available())
+        vm.bakedAssetProbe = { _ in BakedAssetProbe(hasEditedRendition: nil, currentDuration: nil) }
+        vm.sourceDurationLoader = { _ in 3 }
+        await vm.onAppear()
+        await vm.previewBuildsFinished()
+        let feed = StudioOverlayFeed(
+            overlays: [], canvas: CGSize(width: 1080, height: 1920), totalDuration: 3, isLive: true,
+            hrSlots: [StudioRenderPlan.HRSlot(clipID: clip.id, startSec: 0, durationSec: 3, ownedStartSec: 0, ownedEndSec: 3)])
+        vm.useOverlayFeedForTests(feed)
+        if vm.hrTile == nil { vm.toggleHROverlay() }
+        return (vm, feed, container)
+    }
+
+    /// The view loads the overlay context (the session's max HR, the profile) after the first
+    /// preview build. The preview's tile then takes it at once, as the export does; before the
+    /// review fix it kept the 190 fallback until the next overlay edit (preview ≠ export).
+    @MainActor
+    func testThePreviewsTileTakesTheContextLoadedAfterTheFirstBuild() async throws {
+        let (vm, feed, container) = try await studioWithHeartRate()
+        _ = container
+        let before = try XCTUnwrap(feed.hrLayers.first, "the clip's tile is in the preview's feed")
+        XCTAssertEqual(before.tile.maxHR, HeartRateZone.defaultMaxHR, "no context yet: the fallback")
+        vm.loadOverlayContext(profile: UserHRProfile.empty)
+        let after = try XCTUnwrap(feed.hrLayers.first)
+        XCTAssertEqual(after.tile.maxHR, 150, "the session's max HR, without another edit")
+        XCTAssertEqual(after.tile, try XCTUnwrap(vm.clipHRContent().values.first?.tile), "the export's tile")
+    }
+
+    /// The per-clip heart rate is resolved again only when something it reads changes, not on
+    /// every overlay edit (a text drag, a slider tick).
+    @MainActor
+    func testTheClipsHeartRateIsNotResolvedAgainForATextEdit() async throws {
+        let (vm, _, container) = try await studioWithHeartRate()
+        _ = container
+        vm.loadOverlayContext(profile: UserHRProfile.empty)
+        _ = vm.clipHRContent()
+        let resolved = vm.clipHRResolveCount
+        vm.addText("Hello")
+        let id = try XCTUnwrap(vm.overlays.first?.id)
+        for i in 0 ..< 10 { vm.setOverlayPosition(id, normalized: CGPoint(x: 0.1 + Double(i) / 20, y: 0.5)) }
+        XCTAssertEqual(vm.clipHRResolveCount, resolved, "text edits read the cache")
+        vm.setTileOpacity(0.6)
+        XCTAssertEqual(vm.clipHRResolveCount, resolved + 1, "a tile edit resolves once")
+        vm.setOverlayContext(maxHR: 170, restHR: 60, kcal: nil, hrv: .empty)
+        XCTAssertEqual(vm.clipHRResolveCount, resolved + 2, "a new context resolves once")
+        XCTAssertEqual(vm.clipHRContent().values.first?.tile?.maxHR, 170)
+    }
 
     /// A drag of the tile hides it from the preview's compositor (the canvas draws it meanwhile)
     /// and shows it again after; a tile edit changes the feed in place, without a rebuild.
     @MainActor
     func testTheEditorHandsTheTileOverAndUpdatesTheFeed() async throws {
-        let container = try ModelContainer(
-            for: Schema(SnappetSchema.models),
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
-        let project = StudioProject(sessionID: UUID(), title: "Tile")
-        project.clips = [TimelineClip(sessionMediaID: UUID(), localIdentifier: "A", isPhoto: false,
-                                      order: 0, trimStart: 0, trimEnd: 3)]
-        container.mainContext.insert(project)
-        let vm = StudioEditorViewModel(project: project, context: container.mainContext)
-        await vm.onAppear()
-        await vm.previewBuildsFinished()
-        XCTAssertFalse(vm.compositorDrawsHRTile, "no preview here: the canvas draws the tile")
-        let feed = StudioOverlayFeed(overlays: [], canvas: CGSize(width: 1080, height: 1920), totalDuration: 3, isLive: true)
-        vm.useOverlayFeedForTests(feed)
+        let (vm, feed, container) = try await studioWithHeartRate()
+        _ = container
+        vm.loadOverlayContext(profile: UserHRProfile.empty)
         XCTAssertTrue(vm.compositorDrawsHRTile)
-        if vm.hrTile == nil { vm.toggleHROverlay() }
         XCTAssertNotNil(vm.hrTile)
+        XCTAssertEqual(feed.hrLayers.count, 1, "the clip's tile is in the preview's feed")
         let builds = vm.previewBuildCount
 
         vm.hrTileGestureChanged(true)
@@ -225,10 +339,10 @@ final class StudioHRTileCompositorTests: StudioFixtureTestCase {
         vm.hrTileGestureChanged(false)
         XCTAssertNil(vm.liveOverlayID)
         XCTAssertEqual(feed.hidden, [])
-        if let moved = feed.hrLayers.first {
-            XCTAssertNotEqual(feed.hrLayers, before)
-            XCTAssertEqual(moved.rect.midX, 1080 * 0.3, accuracy: 1e-6, "the feed has the dropped frame")
-        }
+        let moved = try XCTUnwrap(feed.hrLayers.first)
+        XCTAssertNotEqual(feed.hrLayers, before)
+        XCTAssertEqual(moved.rect.midX, 1080 * 0.3, accuracy: 1e-6, "the feed has the dropped frame")
+        XCTAssertEqual(moved.rect.width, 1080 * 0.5, accuracy: 1e-6)
         feed.markRendered(feed.generation)
         for _ in 0 ..< 100 where vm.canvasDrawsHRTile { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(vm.canvasDrawsHRTile, "the compositor has it back")
