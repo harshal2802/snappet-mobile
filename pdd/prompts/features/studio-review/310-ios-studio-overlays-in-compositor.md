@@ -74,7 +74,7 @@ without rebuilding the player item.
 - `StudioOverlayRaster` (new): rasterises an `OverlayLook` once into an 8-bit sRGB premultiplied
   bitmap at one pixel per output pixel, and keeps it (key = the look; at most 64 kept). Text with
   Core Text (`CTFramesetter`: measured and drawn by the same engine, centred lines), the
-  highlight as a rounded rectangle, a soft black shadow when there is no highlight (blur 6, 60 %).
+  highlight as a rounded rectangle, a soft black shadow when there is no highlight (blur 10, 60 %, matched to the phone reference).
   Stickers with `StudioOverlays.stickerImage` (prompt 308: the tinted symbol). Thread-safe; the
   compositor calls it from its render queue.
 - `StudioOverlayFeed` (new, `Sendable`, a lock): the overlay layers of one composition, plus the

@@ -116,9 +116,15 @@ final class StudioSelfCheckPlanTests: XCTestCase {
 
     func testPlaceholdersNameThePromptThatFillsThemIn() {
         let pending = StudioGoldenScene.all.filter(\.isPending)
-        XCTAssertEqual(pending.map(\.id), ["text", "stickers", "climb-tags", "hr-tile", "hr-tile-transition", "photo-clip"])
-        XCTAssertEqual(pending.first { $0.id == "text" }?.pendingReason, "drawn by the compositor from prompt 310")
+        XCTAssertEqual(pending.map(\.id), ["hr-tile", "hr-tile-transition", "photo-clip"])
         XCTAssertEqual(pending.first { $0.id == "hr-tile" }?.pendingReason, "drawn by the compositor from prompt 311")
+        // Prompt 310 filled these in.
+        for id in ["text", "stickers", "climb-tags"] {
+            let scene = StudioGoldenScene.all.first { $0.id == id }
+            XCTAssertNotNil(scene, id)
+            XCTAssertFalse(scene?.isPending ?? true, id)
+            XCTAssertFalse(scene?.frames.isEmpty ?? true, id)
+        }
         for scene in pending { XCTAssertTrue(scene.frames.isEmpty && scene.clips.isEmpty) }
     }
 
@@ -291,9 +297,9 @@ final class StudioSelfCheckPlanTests: XCTestCase {
     func testSummaryCountsAndNeedsSomethingChecked() {
         let passed = StudioSelfCheck.SceneResult(id: "a", title: "A", status: .passed)
         let failed = StudioSelfCheck.SceneResult(id: "b", title: "B", status: .failed("x"))
-        let skipped = StudioSelfCheck.skipped(StudioGoldenScene(id: "text", title: "Text",
-                                                               pendingReason: StudioGoldenScene.pendingOverlays))
-        XCTAssertEqual(skipped.status, .skipped("drawn by the compositor from prompt 310"))
+        let skipped = StudioSelfCheck.skipped(StudioGoldenScene(id: "hr-tile", title: "Heart-rate tile",
+                                                               pendingReason: StudioGoldenScene.pendingHeartRate))
+        XCTAssertEqual(skipped.status, .skipped("drawn by the compositor from prompt 311"))
         XCTAssertEqual(StudioSelfCheck.summary([passed, passed, skipped]),
                        .init(passed: 2, failed: 0, skipped: 1))
         XCTAssertTrue(StudioSelfCheck.summary([passed, skipped]).allPassed)
@@ -409,8 +415,8 @@ final class StudioSelfCheckPlanTests: XCTestCase {
         var failed = StudioSelfCheck.SceneResult(id: "pip", title: "Picture-in-picture",
                                                  status: StudioSelfCheck.status(frames: [bad], expectedFrames: 1))
         failed.frames = [bad]
-        let skipped = StudioSelfCheck.SceneResult(id: "text", title: "Text",
-                                                  status: .skipped(StudioGoldenScene.pendingOverlays))
+        let skipped = StudioSelfCheck.SceneResult(id: "hr-tile", title: "Heart-rate tile",
+                                                  status: .skipped(StudioGoldenScene.pendingHeartRate))
         let machine = StudioSelfCheck.Machine.device
         let report = StudioSelfCheck.report(header: ["iPhone 15 Pro, iOS 18.1"], machine: machine,
                                             results: [passed, failed, skipped], timing: timing)
@@ -433,7 +439,7 @@ final class StudioSelfCheckPlanTests: XCTestCase {
         XCTAssertTrue(lines.contains("pass     cut — 2 frames, 0.50 s"), report)
         XCTAssertTrue(lines.contains { $0.hasPrefix("FAIL     pip — frame 3 (preview): FAIL — 1024 of 1024 pixels differ") }, report)
         XCTAssertTrue(lines.contains { $0.hasPrefix("         frame 3 (preview): FAIL") }, report)
-        XCTAssertTrue(lines.contains("skipped  text — drawn by the compositor from prompt 310"), report)
+        XCTAssertTrue(lines.contains("skipped  hr-tile — drawn by the compositor from prompt 311"), report)
         XCTAssertTrue(lines.contains("Timed export"), report)
         XCTAssertEqual(lines.last, "File 30.0 MB")
 

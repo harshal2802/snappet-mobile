@@ -70,12 +70,13 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
     func testRotatedSource() async throws { try await assertScene("rotated") }
     func testZoomKeyframes() async throws { try await assertScene("ken-burns") }
     func testFilterTransitionAndPictureInPictureTogether() async throws { try await assertScene("combined") }
+    // Prompt 310: text, stickers and climb tags, drawn by the compositor on both paths.
+    func testText() async throws { try await assertScene("text") }
+    func testStickers() async throws { try await assertScene("stickers") }
+    func testClimbTags() async throws { try await assertScene("climb-tags") }
 
     // MARK: Placeholders — not drawn by the compositor yet
 
-    func testText() throws { throw XCTSkip(StudioGoldenScene.pendingOverlays) }
-    func testStickers() throws { throw XCTSkip(StudioGoldenScene.pendingOverlays) }
-    func testClimbTags() throws { throw XCTSkip(StudioGoldenScene.pendingOverlays) }
     func testHeartRateTile() throws { throw XCTSkip(StudioGoldenScene.pendingHeartRate) }
     func testHeartRateTileAcrossATransition() throws { throw XCTSkip(StudioGoldenScene.pendingHeartRate) }
     func testPhotoClip() throws { throw XCTSkip(StudioGoldenScene.pendingPhotos) }
@@ -88,11 +89,11 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
         XCTAssertEqual(StudioGoldenScene.rendered.map(\.id), [
             "cut", "trim-speed", "crop", "base-frame", "base-frame-blur", "filters",
             "transition-dissolve", "transition-fadeThroughBlack", "transition-slideLeft",
-            "transition-slideRight", "transition-zoomIn", "pip", "rotated", "ken-burns", "combined"])
+            "transition-slideRight", "transition-zoomIn", "pip", "rotated", "ken-burns", "combined",
+            "text", "stickers", "climb-tags"])
         let pending = StudioGoldenScene.all.filter(\.isPending)
-        XCTAssertEqual(pending.map(\.id), ["text", "stickers", "climb-tags", "hr-tile", "hr-tile-transition", "photo-clip"])
+        XCTAssertEqual(pending.map(\.id), ["hr-tile", "hr-tile-transition", "photo-clip"])
         XCTAssertEqual(pending.map(\.pendingReason), [
-            StudioGoldenScene.pendingOverlays, StudioGoldenScene.pendingOverlays, StudioGoldenScene.pendingOverlays,
             StudioGoldenScene.pendingHeartRate, StudioGoldenScene.pendingHeartRate, StudioGoldenScene.pendingPhotos])
         XCTAssertTrue(pending.allSatisfy { $0.frames.isEmpty && $0.clips.isEmpty })
     }
@@ -140,7 +141,14 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
                 XCTAssertEqual(x.background, y.background, scene.id)
                 XCTAssertEqual(x.main.map(\.layer), y.main.map(\.layer), scene.id)
                 XCTAssertEqual(x.pips.map(\.layer), y.pips.map(\.layer), scene.id)
+                // Text, stickers and climb tags (prompt 310): the same layers on both paths. The
+                // preview's feed is live (the editor updates it), the export's fixed.
+                XCTAssertEqual(x.overlays?.layers ?? [], y.overlays?.layers ?? [], scene.id)
+                XCTAssertEqual(y.overlays?.isLive, true, scene.id)
+                XCTAssertNotEqual(x.overlays?.isLive, true, scene.id)
             }
+            // One feed for the whole composition.
+            XCTAssertEqual(Set(b.map { $0.overlays.map(ObjectIdentifier.init) }).count, 1, scene.id)
         }
     }
 

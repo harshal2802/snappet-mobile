@@ -178,8 +178,6 @@ struct StudioGoldenScene: Identifiable, Sendable {
 
 extension StudioGoldenScene {
 
-    /// The reason every placeholder for text, stickers and climb tags carries.
-    static let pendingOverlays = "drawn by the compositor from prompt 310"
     /// The reason every placeholder for the heart-rate tile carries.
     static let pendingHeartRate = "drawn by the compositor from prompt 311"
     static let pendingPhotos = "photo clips are not rendered yet (planned for prompt 318+)"
@@ -300,16 +298,85 @@ extension StudioGoldenScene {
                 position: CGPoint(x: 0.7, y: 0.2), normalizedWidth: 0.5, normalizedHeight: 0.25)],
             frames: [10, 21, 35]))
 
+        // Text, stickers and climb tags, drawn by the compositor since prompt 310.
+        scenes += overlayScenes
+
         // Not drawn by the compositor yet. The next prompts fill these in.
-        scenes.append(StudioGoldenScene(id: "text", title: "Text", pendingReason: pendingOverlays))
-        scenes.append(StudioGoldenScene(id: "stickers", title: "Stickers", pendingReason: pendingOverlays))
-        scenes.append(StudioGoldenScene(id: "climb-tags", title: "Climb tags", pendingReason: pendingOverlays))
         scenes.append(StudioGoldenScene(id: "hr-tile", title: "Heart-rate tile", pendingReason: pendingHeartRate))
         scenes.append(StudioGoldenScene(id: "hr-tile-transition", title: "Heart-rate tile across a transition",
                                         pendingReason: pendingHeartRate))
         scenes.append(StudioGoldenScene(id: "photo-clip", title: "Photo clip", pendingReason: pendingPhotos))
         return scenes
     }()
+
+    /// Text, stickers and climb tags drawn by the compositor (prompt 310), on the 180×320 sources.
+    static let overlayScenes: [StudioGoldenScene] = {
+        // Bold white text for the whole clip; an italic black line on a yellow highlight, turned
+        // 10° (clockwise) at 80 % from 0.3 s to 0.8 s; a green serif line fading in from 0.2 s to
+        // 0.6 s. Frame 3: the bold line alone (the fade is at 0). Frame 9 (0.3 s): the highlighted
+        // line's first frame. 15: all three. 23: the highlighted line's last frame. 24 (0.8 s):
+        // gone (the window is half open).
+        let text = StudioGoldenScene(
+            id: "text", title: "Text",
+            clips: [clip(.portraitA, 0)],
+            overlays: [
+                OverlayItem(kind: .text, content: "REP PR", startSec: 0, endSec: 1,
+                            position: CGPoint(x: 0.5, y: 0.25), scale: 1.5),
+                OverlayItem(kind: .text, content: "Second go", startSec: 0.3, endSec: 0.8,
+                            position: CGPoint(x: 0.5, y: 0.55), scale: 1.2, rotationDegrees: 10, opacity: 0.8,
+                            colorHex: "#000000", highlightHex: "#FFD60A", bold: false, italic: true),
+                OverlayItem(kind: .text, content: "Fade in", startSec: 0, endSec: 1,
+                            position: CGPoint(x: 0.5, y: 0.8), colorHex: "#34C759", font: .serif, bold: false,
+                            opacityKeyframes: [StudioKeyframe(timeSec: 0.2, value: 0, easing: .linear),
+                                               StudioKeyframe(timeSec: 0.6, value: 1, easing: .linear)])],
+            frames: [3, 9, 15, 23, 24])
+
+        // A white star; an orange flame at 1.5×, turned −20° (counter-clockwise); a pink heart at
+        // 0.8×, turned 30°, at 60 %.
+        let stickers = StudioGoldenScene(
+            id: "stickers", title: "Stickers",
+            clips: [clip(.portraitA, 0)],
+            overlays: [
+                OverlayItem(kind: .sticker, content: "star.fill", startSec: 0, endSec: 1,
+                            position: CGPoint(x: 0.3, y: 0.25)),
+                OverlayItem(kind: .sticker, content: "flame.fill", startSec: 0, endSec: 1,
+                            position: CGPoint(x: 0.65, y: 0.55), scale: 1.5, rotationDegrees: -20,
+                            colorHex: "#FF9500"),
+                OverlayItem(kind: .sticker, content: "heart.fill", startSec: 0, endSec: 1,
+                            position: CGPoint(x: 0.3, y: 0.8), scale: 0.8, rotationDegrees: 30, opacity: 0.6,
+                            colorHex: "#FF2D55")],
+            frames: [10])
+
+        // Two clips, each with its own tag over its own slot, as the editor resolves them: the
+        // first on the default dark highlight with "Attempt 2" on a second line, the second with a
+        // two-line caption, a blue highlight and "Attempt 3". Frame 29 is the first tag's last,
+        // 30 the second's first: one tag on each.
+        let first = clip(.portraitA, 0), second = clip(.portraitB, 1)
+        let tags = StudioGoldenScene(
+            id: "climb-tags", title: "Climb tags",
+            clips: [first, second],
+            overlays: [
+                OverlayItem(kind: .climbName, content: "Pinch Me · V5 · 40°", startSec: 0, endSec: 1,
+                            position: CGPoint(x: 0.5, y: 0.85), clipID: first.id,
+                            showsAttempt: true, attemptNumber: 2),
+                OverlayItem(kind: .climbName, content: "Blue Crux\n6c · 40°", startSec: 1, endSec: 2,
+                            position: CGPoint(x: 0.5, y: 0.8), clipID: second.id,
+                            showsAttempt: true, attemptNumber: 3, highlightHex: "#0A84FF")],
+            frames: [10, 29, 30, 45])
+        return [text, stickers, tags]
+    }()
+
+    /// The overlays as the editor hands them to the composer: a climb tag's text composed with
+    /// its "Attempt N" line (`StudioRenderPlan.renderedContent`, the view model's rule). The
+    /// overlay reference capture of prompt 307 passed the raw text; `rendered: false` does that.
+    func renderedOverlays(_ rendered: Bool = true) -> [OverlayItem] {
+        guard rendered else { return overlays }
+        return overlays.map { overlay in
+            var copy = overlay
+            copy.content = StudioRenderPlan.renderedContent(overlay)
+            return copy
+        }
+    }
 
     /// One clip of `source` with no edits at all. It has no golden image: the pass-through test
     /// compares it with the source file decoded directly.

@@ -14103,3 +14103,53 @@ a cut would have shown both numbers on top of each other; the same holds for the
 at a transition's handover (prompt 303). The gauge's arc glides between steps as before but snaps at
 a cut (`gaugeKeyframes`). The Studio export and "Share with heart rate" never had the lag: each
 Studio clip is its own tile and the switch is the tile's gate; a share is one clip.
+
+## 2026-12-02 — Text, stickers and climb tags are drawn by the Studio compositor, from a feed (prompt 310)
+
+Until prompt 310 a Studio text line, sticker or climb tag was drawn twice: by SwiftUI in the
+preview (`StudioOverlayCanvas`) and by a Core Animation tree in the export
+(`StudioOverlays.makeAnimationTool`). Now `StudioCompositor` draws them into the frame for both, so
+the preview is the export by construction, and the simulator can check text (its Core Animation
+tool never drew glyphs).
+
+- **A function of time, not segments.** The plan's overlays (`StudioRenderPlan.OverlayLayer`,
+  `StudioOverlayPlan.swift`) are not cut into the plan's segments: `visibleOverlays(at:)` says what
+  is drawn at a time. So adding, moving or editing an overlay changes no instruction, and the
+  preview can show it without rebuilding the player item.
+- **One feed per composition.** Every `StudioCompositionInstruction` of a composition holds the
+  same `StudioOverlayFeed` (a lock). The export's is fixed. The preview's is live: every
+  overlay-only edit updates it in place (`StudioEditorViewModel.refreshPreviewOverlays`), and a
+  paused player is asked for a new frame by setting its item's video composition again (a copy),
+  at most every 50 ms. A playing player draws new frames anyway. Rebuilding the item on each edit
+  was the alternative; it restarts the player and flashes, and a text edit would rebuild on every
+  keystroke of a style change.
+- **The dragged item is drawn by the canvas.** While an overlay is dragged or pinched the feed hides
+  it from the compositor and the canvas draws it from the same picture (so it looks the same and
+  follows the finger with no render in between). After the drop the canvas keeps drawing it for
+  250 ms, until the compositor's new frame is up, so it does not blink. At rest the canvas draws
+  nothing but hit boxes and the selection; it draws everything, as before, when there is no
+  compositor drawing (no preview, or a refused composition).
+- **Pictures are made once.** `StudioOverlayRaster` draws each look (text, font, colours, size,
+  wrap width; or symbol, colour, size) once at one pixel per output pixel into an 8-bit sRGB
+  bitmap and keeps it (64 kept). Per frame the compositor only flips, places, turns and fades a
+  `CIImage`. Text is measured and drawn by the same engine (Core Text's `CTFramesetter`), so the box
+  and the lines agree.
+- **Colour.** The pictures are sRGB-tagged and converted into the output buffer's colour space
+  like the video layers (prompt 304), then blended in the output's encoded values, as the Core
+  Animation tool blended (measured on the simulator, where the tool draws the highlight box: see
+  prompt 310). The output is SDR BT.709 whatever the source, and the overlays are drawn after the
+  source's conversion, so an HLG or Display P3 clip does not change an overlay's colour and its
+  white is the output's white.
+- **Sizes and timing are the export's**, with three rules from the editor: a window is half open
+  (prompt 325: two tags meeting at a cut draw one on that frame), a turn is clockwise for a
+  positive angle (prompt 321), and opacity keyframes are read with `StudioGeometry.value` (easing
+  included). The Core Animation path interpolated keyframes linearly and ramped from 0 at the
+  window's start to the first keyframe; the editor never showed that, and the compositor draws
+  what the editor shows.
+- **A climb tag's text is composed in one place** (`StudioRenderPlan.renderedContent`), used by the
+  view model and by the golden scenes; the overlay reference capture keeps the raw text (as the
+  committed capture had it) so a new capture compares like for like.
+- **Other callers keep the Core Animation tool.** `ReelExporter` (captions, scorebug),
+  `RacketVideoLibrary` (rally captions) and `ClipShareService` (HR tile, title block) build their own
+  compositions without `StudioCompositor`; moving them is not this job (the reel maker is retired at
+  PLAN P10). `StudioComposer` hands the tool only the HR tile, until prompt 311.
