@@ -162,9 +162,10 @@ struct StudioGoldenScene: Identifiable, Sendable {
     var pendingReason: String?
     /// False for a scene whose phone limits are not set yet. On a phone such a scene is rendered and
     /// compared and its numbers reported, but it is `measured`, not passed or failed. The simulator
-    /// gates it as any other. Every scene is gated today: text, stickers and climb tags (prompt 310)
-    /// were measured on the phone in prompt 319's fourth pass, 0 frames over the device limits in
-    /// two runs, and are gated with them.
+    /// gates it as any other. Text, stickers and climb tags (prompt 310) were measured on the phone
+    /// in prompt 319's fourth pass, 0 frames over the device limits in two runs, and are gated with
+    /// them. The heart-rate tile's two scenes (prompt 311) are measured, not gated, until a phone
+    /// run measures them.
     var gatedOnDevice = true
 
     var isPending: Bool { pendingReason != nil }
@@ -184,8 +185,6 @@ struct StudioGoldenScene: Identifiable, Sendable {
 
 extension StudioGoldenScene {
 
-    /// The reason every placeholder for the heart-rate tile carries.
-    static let pendingHeartRate = "drawn by the compositor from prompt 311"
     static let pendingPhotos = "photo clips are not rendered yet (planned for prompt 318+)"
 
     static func clip(_ source: StudioGoldenSource, _ order: Int, trimStart: Double = 0,
@@ -306,11 +305,10 @@ extension StudioGoldenScene {
 
         // Text, stickers and climb tags, drawn by the compositor since prompt 310.
         scenes += overlayScenes
+        // The heart-rate tile, drawn by the compositor since prompt 311.
+        scenes += heartRateScenes
 
-        // Not drawn by the compositor yet. The next prompts fill these in.
-        scenes.append(StudioGoldenScene(id: "hr-tile", title: "Heart-rate tile", pendingReason: pendingHeartRate))
-        scenes.append(StudioGoldenScene(id: "hr-tile-transition", title: "Heart-rate tile across a transition",
-                                        pendingReason: pendingHeartRate))
+        // Not drawn by the compositor yet.
         scenes.append(StudioGoldenScene(id: "photo-clip", title: "Photo clip", pendingReason: pendingPhotos))
         return scenes
     }()
@@ -372,6 +370,46 @@ extension StudioGoldenScene {
         return [text, stickers, tags]
     }()
 
+    /// The heart-rate tile drawn by the compositor (prompt 311), on the 180×320 sources. Measured,
+    /// not gated, on a phone until a phone run sets their limits.
+    static let heartRateScenes: [StudioGoldenScene] = {
+        // One clip: the number steps from 118 to 131 at 0.5 s (frame 15, the first with the new
+        // number: a segment is half open), with the chart and its dot moving across the clip.
+        let tile = StudioGoldenScene(
+            id: "hr-tile", title: "Heart-rate tile",
+            clips: [clip(.portraitA, 0)],
+            frames: [3, 14, 15, 27],
+            heartRateTile: goldenTile, gatedOnDevice: false)
+
+        // Two clips and a 0.6 s dissolve (A 0–1 s, B 0.4–1.4 s): each clip's tile shows only over
+        // the stretch it owns, A's up to 0.7 s (frame 21), B's from there. Frame 20 is A's last
+        // (its number 131 and its dot at 0.67 of its chart), frame 21 B's first (118, its dot at
+        // 0.3): exactly one tile on the handover frame.
+        let a = clip(.portraitA, 0), b = clip(.portraitB, 1)
+        let transition = StudioGoldenScene(
+            id: "hr-tile-transition", title: "Heart-rate tile across a transition",
+            clips: [a, b],
+            transitions: [StudioTransition(afterClipID: a.id, kind: .dissolve, durationSec: 0.6)],
+            frames: [10, 20, 21, 35],
+            heartRateTile: goldenTile, gatedOnDevice: false)
+        return [tile, transition]
+    }()
+
+    /// The golden scenes' tile: the glass hero card, a heart rate that changes half-way through
+    /// each clip, and the sparkline chart, big enough on a 180×320 frame to read.
+    static let goldenTile = ResolvedHRTile(
+        templateRaw: HRTileTemplate.hero.rawValue, centerX: 0.5, centerY: 0.62, width: 0.86, height: 0.24,
+        showChart: true, zoneColored: true, maxHR: 190, opacity: 1, window: nil,
+        metrics: [ResolvedTileMetric(
+            metricRaw: HROverlayMetric.bpm.rawValue,
+            segments: [
+                HROverlayValues.Segment(
+                    reading: HROverlayValues.Reading(text: "118", hex: "#34C759", value: "118", unit: "BPM"),
+                    start: 0, end: 0.5),
+                HROverlayValues.Segment(
+                    reading: HROverlayValues.Reading(text: "131", hex: "#FF9500", value: "131", unit: "BPM"),
+                    start: 0.5, end: 1)])])
+
     /// The overlays as the editor hands them to the composer: a climb tag's text composed with
     /// its "Attempt N" line (`StudioRenderPlan.renderedContent`, the view model's rule). The
     /// overlay reference capture of prompt 307 passed the raw text; `rendered: false` does that.
@@ -420,7 +458,7 @@ extension StudioGoldenScene {
     /// picture-in-picture for 16 s). Only its export time and memory are reported.
     static let timed = timedScene(source: .large, transitionSec: 1.25)
 
-    /// A fixed heart-rate series for the scenes that will draw a heart-rate tile (prompt 311):
+    /// A fixed heart-rate series for the scenes that draw a heart-rate tile (prompt 311):
     /// one sample a second for 40 s, rising from 96 to 172 and easing back. Whole numbers, written
     /// out, so it is the same on every machine.
     static let heartRate: [HRPoint] = {

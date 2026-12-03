@@ -19,8 +19,10 @@ final class StudioCompositionInstruction: NSObject, AVVideoCompositionInstructio
     }
 
     let timeRange: CMTimeRange
-    /// The Core Animation tool (the HR tile, until prompt 311) draws over every frame on export.
-    let enablePostProcessing = true
+    /// No Core Animation tool draws over a Studio frame since prompt 311 (the compositor draws
+    /// the heart-rate tile), so there is no post-processing. (`true` only in the test that times
+    /// the old way, `StudioHRTileExportTimingTests`.)
+    let enablePostProcessing: Bool
     let containsTweening: Bool
     let passthroughTrackID = kCMPersistentTrackID_Invalid
     /// Only the tracks this segment draws, so AVFoundation does not decode the others.
@@ -32,15 +34,17 @@ final class StudioCompositionInstruction: NSObject, AVVideoCompositionInstructio
     let background: StudioBackground
     let main: [(layer: StudioRenderPlan.MainLayer, source: Source)]
     let pips: [(layer: StudioRenderPlan.PiPLayer, source: Source)]
-    /// Text, stickers and climb tags (prompt 310), drawn on top of everything else. The same feed
-    /// for every instruction of a composition; `nil` when there are none to draw.
+    /// Text, stickers and climb tags (prompt 310) and the heart-rate tiles (prompt 311), drawn on
+    /// top of everything else. The same feed for every instruction of a composition; `nil` when
+    /// there are none to draw.
     let overlays: StudioOverlayFeed?
 
     init(timeRange: CMTimeRange, canvas: CGSize, background: StudioBackground,
          main: [(layer: StudioRenderPlan.MainLayer, source: Source)],
          pips: [(layer: StudioRenderPlan.PiPLayer, source: Source)],
-         overlays: StudioOverlayFeed? = nil) {
+         overlays: StudioOverlayFeed? = nil, postProcessing: Bool = false) {
         self.timeRange = timeRange
+        self.enablePostProcessing = postProcessing
         self.canvas = canvas
         self.background = background
         self.main = main
@@ -55,17 +59,18 @@ final class StudioCompositionInstruction: NSObject, AVVideoCompositionInstructio
     /// The same instruction as a new object. A paused preview is asked for a new frame with a
     /// video composition whose instructions are new objects (`StudioComposer.redrawPaused`): one
     /// whose instructions are the same objects can be taken as unchanged and not drawn again.
-    func copied() -> StudioCompositionInstruction {
+    func copied(postProcessing: Bool? = nil) -> StudioCompositionInstruction {
         StudioCompositionInstruction(timeRange: timeRange, canvas: canvas, background: background,
-                                     main: main, pips: pips, overlays: overlays)
+                                     main: main, pips: pips, overlays: overlays,
+                                     postProcessing: postProcessing ?? enablePostProcessing)
     }
 }
 
 /// The Studio's **one** video compositor (prompt 300). It draws a `StudioCompositionInstruction`
 /// with Core Image: background, the main clip (orientation, crop or base frame, Ken-Burns scale,
 /// filter, adjust), the incoming clip of a transition, the picture-in-picture layers, and on top
-/// the text lines, stickers and climb tags (prompt 310) — in the preview and in the export, from
-/// the same plan. It decides nothing; `StudioRenderPlan` does.
+/// the text lines, stickers and climb tags (prompt 310) and the heart-rate tile (prompt 311) — in
+/// the preview and in the export, from the same plan. It decides nothing; `StudioRenderPlan` does.
 ///
 /// Frames are rendered one at a time on a private serial queue through one shared Metal-backed
 /// `CIContext`. Output is SDR BT.709. HDR and wide-colour sources are converted to SDR BT.709 by
@@ -119,7 +124,7 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
             kCVPixelFormatType_32BGRA],
         kCVPixelBufferMetalCompatibilityKey as String: true]
 
-    /// BGRA, which the Core Animation post-processing tool also accepts.
+    /// BGRA.
     let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
         kCVPixelBufferMetalCompatibilityKey as String: true]
@@ -261,12 +266,32 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
             result = faded(image, opacity).composited(over: result)
         }
 
-        // Text, stickers and climb tags (prompt 310): each one's finished picture, placed, turned
-        // and faded. Nothing is laid out here; `StudioOverlayRaster` drew each picture once.
+        // Text, stickers and climb tags (prompt 310), then the heart-rate tile's face and its dot
+        // (prompt 311): each one's finished picture, placed, turned and faded. Nothing is laid out
+        // here; `StudioOverlayRaster` drew each picture once (a tile's face once per reading).
+        // A tile's dot is laid on its face first and the two are faded together, once, as the
+        // Core Animation tool faded the tile's layer group: faded apart, the curve showed through
+        // a dot below full opacity (prompt 311 review).
+        var tile: (image: CIImage, opacity: Double)?
+        func layTile() {
+            if let group = tile { result = faded(group.image, group.opacity).composited(over: result) }
+            tile = nil
+        }
         for (layer, opacity) in overlays ?? instruction.overlays?.visible(at: t) ?? [] {
             guard let picture = StudioOverlayRaster.picture(for: layer.look) else { continue }
-            result = faded(encoded(overlayImage(picture, layer)), opacity).composited(over: result)
+            let image = encoded(overlayImage(picture, layer))
+            switch layer.look {
+            case .hrTile:
+                layTile()
+                tile = (image, opacity)
+            case .hrDot where tile != nil:
+                if let face = tile { tile = (image.composited(over: face.image), face.opacity) }
+            default:
+                layTile()
+                result = faded(image, opacity).composited(over: result)
+            }
         }
+        layTile()
         let finished = result.cropped(to: canvasRect)
         return finished.matchedToWorkingSpace(from: blendSpace) ?? finished
     }

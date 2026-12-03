@@ -429,22 +429,38 @@ private struct SmoothHRArea: Shape {
 
 // MARK: - Draggable + corner-resizable editor frame
 
-/// The HR tile on the studio canvas: a draggable, corner-resizable frame whose content is the live
+/// The HR tile on the studio canvas: a draggable, corner-resizable frame. Adapts `ResizableFrame`'s
+/// flicker-free pattern (handles anchored at the committed size, model written once on gesture end),
+/// but **free-aspect** and with the tile's own min sizes. Rendered as a sibling over the preview.
+///
+/// Since prompt 311 the preview's video draws the resting tile (`StudioCompositor`, the export's
+/// pixels), so this view draws only the frame and its handles over it (`compositorDraws`). While the
+/// tile is dragged or resized the compositor leaves it out (`onGesture`) and this view draws the live
 /// `HRTileView` (so resizing reflows the metrics in real time — the user watches a Scorebug shed
-/// trailing fields as they shrink it). Adapts `ResizableFrame`'s flicker-free pattern (handles anchored
-/// at the committed size, model written once on gesture end), but **free-aspect** and with the tile's
-/// own min sizes. Rendered as a sibling over the preview, like the HR chart.
+/// trailing fields as they shrink it), until the compositor shows it where it was dropped
+/// (`canvasDraws`, prompt 310's hand-over). With no compositor (a player that refused the
+/// composition) it draws the tile at all times, as before.
 struct HRTileEditorView: View {
     let tile: HRTile
     let values: HROverlayValues
     let fraction: Double
     /// Canvas width:height (e.g. 9/16) — the displayed video rect to place against.
     let ratio: CGFloat
+    /// The preview's video draws the resting tile.
+    var compositorDraws = false
+    /// The canvas draws the tile now (the hand-over after a drag, until the compositor has it back).
+    var canvasDraws = false
+    /// What the compositor's tile shows now, for accessibility ("118 BPM").
+    var compositorText: String? = nil
     /// Commit a new normalized centre + size.
     let onFrame: (CGPoint, CGSize) -> Void
+    /// A drag or a corner resize started (`true`) or ended (`false`).
+    var onGesture: (Bool) -> Void = { _ in }
 
     @GestureState private var dragTranslation: CGSize = .zero
     @GestureState private var cornerDrag: CornerDrag?
+    /// A gesture was reported started and not yet ended.
+    @State private var gestureReported = false
 
     private struct CornerDrag: Equatable { var corner: HRTileCorner; var translation: CGSize }
 
@@ -457,7 +473,7 @@ struct HRTileEditorView: View {
             let live = cornerDrag.map { resized(corner: $0.corner, translation: $0.translation, in: rect).pts }
             let outline = live ?? (center: committedCenter, size: committedSize)
             ZStack {
-                HRTileView(tile: tile, values: values, fraction: fraction)
+                tileFace
                     .frame(width: outline.size.width, height: outline.size.height)
                     .overlay(RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(SnappetColor.workout, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
@@ -467,17 +483,56 @@ struct HRTileEditorView: View {
             .contentShape(Rectangle())
             .position(x: committedCenter.x + dragTranslation.width,
                       y: committedCenter.y + dragTranslation.height)
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .updating($dragTranslation) { v, s, _ in s = v.translation }
-                    .onEnded { v in
-                        let dropped = CGPoint(x: committedCenter.x + v.translation.width,
-                                              y: committedCenter.y + v.translation.height)
-                        onFrame(ClipEditGeometry.normalizedPoint(fromPreview: dropped, in: rect), tile.size)
-                    }
-            )
+            .gesture(moveGesture(committedCenter: committedCenter, rect: rect))
         }
         .allowsHitTesting(true)
+        .onChange(of: isIdle) { _, idle in
+            // A gesture that was cancelled has no `onEnded`: end it here, after any `onEnded` of
+            // this update has committed the frame.
+            guard idle else { return }
+            DispatchQueue.main.async { endGesture() }
+        }
+    }
+
+    /// No drag and no corner resize is under way.
+    private var isIdle: Bool { dragTranslation == .zero && cornerDrag == nil }
+
+    /// The tile itself, or an invisible face of its size while the compositor draws it.
+    @ViewBuilder private var tileFace: some View {
+        if !compositorDraws || canvasDraws || !isIdle {
+            // The compositor has no live blur: the flat scrim is closer to its picture.
+            HRTileView(tile: tile, values: values, fraction: fraction, liveBlur: !compositorDraws)
+        } else {
+            Color.clear
+                .contentShape(Rectangle())
+                .accessibilityElement()
+                .accessibilityLabel(compositorText ?? "Heart-rate tile")
+                .accessibilityAddTraits(.isStaticText)
+        }
+    }
+
+    private func moveGesture(committedCenter: CGPoint, rect: CGRect) -> some Gesture {
+        DragGesture(minimumDistance: 1)
+            .updating($dragTranslation) { v, s, _ in s = v.translation }
+            .onChanged { _ in beginGesture() }
+            .onEnded { v in
+                let dropped = CGPoint(x: committedCenter.x + v.translation.width,
+                                      y: committedCenter.y + v.translation.height)
+                onFrame(ClipEditGeometry.normalizedPoint(fromPreview: dropped, in: rect), tile.size)
+                endGesture()
+            }
+    }
+
+    private func beginGesture() {
+        guard !gestureReported else { return }
+        gestureReported = true
+        onGesture(true)
+    }
+
+    private func endGesture() {
+        guard gestureReported else { return }
+        gestureReported = false
+        onGesture(false)
     }
 
     private func cornerHandles(committedSize s: CGSize, rect: CGRect) -> some View {
@@ -491,9 +546,11 @@ struct HRTileEditorView: View {
                     .highPriorityGesture(
                         DragGesture(minimumDistance: 1)
                             .updating($cornerDrag) { v, st, _ in st = CornerDrag(corner: corner, translation: v.translation) }
+                            .onChanged { _ in beginGesture() }
                             .onEnded { v in
                                 let r = resized(corner: corner, translation: v.translation, in: rect)
                                 onFrame(r.centerNorm, r.sizeNorm)
+                                endGesture()
                             }
                     )
                     .accessibilityIdentifier("studioHRTileCorner")

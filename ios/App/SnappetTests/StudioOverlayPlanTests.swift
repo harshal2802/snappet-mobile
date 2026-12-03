@@ -214,12 +214,12 @@ final class StudioOverlayPlanTests: XCTestCase {
 
     // MARK: The render check on a phone
 
-    /// Every scene is gated on a phone: text, stickers and climb tags got the device limits after
-    /// prompt 319's fourth pass measured them (0 frames over in two runs). A scene whose phone limits
-    /// are not set yet would be measured, not gated; the mechanics stay and are checked here.
-    func testEveryRenderCheckSceneIsGatedOnAPhone() {
+    /// Text, stickers and climb tags got the device limits after prompt 319's fourth pass measured
+    /// them (0 frames over in two runs). The heart-rate tile's two scenes (prompt 311) are measured,
+    /// not gated, on a phone until a phone run sets their limits.
+    func testOnlyTheHeartRateScenesAreMeasuredNotGatedOnAPhone() {
         let ungated = StudioGoldenScene.all.filter { !$0.gatedOnDevice }.map(\.id)
-        XCTAssertEqual(ungated, [], "a scene measured but not gated on a phone")
+        XCTAssertEqual(ungated, ["hr-tile", "hr-tile-transition"], "scenes measured but not gated on a phone")
         XCTAssertTrue(StudioGoldenScene.all.contains { $0.id == "text" })
         let failing = StudioSelfCheck.FrameCheck(
             frame: 3, path: .export, goldenName: "text-f003.png", outcome: .missingGolden, actualPNG: nil, diffPNG: nil)

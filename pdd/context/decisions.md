@@ -14273,3 +14273,77 @@ From the review of #512:
   and without overlays (simulator goldens); the Core Animation tool's export is the darker one.
   That export still draws the HR tile, so prompt 311 has an acceptance criterion (PLAN.md): an
   export with an HR tile has the same base brightness as one without.
+
+## 2026-12-03 — The heart-rate tile is drawn by the Studio compositor; the Studio has no Core Animation tool (prompt 311)
+
+The HR tile was the last Studio overlay drawn by `AVVideoCompositionCoreAnimationTool`, in the
+export only (the preview drew it with SwiftUI). Now `StudioCompositor` draws it in the preview and
+the export, as prompt 310 did for text, stickers and climb tags. No Studio composition sets an
+`animationTool`, and its instructions ask for no post-processing.
+
+- **Why the base was darker, and why this fixes it by construction.** The phone's fourth pass
+  (prompt 319) found the tool's export 4–11 levels darker than the compositor's: an export with a
+  tool converts the video differently. With no tool, an export with a tile and one without run the
+  same pipeline; the only difference is the tile's own pixels
+  (`StudioHRTileCompositorTests.testTheBaseIsTheSameWithAndWithoutTheTile`).
+- **The face and the dot are separate pictures.** The tile is cut into what changes per reading
+  (`HRTileLook`: the card, the chart, each metric's reading now) and what changes per frame (the
+  chart's playhead dot, `HRDotLook`, a 16 px picture placed on every frame). A face is drawn once
+  per reading, through `StudioOverlayRaster`'s cache and 80 MB LRU; the dot never redraws the
+  tile. Tile pictures are not pinned for a live feed (unlike text): a clip has up to 60 faces and
+  a long project more, and a face from a minute ago is cheap to draw again.
+- **The readings are the export's segments, not a per-frame read.** The face reads each metric's
+  display segment at the slot fraction (`HROverlayValues.segment(in:atFraction:)`), the rule the
+  export's opacity gates applied, so the file's number steps where it did, cut steps (325) and
+  `readingFraction` included. The preview now shows the same steps (it used to read every frame).
+  The gauge and the zone bar step with their reading; the old export's gauge glided between
+  readings (a keyframe animation), the preview's stepped. Stepping is the one that a still picture
+  per reading can draw, and the one the preview showed.
+- **The dot follows the export's keyframes**, not the preview's nearest point: linear between
+  `playheadKeyframes` (deduplicated as the Core Animation tool needed), coloured by the zone of the
+  bpm under it (the tool blended the colours between keys; a zone colour is what the preview drew).
+  The preview's thin rule under the dot (a SwiftUI-only extra) is gone with SwiftUI's tile.
+- **A Core Graphics port of the export's tile, not of the preview's.** `StudioHRTileRaster` draws
+  `hrTileLayer`'s tree element by element in its own bottom-left space, so the frames carry over
+  and the phone's reference (the tool's tile) is the "before" picture. Shadows: a Core Animation
+  `shadowRadius` r is a Core Graphics blur of r × 10/3 (prompt 310's match for text). The card's
+  shadow is the shadow of everything on it (one transparency layer), as a Core Animation
+  container's was. No live blur (the export never had one); the canvas's drag copy drops the blur
+  too, to be closer to the compositor's.
+- **The canvas hand-over is prompt 310's**, with a fixed id for the tile
+  (`StudioRenderPlan.hrTileOverlayID`) in the feed's hidden set. `HRTileEditorView` reports a
+  drag's or a resize's start and end; a cancelled gesture ends on the next run loop, after any
+  `onEnded` committed the frame.
+- **The preview gets the export's heart-rate content.** The preview build passes the same
+  `clipHRContent()` and session tile as the export, and every overlay-only edit pushes them into
+  the live feed (`update(heartRate:)`), so a tile edit, a metric switch or a clip's HR window
+  changes the preview without a rebuild. The session-wide fallback is now the export's rule
+  (only when no clip has its own tile) in the preview too; the preview's old per-clip fallback to
+  the whole session for a clip with no row is gone.
+- **The Core Animation tile stays for the callers outside the Studio**: "Share with heart rate"
+  (`ClipShareService`), the reel maker's scorebug (`ReelExporter`, retired at P10) and the shared
+  rally captions (`RacketVideoLibrary`). `StudioOverlays.hrTileLayer` and `StudioHRTileRaster`
+  draw the same tile; a change to its look is made in both until those callers move.
+- **The phone render check measures, does not gate, the two tile scenes** (`hr-tile`,
+  `hr-tile-transition`), as prompt 310 did for text, until a phone run measures them. The
+  simulator gates them.
+
+## 2026-12-03 — Prompt 311 review: the preview's tile follows the loaded context; one fade per tile; a cached resolve
+
+- **The overlay context refreshes the preview.** The view loads the session's max/rest HR and the
+  profile after `onAppear`, i.e. after the first preview build. `setOverlayContext` now pushes the
+  heart-rate content into the live feed, so the preview's tile is resolved like the export's from
+  the moment the context exists (it kept the 190 fallback and dropped profile metrics until the
+  next overlay edit).
+- **A tile fades as one group.** The compositor lays a tile's dot on its face and fades the pair
+  once, as the Core Animation tool faded the tile's layer tree; faded apart, the curve showed
+  through the dot below full opacity.
+- **The per-clip heart rate is cached on its inputs** (series, clips, source lengths, capture
+  clocks, max/rest HR, kcal, HRV, profile, the tile), compared by value. Every overlay-only edit
+  pushes the heart-rate content to the feed, slider ticks and text drags included, on the main
+  thread; a by-value key was chosen over invalidating at each mutation site, which would miss one
+  sooner or later. The comparison costs a pass over the series; the resolve it saves is up to 60
+  readings per metric per clip.
+- **The HR timing read-out reports the per-clip tiles only** (`StudioComposer.placedHR`, never the
+  session-wide fallback), so a failed per-clip resolve cannot pass prompt 306's "one clip, one
+  tile" check on the fallback.

@@ -10,8 +10,10 @@ import CoreGraphics
 /// 319) is what the compositor's own drawing is compared with, loosely
 /// (`StudioOverlayReferenceComparisonTests`: the two renderers do not agree pixel for pixel).
 ///
-/// Since prompt 310 a new capture draws text, stickers and climb tags with the compositor and the
-/// heart-rate tile with the Core Animation tool (`renderer`).
+/// Since prompt 311 a new capture draws everything with the compositor, the heart-rate tile
+/// included (`renderer`). The committed capture (prompt 319's fourth pass) still has the Core
+/// Animation tool's heart-rate frames: the "before" pictures prompt 311 compares the compositor's
+/// tile with (`StudioOverlayReferenceComparisonTests`).
 ///
 /// This file only describes the scenes and the list of saved files. Foundation only.
 enum StudioOverlayReference {
@@ -20,10 +22,10 @@ enum StudioOverlayReference {
     static let folderName = "studio-overlay-reference"
     static let manifestName = "manifest.json"
     /// What drew the overlays in a capture made by this code. The committed capture (2026-12-03,
-    /// prompt 319's fourth pass) was made by this code and says the same; the captures before it
+    /// prompt 319's fourth pass) says "StudioCompositor for text, stickers and climb tags (prompt
+    /// 310); AVVideoCompositionCoreAnimationTool for the heart-rate tile"; the captures before it
     /// said "AVVideoCompositionCoreAnimationTool (before prompt 305)": everything by the tool.
-    static let renderer = "StudioCompositor for text, stickers and climb tags (prompt 310); "
-        + "AVVideoCompositionCoreAnimationTool for the heart-rate tile"
+    static let renderer = "StudioCompositor for text, stickers, climb tags and the heart-rate tile (prompt 311)"
 
     /// Committed frames that show a bug in the export they were captured from, not the look the
     /// compositor is to match (prompt 307). A comparison against the reference skips them.
@@ -33,7 +35,7 @@ enum StudioOverlayReference {
     /// half-open opacity windows, `StudioOverlays.gateKeyframes`). The phone captures of 2026-11-29
     /// (prompt 319) replaced them, and the current capture, of 2026-12-03 (prompt 319's fourth
     /// pass, text, stickers and climb tags drawn by the compositor), replaced those; it shows one
-    /// tile at frame 21. Prompt 311's compositor must also draw exactly one tile there.
+    /// tile at frame 21, and so does prompt 311's compositor (`StudioRenderPlan.hrTileShown`).
     static let knownWrongFrames: Set<String> = []
 
     /// The fixed scenes. Each is one or two clips of `StudioGoldenSource.overlayBase` (540×960,
@@ -139,11 +141,11 @@ enum StudioOverlayReference {
     static func note(for machine: StudioSelfCheck.Machine) -> String {
         switch machine {
         case .device:
-            return "Rendered on a phone through the Studio export. Text, stickers and climb tags were "
-                + "drawn by the Studio compositor, the heart-rate tile by the Core Animation tool."
+            return "Rendered on a phone through the Studio export. Text, stickers, climb tags and the "
+                + "heart-rate tile were drawn by the Studio compositor."
         case .simulator:
-            return "Rendered on the simulator: NOT a reference. The simulator draws the Core Animation "
-                + "tool's boxes but not its letters (the heart-rate tile). Capture on a phone."
+            return "Rendered on the simulator: NOT a reference (a phone's encoder and fonts differ). "
+                + "Capture on a phone."
         }
     }
 

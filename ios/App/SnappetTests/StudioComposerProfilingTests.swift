@@ -146,13 +146,13 @@ final class StudioComposerProfilingTests: XCTestCase {
         // The crashing shape: clips WITH a colour filter AND a text overlay. `assemble` consumes its
         // `resolved` arg (Swift-6 `sending`), so build a fresh inline array for each call.
 
-        // Export composition KEEPS the Core Animation tool (so overlays render into the file).
+        // Neither composition has the Core Animation tool (the compositor draws overlays, prompts 310/311).
         var exportClips: [(clip: TimelineClip, asset: AVAsset)] = [
             (TimelineClip(sessionMediaID: nil, localIdentifier: "a", isPhoto: false, order: 0, filter: .vivid), asset),
             (TimelineClip(sessionMediaID: nil, localIdentifier: "b", isPhoto: false, order: 1, filter: .fade), asset)]
         let (_, exportVC, _) = try await composer.assemble(resolved: exportClips, aspect: .portrait9x16,
                                                         overlays: overlays, forPlayback: false)
-        // Since prompt 310 the compositor draws text; the tool is only there for an HR tile.
+        // The compositor draws text (prompt 310) and the HR tile (prompt 311): no tool at all.
         XCTAssertNil(exportVC?.animationTool, "text alone needs no overlay tool")
         XCTAssertEqual(StudioComposer.overlayFeed(of: exportVC)?.layers.count, 1, "the compositor draws the text")
 

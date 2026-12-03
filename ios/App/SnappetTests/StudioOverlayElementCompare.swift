@@ -68,6 +68,18 @@ struct StudioOverlayElementCompare {
 
     /// The changed pixels of `image` inside `region`, measured. `pattern` is the fixture frame.
     func measure(_ image: StudioGoldenImage, pattern: StudioGoldenImage, edges: [Bool], region: CGRect) -> Measure {
+        measure(image, region: region) { p, i in
+            guard !edges[p] else { return false }
+            let dr = abs(Int(image.rgba[i]) - Int(pattern.rgba[i]))
+            let dg = abs(Int(image.rgba[i + 1]) - Int(pattern.rgba[i + 1]))
+            let db = abs(Int(image.rgba[i + 2]) - Int(pattern.rgba[i + 2]))
+            return max(dr, dg, db) > threshold
+        }
+    }
+
+    /// The pixels of `image` inside `region` that `counts` picks (pixel index, byte index),
+    /// measured (prompt 311: the tile's near-white glyphs, its saturated curve).
+    func measure(_ image: StudioGoldenImage, region: CGRect, counts: (Int, Int) -> Bool) -> Measure {
         let w = image.width, h = image.height
         let x0 = max(0, Int(region.minX)), x1 = min(w, Int(region.maxX.rounded(.up)))
         let y0 = max(0, Int(region.minY)), y1 = min(h, Int(region.maxY.rounded(.up)))
@@ -77,12 +89,8 @@ struct StudioOverlayElementCompare {
             for y in y0 ..< y1 {
                 for x in x0 ..< x1 {
                     let p = y * w + x
-                    if edges[p] { continue }
                     let i = p * 4
-                    let dr = abs(Int(image.rgba[i]) - Int(pattern.rgba[i]))
-                    let dg = abs(Int(image.rgba[i + 1]) - Int(pattern.rgba[i + 1]))
-                    let db = abs(Int(image.rgba[i + 2]) - Int(pattern.rgba[i + 2]))
-                    guard max(dr, dg, db) > threshold else { continue }
+                    guard counts(p, i) else { continue }
                     let fx = Double(x) + 0.5, fy = Double(y) + 0.5
                     n += 1; sx += fx; sy += fy; sxx += fx * fx; syy += fy * fy; sxy += fx * fy
                     r += Double(image.rgba[i]); g += Double(image.rgba[i + 1]); b += Double(image.rgba[i + 2])
