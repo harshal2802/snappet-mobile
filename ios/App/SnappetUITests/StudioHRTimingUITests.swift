@@ -238,7 +238,9 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
         let texts = tileTexts()
         let unit = try XCTUnwrap(texts.firstIndex(of: "BPM"), "the tile shows a bpm; it shows \(texts)")
         let shown = try XCTUnwrap(unit > 0 ? texts[unit - 1] : nil)
-        let accepted = Set([bpm.rounded(), (bpm - 0.011).rounded(), (bpm + 0.011).rounded()].map { String(Int($0)) })
+        // The tile steps like the file (prompt 311): its number is the export's reading of a
+        // 60-step grid over the clip, at most 0.09 bpm from the ramp's at the playhead.
+        let accepted = Set([bpm.rounded(), (bpm - 0.1).rounded(), (bpm + 0.1).rounded()].map { String(Int($0)) })
         XCTAssertTrue(accepted.contains(shown), "the tile shows \(shown) at \(time) s for \(bpm) bpm")
         return Reading(time: time, bpm: bpm, shown: shown)
     }
@@ -333,8 +335,12 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
     }
 
     /// The texts drawn over the preview, in the tile's own order.
+    /// The tile's words. Since prompt 311 the tile is drawn into the video by the compositor; its
+    /// frame on the canvas carries what it shows as one label ("118 BPM"), split into words here.
     private func tileTexts() -> [String] {
-        app.staticTexts.matching(identifier: "studioPreview").allElementsBoundByIndex.map { $0.label }
+        app.staticTexts.matching(identifier: "studioPreview").allElementsBoundByIndex
+            .flatMap { $0.label.components(separatedBy: CharacterSet(charactersIn: " ,")) }
+            .filter { !$0.isEmpty }
     }
 
     // MARK: Getting there

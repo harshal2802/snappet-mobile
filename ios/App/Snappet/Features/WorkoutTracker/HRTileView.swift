@@ -450,6 +450,8 @@ struct HRTileEditorView: View {
     var compositorDraws = false
     /// The canvas draws the tile now (the hand-over after a drag, until the compositor has it back).
     var canvasDraws = false
+    /// What the compositor's tile shows now, for accessibility ("118 BPM").
+    var compositorText: String? = nil
     /// Commit a new normalized centre + size.
     let onFrame: (CGPoint, CGSize) -> Void
     /// A drag or a corner resize started (`true`) or ended (`false`).
@@ -504,7 +506,8 @@ struct HRTileEditorView: View {
             Color.clear
                 .contentShape(Rectangle())
                 .accessibilityElement()
-                .accessibilityIdentifier("studioHRTile")
+                .accessibilityLabel(compositorText ?? "Heart-rate tile")
+                .accessibilityAddTraits(.isStaticText)
         }
     }
 

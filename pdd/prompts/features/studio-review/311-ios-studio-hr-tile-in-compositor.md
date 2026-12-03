@@ -208,7 +208,11 @@ existing golden image changed. On a phone both scenes are measured, not gated
 - Forty faces of a 1080×1920 tile (about twice the budget) keep the cache under 80 MB at every
   step (`testTheTilesPicturesStayUnderTheBudget`).
 - The self-check's timed export has no tile: unchanged.
-- TIMING_PLACEHOLDER
+- Export time (`StudioHRTileExportTimingTests`, `.timing` marker, simulator): 20 s at 1080×1920,
+  four clips, each with a hero tile (60 readings), a zone pill and the chart: **compositor
+  12.2 s (1.64× real time)**; the same composition the old way (no tile in the compositor, the
+  Core Animation tool drawing it) 34.6 s (0.58× real time). The simulator's offline Core Animation
+  renderer is slow, so the "before" overstates what a phone paid; the phone's numbers are owed.
 
 ## Owed on device (the fourth-style automated pass)
 
@@ -232,4 +236,26 @@ existing golden image changed. On a phone both scenes are measured, not gated
 
 ## Runs
 
-RUNS_PLACEHOLDER
+iPhone 17 Pro simulator, iOS 26.5, own simulator and derived data:
+
+- New classes: `StudioHRTilePlanTests` (11), `StudioHRTileCompositorTests` (6),
+  `StudioHRTileReferenceComparisonTests` (5), `StudioHRTileExportTimingTests` (2, the 20 s one
+  with `.timing`), and `StudioGoldenFrameTests` (35, the two tile scenes among them): 0 failures
+  after the curve and dot got their own tolerances (first run: 3 curve differences, the 4:2:0
+  colour above) and the budget test was made smaller (the first, 200 faces of a 4K tile, took 269 s).
+- Full unit suite: Executed 3965 tests, 12 skipped, 4 failures, in two tests that put the Core
+  Animation tool on a Studio composition to compare with it (`ReelNumberAtCutTests`' exported zone
+  bar, `StudioOverlayCompositorTests`' highlight blend): Studio instructions no longer ask for
+  post-processing, so the tool drew nothing. They now copy the instructions with
+  `copied(postProcessing: true)`; re-run with `StudioComposerProfilingTests` and
+  `StudioHRTileExportTimingTests`: Executed 32 tests, 2 skipped, 0 failures.
+- UI: `LiveWorkoutStudioWalkthroughTests`, `StudioTimelineTouchUITests` (3) passed.
+  `StudioHRTimingUITests` (2) failed first: they read the tile's number from the SwiftUI tile's
+  texts, which the canvas no longer draws. The tile's frame now carries what the compositor's tile
+  shows as its accessibility label ("118 BPM", `compositorHRTileText`, which VoiceOver reads too),
+  and the tests accept the number within 0.1 bpm of the ramp (the tile steps like the file).
+  `StudioSelfCheckUITests` failed once on opening the `cut` scene's frames under load (every scene
+  passed, `hr-tile` and `hr-tile-transition` included). Re-run: `StudioHRTimingUITests` (2),
+  `StudioSelfCheckUITests`, `StudioTimelineTouchUITests` (3): 6 tests, 0 failures.
+  `scripts/ci-ui-shard.py`: no new UI class.
+- Device compile (`SnappetDevice`, `generic/platform=iOS`, Debug, fresh folder): BUILD SUCCEEDED.

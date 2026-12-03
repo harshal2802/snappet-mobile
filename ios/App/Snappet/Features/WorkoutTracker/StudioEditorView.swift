@@ -547,6 +547,7 @@ struct StudioEditorView: View {
                                 fraction: preview.fraction, ratio: vm.previewRatio,
                                 compositorDraws: vm.compositorDrawsHRTile,
                                 canvasDraws: vm.canvasDrawsHRTile,
+                                compositorText: vm.compositorHRTileText,
                                 onFrame: { vm.setTileFrame(center: $0, size: $1) },
                                 onGesture: { vm.hrTileGestureChanged($0) })
             .allowsHitTesting(vm.canEdit)

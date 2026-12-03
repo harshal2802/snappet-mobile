@@ -880,6 +880,18 @@ final class StudioEditorViewModel {
     /// The canvas draws the HR tile itself now (the hand-over of a drag or a resize, prompt 310's).
     var canvasDrawsHRTile: Bool { canvasDrawnOverlayID == StudioRenderPlan.hrTileOverlayID }
 
+    /// What the compositor's tile shows at the playhead, as words ("118 BPM"): its accessibility
+    /// label, since the tile is pixels in the video (prompt 311). `nil` when no tile is drawn now.
+    var compositorHRTileText: String? {
+        guard let feed = previewOverlayFeed else { return nil }
+        let t = playerGaps.playerTime(forTimelineTime: currentTime)
+        guard let layer = feed.hrLayers.first(where: { StudioRenderPlan.hrTileShown($0, at: t) }) else { return nil }
+        let words = StudioRenderPlan.hrTileLook(layer, at: t).values.map { value in
+            [value.value, value.unit].compactMap { $0 }.joined(separator: " ")
+        }
+        return words.isEmpty ? nil : words.joined(separator: ", ")
+    }
+
     /// A drag or a corner resize of the HR tile started (`true`) or ended (`false`): the tile is
     /// handed between the compositor and the canvas like a text (`overlayGestureChanged`).
     func hrTileGestureChanged(_ active: Bool) {
