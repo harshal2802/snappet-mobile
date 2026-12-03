@@ -166,9 +166,35 @@ videos in the simulator's library (three per run).
 - CI runs the isolation tests. The SnappetTests leg has a new step: `PhotosAccessGrantUITests`
   launches the app with `-uiTestRequestPhotosAccess` (DEBUG only: the app asks for Photos at
   launch) and taps "Allow Full Access" on the system dialog; then `ClipBakePhotosIsolationTests`
-  run with `-parallel-testing-enabled NO` and `SNAPPET_REQUIRE_PHOTOS=1`, which turns their skip
-  into a failure. The grant test skips itself unless `SNAPPET_GRANT_PHOTOS=1`, so the ordinary UI
-  legs never change what other tests see. It is in the `studio` area of `ci-ui-shard.py`.
+  run with `-parallel-testing-enabled NO`. The grant test skips itself unless
+  `SNAPPET_GRANT_PHOTOS=1`, so the ordinary UI legs never change what other tests see. It is in the
+  `studio` area of `ci-ui-shard.py`.
+- **CI fix (run 45980247869).** On the runner (macos-26, Xcode 26.5) the grant test tapped "Allow
+  Full Access" and the button was still there 10 s later, so the step failed before the isolation
+  tests ran. The grant test bundle was not uploaded, so what was on screen is unknown. Changes:
+  - The step first tries `xcrun simctl privacy <udid> grant photos com.snappet.app`. On the local
+    26.5 simulator it succeeds but is not honoured (the app's dialog still appears); if the runner
+    honours it, no dialog appears and the grant test has nothing to do.
+  - Two local races, found by running the step on fresh simulators: the alert is in the element
+    tree before its buttons ("unexpected dialog" with "Allow Full Access" in the dumped tree), and
+    reading the button's label after the tap fails because the element is gone. The test now
+    gives an alert 15 s to show its buttons and reads the label before tapping.
+  - The grant test waits until the button is hittable, taps up to 5 times (the last ones by
+    coordinate), looks again after every tap (a second dialog with an allow button is answered
+    too), and on failure prints the springboard's and the app's element trees and attaches a
+    screenshot. Both Photos result bundles are uploaded (`SnappetTests-photos.xcresult`).
+  - **Blocking vs non-blocking (decision):** the isolation tests failing or crashing fails the job,
+    as it should: that is the regression. Photos access that cannot be obtained on the runner does
+    not: a failed grant test and skipped isolation tests are `::warning` annotations saying the bug
+    is not guarded on that run. `SNAPPET_REQUIRE_PHOTOS` is no longer set in CI (kept for a local
+    run that must not skip).
+  - Local runs of the step (its commands, on a new iOS 26.5 simulator each time, then deleted):
+    with `simctl` grant + the old test, the isolation tests passed but the grant test failed on
+    the label read; without `simctl`, the alert race above (isolation tests skipped → the step's
+    warning). After the two fixes, three runs without `simctl`: "tap 1 on Allow Full Access",
+    the dialog closed, isolation tests Executed 2 tests, with 0 failures, each time. The step's
+    pass / skip / fail check, run on those logs and on a crash log: ran → OK, skipped → warning,
+    crash → error.
 - Nits: `ClipMediaSurface`'s `Box` doc comment is back on `Box`. `StudioMediaAvailabilityService`
   drops `AssetBox`: `PHAsset` is `Sendable` (`NS_SWIFT_SENDABLE` in the SDK), so the comment
   "PHAsset is not Sendable" was wrong.

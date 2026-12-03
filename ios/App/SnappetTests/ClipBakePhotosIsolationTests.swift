@@ -16,9 +16,9 @@ import Photos
 /// photos` is stored but not honoured, so access is given once by answering the app's Photos
 /// dialog with "Allow Full Access"; it then lasts for that simulator (`PhotosAccessGrantUITests`
 /// does that tap). Parallel testing runs on clones that do not carry the grant (skipped there):
-/// run with `-parallel-testing-enabled NO`. CI does exactly this in the SnappetTests leg, with
-/// `SNAPPET_REQUIRE_PHOTOS=1`, which turns the skip into a failure so a lost grant cannot pass
-/// silently.
+/// run with `-parallel-testing-enabled NO`. CI does exactly this in the SnappetTests leg: a failure
+/// or crash there fails the job, and a skip (no access on the runner) is a warning annotation.
+/// `SNAPPET_REQUIRE_PHOTOS=1` turns the skip into a failure, for a run that must not skip.
 ///
 /// The test videos are NOT deleted afterwards: Photos asks the user before an app deletes
 /// anything, and that dialog would also stay up. They are tiny grey videos in the simulator's

@@ -13789,9 +13789,12 @@ unless the simulator's app has full Photos access, which on the iOS 26.5 simulat
 system dialog gives (`simctl privacy grant photos` is ignored), and they skip under parallel testing
 (the clones do not carry the grant). So the ordinary unit run on CI does not guard this bug. CI's
 SnappetTests leg therefore has its own step: `PhotosAccessGrantUITests` (with
-`TEST_RUNNER_SNAPPET_GRANT_PHOTOS=1`) taps "Allow Full Access", then the isolation tests run
-serially with `TEST_RUNNER_SNAPPET_REQUIRE_PHOTOS=1`, which makes a missing grant a failure, not a
-skip. Locally, a skip still means "not run".
+`TEST_RUNNER_SNAPPET_GRANT_PHOTOS=1`) taps "Allow Full Access" (after trying `simctl privacy
+grant`), then the isolation tests run serially. A failure or crash of the isolation tests fails the
+job. Access that cannot be obtained on the runner does not: the first runner run left the dialog up
+after the tap, and a flaky system dialog must not turn the leg red. It is a `::warning` annotation
+saying the crash is not guarded on that run (the grant test prints the element trees). Locally, a
+skip still means "not run"; `SNAPPET_REQUIRE_PHOTOS=1` makes it a failure.
 
 ## 2026-11-28 — UI tests wait on the state they expect, with a 30 s ceiling; a test pauses a video it does not test (prompt 328)
 
