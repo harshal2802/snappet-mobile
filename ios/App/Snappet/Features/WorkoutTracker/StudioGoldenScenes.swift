@@ -164,8 +164,8 @@ struct StudioGoldenScene: Identifiable, Sendable {
     /// compared and its numbers reported, but it is `measured`, not passed or failed. The simulator
     /// gates it as any other. Text, stickers and climb tags (prompt 310) were measured on the phone
     /// in prompt 319's fourth pass, 0 frames over the device limits in two runs, and are gated with
-    /// them. The heart-rate tile's two scenes (prompt 311) are measured, not gated, until a phone
-    /// run measures them.
+    /// them. The heart-rate tile's two scenes (prompt 311) followed in the fifth pass, the same way.
+    /// Every scene is gated today.
     var gatedOnDevice = true
 
     var isPending: Bool { pendingReason != nil }
@@ -370,8 +370,8 @@ extension StudioGoldenScene {
         return [text, stickers, tags]
     }()
 
-    /// The heart-rate tile drawn by the compositor (prompt 311), on the 180×320 sources. Measured,
-    /// not gated, on a phone until a phone run sets their limits.
+    /// The heart-rate tile drawn by the compositor (prompt 311), on the 180×320 sources. Gated on a
+    /// phone with the device limits since prompt 319's fifth pass measured them.
     static let heartRateScenes: [StudioGoldenScene] = {
         // One clip: the number steps from 118 to 131 at 0.5 s (frame 15, the first with the new
         // number: a segment is half open), with the chart and its dot moving across the clip.
@@ -379,7 +379,7 @@ extension StudioGoldenScene {
             id: "hr-tile", title: "Heart-rate tile",
             clips: [clip(.portraitA, 0)],
             frames: [3, 14, 15, 27],
-            heartRateTile: goldenTile, gatedOnDevice: false)
+            heartRateTile: goldenTile)
 
         // Two clips and a 0.6 s dissolve (A 0–1 s, B 0.4–1.4 s): each clip's tile shows only over
         // the stretch it owns, A's up to 0.7 s (frame 21), B's from there. Frame 20 is A's last
@@ -391,7 +391,7 @@ extension StudioGoldenScene {
             clips: [a, b],
             transitions: [StudioTransition(afterClipID: a.id, kind: .dissolve, durationSec: 0.6)],
             frames: [10, 20, 21, 35],
-            heartRateTile: goldenTile, gatedOnDevice: false)
+            heartRateTile: goldenTile)
         return [tile, transition]
     }()
 

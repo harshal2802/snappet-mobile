@@ -126,6 +126,25 @@ final class TestLaunchPrefsTests: XCTestCase {
         XCTAssertEqual(launch(test: false, at: 11), .notNeeded)
     }
 
+    /// Each domain put back is flushed to its file right after it is written, before the restore returns (prompt
+    /// 319's fifth pass: the phone's file still had the cleared settings 2 s after a restore that had succeeded).
+    func testARestoreFlushesEachDomainAfterWritingIt() {
+        seedRealSettings()
+        XCTAssertEqual(launch(test: true), .saved)
+        actLikeATest()
+        var events: [String] = []
+        let logged = domains.map { d in
+            TestLaunchPrefs.Domain(name: d.name, read: d.read,
+                                   write: { events.append("write \(d.name)"); d.write($0) },
+                                   flush: { events.append("flush \(d.name)"); d.flush() })
+        }
+        let outcome = TestLaunchPrefs.run(isTestLaunch: true, restoreOnly: true, domains: logged, file: file,
+                                          now: t0.addingTimeInterval(600), settingsModifiedAt: { nil })
+        XCTAssertEqual(outcome, .restored)
+        XCTAssertEqual(events, ["write \(appName)", "flush \(appName)", "write \(groupName)", "flush \(groupName)"])
+        assertRealSettingsBack()
+    }
+
     /// A run cut short leaves a snapshot; days of another build follow. The end-of-run launch of a LATER run must
     /// not roll those days back.
     func testTheRestoreLaunchSetsAStaleSnapshotAside() {

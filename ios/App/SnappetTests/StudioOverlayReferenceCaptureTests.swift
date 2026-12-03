@@ -69,11 +69,10 @@ final class StudioOverlayReferenceCaptureTests: XCTestCase {
             StudioOverlayReference.Manifest.self,
             from: Data(contentsOf: Self.committedDirectory.appendingPathComponent(StudioOverlayReference.manifestName)))
         XCTAssertEqual(manifest.machine, StudioSelfCheck.Machine.device.rawValue, "a simulator capture is not a reference")
-        // Frozen: what the export of the committed capture wrote (prompt 319's fourth pass, after 310).
-        // Not today's `renderer` / `note(for:)`, which describe the pipeline of the build that runs and
-        // will change again when prompt 311 moves the heart-rate tile into the compositor.
-        XCTAssertEqual(manifest.renderer, "StudioCompositor for text, stickers and climb tags (prompt 310); "
-                       + "AVVideoCompositionCoreAnimationTool for the heart-rate tile")
+        // Frozen: what the export of the committed capture wrote (prompt 319's fifth pass, after 311).
+        // Not today's `renderer` / `note(for:)`, which describe the pipeline of the build that runs: the
+        // test follows the committed files, and changes only when they are replaced.
+        XCTAssertEqual(manifest.renderer, "StudioCompositor for text, stickers, climb tags and the heart-rate tile (prompt 311)")
         XCTAssertTrue(manifest.note.hasPrefix("Rendered on a phone"), manifest.note)
         XCTAssertEqual(manifest.frames.map(\.file), Array(StudioOverlayReference.fileNames.dropLast()))
         for entry in manifest.frames {

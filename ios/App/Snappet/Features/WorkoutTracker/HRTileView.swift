@@ -540,6 +540,13 @@ struct HRTileEditorView: View {
             ForEach(HRTileCorner.allCases, id: \.self) { corner in
                 Circle().fill(SnappetColor.workout).frame(width: 14, height: 14)
                     .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                    // A corner handle is its own element ("Resize, top-right corner"), with the handle's own
+                    // 14-point frame (set before `position`, which fills the tile): VoiceOver can find it, and the
+                    // device UI test drags from inside it (prompt 319's fifth pass: a drag aimed at the tile's raw
+                    // corner was not taken on the phone).
+                    .accessibilityElement()
+                    .accessibilityLabel("Resize, \(corner.name) corner")
+                    .accessibilityIdentifier("studioHRTileCorner")
                     .position(x: (s.width / 2) * corner.x + s.width / 2,
                               y: (s.height / 2) * corner.y + s.height / 2)
                     .offset(cornerDrag?.corner == corner ? cornerDrag!.translation : .zero)
@@ -553,7 +560,6 @@ struct HRTileEditorView: View {
                                 endGesture()
                             }
                     )
-                    .accessibilityIdentifier("studioHRTileCorner")
             }
         }
         .frame(width: s.width, height: s.height)
@@ -585,4 +591,12 @@ private enum HRTileCorner: CaseIterable {
     case topLeading, topTrailing, bottomLeading, bottomTrailing
     var x: CGFloat { (self == .topTrailing || self == .bottomTrailing) ? 1 : -1 }
     var y: CGFloat { (self == .bottomLeading || self == .bottomTrailing) ? 1 : -1 }
+    var name: String {
+        switch self {
+        case .topLeading: "top-left"
+        case .topTrailing: "top-right"
+        case .bottomLeading: "bottom-left"
+        case .bottomTrailing: "bottom-right"
+        }
+    }
 }

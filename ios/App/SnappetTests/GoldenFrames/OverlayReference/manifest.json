@@ -1,5 +1,5 @@
 {
-  "capturedAt" : "2026-12-03T04:30:09Z",
+  "capturedAt" : "2026-12-03T22:07:42Z",
   "device" : "iPhone — iPhone14,3, iOS 27.2.1; Snappet 0.1.0 (1), device",
   "frames" : [
     {
@@ -103,7 +103,7 @@
     }
   ],
   "machine" : "device",
-  "note" : "Rendered on a phone through the Studio export. Text, stickers and climb tags were drawn by the Studio compositor, the heart-rate tile by the Core Animation tool.",
-  "renderer" : "StudioCompositor for text, stickers and climb tags (prompt 310); AVVideoCompositionCoreAnimationTool for the heart-rate tile",
+  "note" : "Rendered on a phone through the Studio export. Text, stickers, climb tags and the heart-rate tile were drawn by the Studio compositor.",
+  "renderer" : "StudioCompositor for text, stickers, climb tags and the heart-rate tile (prompt 311)",
   "version" : 1
 }

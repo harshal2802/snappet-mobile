@@ -177,11 +177,15 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
         let p = preview.frame
         let right = moved.midX < p.midX, below = moved.midY < p.midY
         let cornerName = "\(below ? "bottom" : "top")-\(right ? "right" : "left")"
+        // The handle's own element (its label names the corner, its frame is the 14-point circle). The drag
+        // starts in the handle's quarter that lies inside the tile: only that part is inside the tile's touch
+        // area. One aimed at the tile's raw corner was not taken on the phone (fifth pass).
+        let handle = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Resize, \(cornerName) corner")).firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 5), "the tile shows its \(cornerName) resize handle")
+        XCTAssertLessThan(handle.frame.width, 30, "the handle's element is its circle, not the tile: \(handle.frame)")
         step("Drag the tile's \(cornerName) corner 40 points out (paused)", screen: "Studio editor") {
-            // 4 points inside the corner: the handle is centred on it, and only its inner quarter is
-            // inside the tile's touch area.
-            let corner = tile.coordinate(withNormalizedOffset: CGVector(dx: right ? 1 : 0, dy: below ? 1 : 0))
-                .withOffset(CGVector(dx: right ? -4 : 4, dy: below ? -4 : 4))
+            let corner = handle.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.2 : 0.8, dy: below ? 0.2 : 0.8))
             corner.press(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: right ? 40 : -40, dy: below ? 20 : -20)),
                          withVelocity: .slow, thenHoldForDuration: 0.3)
             usleep(800_000)
