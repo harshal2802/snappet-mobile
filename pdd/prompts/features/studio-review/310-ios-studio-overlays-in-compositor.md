@@ -146,3 +146,119 @@ redraw at most every 50 ms; it does not rebuild the player item.
 5. Drag, pinch and edit text on the phone: the item follows the finger, there is no flash on
    drop, no double drawing at rest.
 6. "Save to original" with a text overlay: the baked clip shows it as the preview did.
+
+## Results
+
+### Comparison with the phone's reference (`StudioOverlayReferenceComparisonTests`)
+
+Each element is measured in its own region against the known fixture picture (a pixel counts when
+a channel differs from the pattern by more than 40; pixels within 3 px of a pattern edge are left
+out on both sides, since both encoders smear them). Measured, simulator compositor (export) vs the
+phone's Core Animation export:
+
+| Element | Pixels | Centre | Box | Turn | Colour (mean RGB) |
+|---|---|---|---|---|---|
+| "REP PR" (white, shadow), f5 | 3741 / 3787 | 1.0 px apart | 156×36 / 158×37 | −0.7° / −0.3° | (206, 196, 188) / (204, 193, 184) |
+| "Second go" (italic on yellow, 10°, 80 %), f15 | 9860 / 9775 | 0.9 px | 236×93 / 235×93 | 11.9° / 12.2° | (127, 122, 102) / (117, 114, 94) |
+| star, f10 | 7520 / 7507 | 0.5 px | 130×123 / 129×124 | round | (253, 248, 248) / (253, 248, 247) |
+| flame (2×, −20°), f10 | 31446 / 31462 | 0.0 px | 211×234 / 211×234 | 68.8° / 68.9° | (255, 149, 0) / (253, 149, 0) |
+| climb tag, f10 | 20661 / 20315 | 1.0 px | 357×59 / 357×59 | 0° / 0° | (97, 97, 92) / (93, 91, 88) |
+
+"Second go" is absent on frames 5 and 27 in both (0–1 pixels). The preview path measures the same
+within a pixel or two and a few levels. The first run used a shadow blur of 6 for text with no
+highlight: "REP PR" then had 3162 pixels at (224, 219, 214), lighter than the phone's — the Core
+Animation shadow spreads further. A blur of 10 matches (3741 pixels, 2–4 levels).
+
+**Tolerances** (`StudioOverlayReferenceComparisonTests.tolerance`), each about twice the largest
+natural difference above and under the smallest mistake below:
+
+| Measure | Limit | Largest natural | Why |
+|---|---|---|---|
+| present | ≥ 150 px | 0–1 px when absent; ≥ 3598 when present | absent vs present is three orders apart |
+| pixel count | within 35 % | 5 % (preview "REP PR") | a missing glyph line or a box twice as big fails |
+| centre | 2.0 px | 1.0 px | the 4 px shift measures 4.2–4.6 px |
+| box | 8 px per side | 2 px | the black box measures 318×352 vs 211×234 |
+| turn | 4° | 0.4° | the wrong direction measures 21° (text), 38° (flame) apart |
+| brightness | 16 levels | 10 ("Second go": the yellow blended a little lighter) | a black box is 160 levels darker |
+| channel balance (R−G, G−B) | 10 levels | 6 | the orange highlight: 26 vs 3 in R−G; the red flame: 193 vs 104 |
+
+A plain per-channel colour limit did not work: the compositor's yellow box is about 8–10 levels
+lighter in every channel, and the orange-for-yellow mistake moves the channels by only 11–12 each.
+Brightness and channel balance apart separate them.
+
+**The comparison fails for each mistake** (rendered through the compositor, export, unless noted):
+
+| Mistake | What fails |
+|---|---|
+| the flame removed | flame: "missing here, drawn in the reference (0 vs 31462 pixels)" |
+| "Second go" turned −10° | centre 15.5 px; turned −9.1° vs 12.2° |
+| the flame turned +20° | box 205×258 vs 211×234; turned −72.7° vs 68.9° |
+| a black-box flame (prompt 308's bug, painted into the frame) | 66664 pixels vs 31462; box 318×352; colour (0, 0, 0) |
+| "REP PR" 4 px right | centre 4.4 / 4.3 / 4.4 px on its three frames |
+| the tag 4 px down | centre 4.6 px |
+| an orange highlight for the yellow | colour (128, 102, 103) vs (117, 114, 94) |
+| a red flame for the orange | colour (254, 61, 48) vs (253, 149, 0) |
+| "Second go" shown to the end | drawn on frame 27, missing in the reference |
+| "Second go" from 0.6 s | missing on frame 15 |
+
+### Colour, HDR and wide colour (`StudioOverlayCompositorTests`)
+
+- Orange #FF9500, white and grey #808080 stickers over a BT.709, a Display P3 and an HLG clip, on
+  the export and the preview: orange (255, 149, 0), white (255, 255, 255), grey 128–129 on all six.
+  The overlay is drawn after AVFoundation converted the source to SDR BT.709, so the source's
+  colour space and its HLG brightening (prompt 304, "Found") do not reach it, and it is never
+  brighter than the output's white.
+- The yellow highlight blended over the clip: compositor (230, 151, 35), the Core Animation tool
+  on the simulator (which draws boxes) (228, 152, 30): the same blend in encoded values.
+
+### Export time (`StudioOverlayExportTimingTests`, iPhone 17 Pro simulator, iOS 26.5)
+
+20 s at 1080×1920, four clips, 3 texts (one wrapped on a turned highlight at 80 %, one keyframed),
+2 stickers and a two-line climb tag:
+
+| | Export | Peak memory over baseline |
+|---|---|---|
+| Before (Core Animation tool, `1f621e00`) | 340.6 s (0.06× real time) | +567 MB |
+| After (compositor) | 19.8 s (1.01× real time) | +445 MB |
+
+The simulator's offline Core Animation renderer is very slow (and draws no glyphs), so the
+"before" overstates what a phone pays; the phone numbers are owed (the render check's timed
+export has no overlays; this test can be run on a device the same way).
+
+### Golden frames
+
+New, for the reasons above (no old image to replace): `text-f003/f009/f015/f023/f024`,
+`stickers-f010`, `climb-tags-f010/f029/f030/f045` (10 PNGs). Looked at each: the text frames show
+"REP PR", "Second go" turned clockwise on yellow (frames 9–23 only) and "Fade in" growing; the
+sticker frame a white star, an orange flame leaning left, a faint pink heart; the tag frames
+"Pinch Me · V5 · 40° / Attempt 2" on the dark chip (frames 10, 29) and "Blue Crux / 6c · 40° /
+Attempt 3" on blue (30, 45) — one tag on each frame at the cut. **No existing golden image
+changed**: the 66 earlier frames pass unchanged (none of those scenes has text, a sticker or a tag).
+
+### Runs (iPhone 17 Pro simulator, iOS 26.5, own simulator and derived data)
+
+- New classes: `StudioOverlayPlanTests` (13), `StudioOverlayCompositorTests` (10),
+  `StudioOverlayReferenceComparisonTests` (7): Executed 30 tests, 0 failures after the shadow and
+  colour-measure changes above (first run: 3 failures, all the "REP PR" shadow colour).
+- Full unit suite: Executed 3925 tests, 12 skipped, 9 failures — all in two
+  `StudioSelfCheckPlanTests` that counted 66 golden files and required every overlay's `content`
+  to be a fixture name (true only for picture-in-picture). Fixed; `StudioSelfCheckPlanTests` and
+  `StudioOverlayExportTimingTests` re-run: Executed 24 tests, 0 failures. Every golden-frame test
+  passed in the full run.
+- UI: `LiveWorkoutStudioWalkthroughTests`, `StudioHRTimingUITests` (2), `StudioSelfCheckUITests` (now 18 scenes pass, `text` among them), `StudioTimelineTouchUITests` (3): Executed 7 tests, with 0 failures. `scripts/ci-ui-shard.py --check`: ok (no new UI class).
+- Device compile (`generic/platform=iOS`, Debug, fresh folder): BUILD SUCCEEDED.
+
+## Not done
+
+- **The paused player's redraw** (setting the item's video composition again after an overlay edit)
+  is not tested on a player: the tests show that the same video composition draws the feed's new
+  state (`testThePreviewsLiveFeedChangesWhatIsDrawn`, through `AVAssetImageGenerator`) and that the
+  editor updates and hides in the feed without a rebuild, but not that a paused `AVPlayer` shows the
+  new frame at once. "Owed on device" 5.
+- The reel maker, "Share with heart rate" and the shared rally video keep the Core Animation tool
+  (see the table above); nothing there changed.
+- The HR tile is prompt 311's; its reference frames are not compared here.
+- The device render check gets the three overlay scenes through the golden list (they run on the
+  phone against the simulator's images); the phone limits of prompt 327 were set without text, so
+  a text frame may fail there on glyph edges. If it does, the report's measured lines say by how
+  much.

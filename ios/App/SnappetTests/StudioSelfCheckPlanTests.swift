@@ -65,7 +65,7 @@ final class StudioSelfCheckPlanTests: XCTestCase {
         let names = StudioGoldenScene.fileNames
         XCTAssertEqual(Set(names).count, names.count)
         XCTAssertEqual(StudioGoldenScene.all.first { $0.id == "cut" }?.fileName(frame: 29), "cut-f029.png")
-        XCTAssertEqual(names.count, 66)
+        XCTAssertEqual(names.count, 76, "66 + text (5), stickers (1) and climb tags (4) since prompt 310")
     }
 
     /// The list covers what the compositor draws today.
@@ -91,7 +91,9 @@ final class StudioSelfCheckPlanTests: XCTestCase {
         for scene in StudioGoldenScene.rendered + [StudioGoldenScene.timed] {
             XCTAssertFalse(scene.clips.isEmpty, scene.id)
             for clip in scene.clips { XCTAssertNotNil(StudioGoldenSource(rawValue: clip.localIdentifier), scene.id) }
-            for overlay in scene.overlays { XCTAssertNotNil(StudioGoldenSource(rawValue: overlay.content), scene.id) }
+            for overlay in scene.overlays where overlay.kind == .video {
+                XCTAssertNotNil(StudioGoldenSource(rawValue: overlay.content), scene.id)
+            }
             let lastFrame = Int((scene.durationSec * 30).rounded()) - 1
             for frame in scene.frames { XCTAssertTrue((0 ... lastFrame).contains(frame), "\(scene.id) frame \(frame)") }
             XCTAssertEqual(Set(scene.frames).count, scene.frames.count, scene.id)
