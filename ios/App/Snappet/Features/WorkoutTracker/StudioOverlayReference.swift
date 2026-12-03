@@ -31,8 +31,9 @@ enum StudioOverlayReference {
     /// `ref-text-f015.png` (turned the wrong way, fixed by prompt 321) and
     /// `ref-hr-tile-transition-f021.png` (two tiles on the handover frame, fixed by prompt 325's
     /// half-open opacity windows, `StudioOverlays.gateKeyframes`). The phone captures of 2026-11-29
-    /// (prompt 319) replaced them; the last one shows one tile at frame 21. Prompt 311's
-    /// compositor must also draw exactly one tile there.
+    /// (prompt 319) replaced them, and the current capture, of 2026-12-03 (prompt 319's fourth
+    /// pass, text, stickers and climb tags drawn by the compositor), replaced those; it shows one
+    /// tile at frame 21. Prompt 311's compositor must also draw exactly one tile there.
     static let knownWrongFrames: Set<String> = []
 
     /// The fixed scenes. Each is one or two clips of `StudioGoldenSource.overlayBase` (540×960,

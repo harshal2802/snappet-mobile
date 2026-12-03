@@ -267,8 +267,12 @@ schemes:
         - SnappetUITests
   # A unit test on the person's phone (prompt 310's player check): the test host IS the app, so it is
   # launched on the in-memory test store (`-uiTestFreshStore`, a test launch: no backup, no Health, no
-  # Photos, settings saved and put back by the next device UI class's restore). Run with
-  # `-only-testing:` only; `DeviceUnitHostTests` proves the host got the argument.
+  # Photos, settings saved to a snapshot first). `DeviceUnitHostTests` proves the host got the
+  # argument and puts the settings back from the snapshot when the test bundle finishes (a run cut
+  # short is restored by the next normal launch's fallback, within 6 h). The scheme runs ONLY the
+  # tests listed in `selectedTests`: the rest of SnappetTests is not for a phone (e.g.
+  # ClipBakePhotosIsolationTests writes to Photos). Add a test here only after checking that it
+  # touches nothing outside the test store.
   SnappetDeviceUnit:
     build:
       targets:
@@ -282,7 +286,10 @@ schemes:
       environmentVariables:
         SNAPPET_DEVICE_UNIT: "1"
       targets:
-        - SnappetTests
+        - name: SnappetTests
+          selectedTests:
+            - DeviceUnitHostTests
+            - StudioOverlayCompositorTests/testAPlayingPlayerShowsAnOverlayEditWithinAFewFrames
   # Device UI runs on the person's phone (prompt 319): no automatic screenshots or UI snapshots. The
   # tests take their own (`DeviceStepTestCase`), only of Snappet; a system screenshot at a failure could
   # show another app.

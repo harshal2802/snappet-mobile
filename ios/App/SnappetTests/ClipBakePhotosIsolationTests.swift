@@ -28,6 +28,11 @@ final class ClipBakePhotosIsolationTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
+        // These tests write videos straight into the library and never delete them: never on a
+        // phone, whose library is the person's (prompt 319's review of the device unit scheme).
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("simulator only: these tests add videos to the Photos library and do not delete them")
+        #endif
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status != .authorized else { return }
         let why = "Full Photos access is not granted to the app on this simulator (status \(status.rawValue)): "

@@ -190,8 +190,11 @@ Added for it:
 - The `SnappetDeviceUnit` scheme runs a UNIT test on the phone (310's playing-player check). The
   hosted unit test's host is the app itself, so the scheme launches it with `-uiTestFreshStore` (a
   test launch). `DeviceUnitHostTests` proves that the host got the argument (it is skipped under the
-  other schemes). On the simulator this was proved before the phone run. The device UI class run
-  next puts the settings back.
+  other schemes). On the simulator this was proved before the phone run. When the test bundle
+  finishes, it puts the settings back from the launch's snapshot; a run cut short is restored by
+  the next normal launch's fallback, within 6 h. The scheme runs only the tests it lists
+  (`selectedTests`). `ClipBakePhotosIsolationTests`, which writes to Photos, now skips anywhere but
+  the simulator (found in review).
 - `testAPlayingPlayerShowsAnOverlayEditWithinAFewFrames` prints the player's state when it does not
   play.
 

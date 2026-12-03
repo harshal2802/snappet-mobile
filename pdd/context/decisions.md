@@ -14229,12 +14229,24 @@ From the review of #512:
 - **A hosted unit test on a device runs inside the real app**, so its host would open the person's
   store, backup and Health. The `SnappetDeviceUnit` scheme passes `-uiTestFreshStore` to the test
   host. That makes it a test launch (prompt 320): the in-memory store, nothing outside it, and
-  settings saved before anything touches them. The device UI class run next restores the settings.
+  settings saved before anything touches them.
   The alternative was to treat every XCTest host as a test launch in the app. It was rejected
   because it changes what the simulator's unit tests run against.
-- **`DeviceUnitHostTests` proves it**: it asserts `UITestStore.onTestLaunch` and is run first in
-  every device unit run. The argument reaching the host was first proved on the simulator. It is
-  skipped under the other schemes (`SNAPPET_DEVICE_UNIT`).
+- **`DeviceUnitHostTests` proves it, and restores the settings**: it asserts
+  `UITestStore.onTestLaunch` and is run in every device unit run. The argument reaching the host
+  was first proved on the simulator. It is skipped under the other schemes
+  (`SNAPPET_DEVICE_UNIT`). It also registers a test observer that, when the test bundle finishes,
+  runs the same restore as the UI-test helper's `-uiTestRestorePrefs` launch, inside the host (the
+  snapshot this launch saved goes back, then it is deleted). A run cut short is left to the
+  `TestLaunchPrefs` fallback on the next normal launch, within 6 h. (An earlier wording here said
+  the next device UI class restored them; that holds only when one runs after.)
+- **The device unit scheme runs only the tests it lists** (`selectedTests` →
+  `useTestSelectionWhitelist`): a plain `xcodebuild test -scheme SnappetDeviceUnit` must not run the
+  rest of SnappetTests on a phone. Found in review: `ClipBakePhotosIsolationTests` adds videos to
+  Photos and never deletes them, and it skipped only without full Photos access, which the
+  person's phone has. It now also skips everywhere but the simulator, the only test in
+  SnappetTests that writes Photos itself (the others use fakes). Both layers stay: the list stops
+  a whole-target run, and the skip stops the test if it is ever listed.
 - **"Save to original" with a text is checked in screenshots of the paused preview**. The check
   compares the text's box before the text, with the live text, and after the bake. After the bake
   the text stands down and must come from the pixels. No new read-out was needed: the chip's
