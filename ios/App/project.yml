@@ -285,11 +285,18 @@ schemes:
         "-uiTestFreshStore": true
       environmentVariables:
         SNAPPET_DEVICE_UNIT: "1"
+        # The full 20 s timed exports (the repo's `.timing` marker file is not on the phone).
+        SNAPPET_DEVICE_TIMING: "1"
       targets:
         - name: SnappetTests
+          # Each renders the golden fixtures into the app's temporary folder only (checked, prompt 319's
+          # fifth pass): no store, no settings, no Photos.
           selectedTests:
             - DeviceUnitHostTests
             - StudioOverlayCompositorTests/testAPlayingPlayerShowsAnOverlayEditWithinAFewFrames
+            - StudioHRTileCompositorTests/testTheBaseIsTheSameWithAndWithoutTheTile
+            - StudioHRTileExportTimingTests/testExportTimeWithATile
+            - StudioOverlayExportTimingTests/testExportTimeWithOverlays
   # Device UI runs on the person's phone (prompt 319): no automatic screenshots or UI snapshots. The
   # tests take their own (`DeviceStepTestCase`), only of Snappet; a system screenshot at a failure could
   # show another app.

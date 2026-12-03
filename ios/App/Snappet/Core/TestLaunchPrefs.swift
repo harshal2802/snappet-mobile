@@ -91,6 +91,10 @@ enum TestLaunchPrefs {
         let name: String
         let read: () -> [String: Any]?
         let write: ([String: Any]?) -> Void
+        /// Writes what `write` put back to the settings file now (prompt 319's fifth pass: a restore made just before
+        /// the process ended was still only in cfprefsd a couple of seconds later, so a check that read the file saw
+        /// the cleared settings).
+        var flush: () -> Void = {}
 
         /// A `UserDefaults` persistent domain by name (the app's bundle id, or an App Group suite).
         static func defaults(_ defaults: UserDefaults, name: String) -> Domain {
@@ -99,6 +103,10 @@ enum TestLaunchPrefs {
                    write: { value in
                        if let value, !value.isEmpty { defaults.setPersistentDomain(value, forName: name) }
                        else { defaults.removePersistentDomain(forName: name) }
+                   },
+                   flush: {
+                       defaults.synchronize()
+                       CFPreferencesAppSynchronize(name as CFString)
                    })
         }
     }
@@ -185,6 +193,7 @@ enum TestLaunchPrefs {
             // A domain the snapshot does not name is left alone (a newer build may cover more).
             guard let value = saved[domain.name] as? [String: Any] else { continue }
             domain.write(value)
+            domain.flush()   // on disk before the process can end (the restore launch and the unit host end right after)
         }
         do { try fileManager.removeItem(at: claimed) } catch {
             log.error("restored, but the used snapshot was not deleted: \(error.localizedDescription, privacy: .public)")

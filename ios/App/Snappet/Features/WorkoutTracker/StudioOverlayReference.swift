@@ -10,10 +10,8 @@ import CoreGraphics
 /// 319) is what the compositor's own drawing is compared with, loosely
 /// (`StudioOverlayReferenceComparisonTests`: the two renderers do not agree pixel for pixel).
 ///
-/// Since prompt 311 a new capture draws everything with the compositor, the heart-rate tile
-/// included (`renderer`). The committed capture (prompt 319's fourth pass) still has the Core
-/// Animation tool's heart-rate frames: the "before" pictures prompt 311 compares the compositor's
-/// tile with (`StudioOverlayReferenceComparisonTests`).
+/// Since prompt 311 a capture draws everything with the compositor, the heart-rate tile included
+/// (`renderer`); the committed capture (prompt 319's fifth pass) is one.
 ///
 /// This file only describes the scenes and the list of saved files. Foundation only.
 enum StudioOverlayReference {
@@ -21,10 +19,10 @@ enum StudioOverlayReference {
     /// The folder the frames are saved to, inside the temporary directory.
     static let folderName = "studio-overlay-reference"
     static let manifestName = "manifest.json"
-    /// What drew the overlays in a capture made by this code. The committed capture (2026-12-03,
-    /// prompt 319's fourth pass) says "StudioCompositor for text, stickers and climb tags (prompt
-    /// 310); AVVideoCompositionCoreAnimationTool for the heart-rate tile"; the captures before it
-    /// said "AVVideoCompositionCoreAnimationTool (before prompt 305)": everything by the tool.
+    /// What drew the overlays in a capture made by this code; the committed capture (2026-12-03,
+    /// 22:07 UTC, prompt 319's fifth pass) says the same. Earlier captures said "StudioCompositor for
+    /// text, stickers and climb tags (prompt 310); AVVideoCompositionCoreAnimationTool for the
+    /// heart-rate tile" (fourth pass) and "AVVideoCompositionCoreAnimationTool (before prompt 305)".
     static let renderer = "StudioCompositor for text, stickers, climb tags and the heart-rate tile (prompt 311)"
 
     /// Committed frames that show a bug in the export they were captured from, not the look the

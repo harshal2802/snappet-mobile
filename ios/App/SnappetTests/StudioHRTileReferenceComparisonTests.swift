@@ -3,8 +3,9 @@ import XCTest
 
 /// The compositor's heart-rate tile against the phone's overlay reference (prompt 311). The
 /// reference's six heart-rate frames (`GoldenFrames/OverlayReference`, `ref-hr-tile` and
-/// `ref-hr-tile-transition`, captured on an iPhone 13 Pro Max in prompt 319's fourth pass) were
-/// drawn by the Core Animation tool; the same scenes are rendered here through the compositor on
+/// `ref-hr-tile-transition`, captured on an iPhone 13 Pro Max in prompt 319's fifth pass) were
+/// drawn by the compositor on the phone (the fourth pass's, which this test was written against,
+/// by the Core Animation tool); the same scenes are rendered here through the compositor on
 /// the simulator, on the export and the preview, and compared **element by element**, loosely, as
 /// prompt 310 compared text (`StudioOverlayElementCompare`):
 ///
@@ -15,8 +16,7 @@ import XCTest
 /// - **curve**: the strongly coloured pixels in the chart's strip (the zone-banded line);
 /// - **dot**: the white disc of the chart's playhead dot in the chart's strip.
 ///
-/// The video under the tile is not compared here: the reference's base is the Core Animation
-/// tool's darker one (prompt 319), and `StudioHRTileCompositorTests` checks the base.
+/// The video under the tile is not compared here: `StudioHRTileCompositorTests` checks the base.
 final class StudioHRTileReferenceComparisonTests: StudioFixtureTestCase {
 
     override class var sources: [StudioGoldenSource] { [.overlayBase] }

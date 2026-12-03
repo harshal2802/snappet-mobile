@@ -109,6 +109,104 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
         closeStudio()
     }
 
+    /// Prompt 311, owed on device 6: the tile follows a drag and a corner resize, paused and
+    /// playing, and there is one tile at rest after each. Every picture is of the paused preview
+    /// at 0 s (the same frame of the video), so the tile's old place can be compared with the
+    /// picture taken before the tile was switched on: a tile left behind there (a double tile)
+    /// changes it. A flash at the drop lasts a frame or two and is for the person's eyes.
+    func testTheTileFollowsADragAndAResizeWithOneTileAtRest() throws {
+        try openSession()
+        try openStudio(for: clipA)
+        seekToStart()
+        let preview = any("studioPreview")
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        sleep(1)
+        let plain = XCUIScreen.main.screenshot()
+        addHeartRateTile()
+        let tiles = app.staticTexts.matching(NSPredicate(format: "identifier == 'studioPreview' AND label CONTAINS 'BPM'"))
+        let tile = tiles.firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        seekToStart()
+        sleep(1)
+        let start = tile.frame
+        // Away from where it is: up when there is room above, else down; far enough that the old and
+        // the new box do not overlap.
+        let room = start.minY - preview.frame.minY
+        let dy = room > start.height + 40 ? -(start.height + 30) : start.height + 30
+        var lines: [String] = []
+
+        func checkAtRest(_ name: String, oldBox: CGRect, expectedCenter: CGPoint?) throws -> CGRect {
+            seekToStart()
+            sleep(1)
+            XCTAssertEqual(tiles.count, 1, "\(name): one tile on the canvas")
+            let now = tile.frame
+            let shot = XCUIScreen.main.screenshot()
+            let present = try ScreenshotPixels.meanDifference(plain, shot, in: now)
+            var line = String(format: "%@: tile at %.0f,%.0f %.0f×%.0f pt; its box vs no tile %.2f", name,
+                              now.minX, now.minY, now.width, now.height, present)
+            XCTAssertGreaterThan(present, 4, "\(name): the tile is drawn where its frame is")
+            if let expectedCenter {
+                let off = hypot(now.midX - expectedCenter.x, now.midY - expectedCenter.y)
+                line += String(format: "; %.1f pt from where the finger left it", off)
+                XCTAssertLessThan(off, 12, "\(name): the tile follows the finger")
+            }
+            let old = oldBox.insetBy(dx: 4, dy: 4)
+            if !old.intersects(now) {
+                let ghost = try ScreenshotPixels.meanDifference(plain, shot, in: old)
+                line += String(format: "; its old place vs no tile %.2f", ghost)
+                XCTAssertLessThan(ghost, 3, "\(name): nothing is left at the tile's old place (no double tile)")
+            }
+            print("StudioHRTiming tile \(line)")
+            observed("Read: \(line)", screen: "Studio editor")
+            lines.append(line)
+            return now
+        }
+
+        // 1. Paused: drag the tile.
+        step("Drag the tile \(Int(dy)) points (paused)", screen: "Studio editor") {
+            let from = tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 0, dy: dy)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+            usleep(800_000)
+        }
+        let moved = try checkAtRest("paused drag", oldBox: start,
+                                    expectedCenter: CGPoint(x: start.midX, y: start.midY + dy))
+
+        // 2. Paused: pull out the corner that faces the middle of the preview (a corner pulled past
+        // the preview's edge is held there and does not grow the tile).
+        let p = preview.frame
+        let right = moved.midX < p.midX, below = moved.midY < p.midY
+        let cornerName = "\(below ? "bottom" : "top")-\(right ? "right" : "left")"
+        // The handle's own element (its label names the corner, its frame is the 14-point circle). The drag
+        // starts in the handle's quarter that lies inside the tile: only that part is inside the tile's touch
+        // area. One aimed at the tile's raw corner was not taken on the phone (fifth pass).
+        let handle = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Resize, \(cornerName) corner")).firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 5), "the tile shows its \(cornerName) resize handle")
+        XCTAssertLessThan(handle.frame.width, 30, "the handle's element is its circle, not the tile: \(handle.frame)")
+        step("Drag the tile's \(cornerName) corner 40 points out (paused)", screen: "Studio editor") {
+            let corner = handle.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.2 : 0.8, dy: below ? 0.2 : 0.8))
+            corner.press(forDuration: 0.2, thenDragTo: corner.withOffset(CGVector(dx: right ? 40 : -40, dy: below ? 20 : -20)),
+                         withVelocity: .slow, thenHoldForDuration: 0.3)
+            usleep(800_000)
+        }
+        let resized = try checkAtRest("corner resize", oldBox: moved, expectedCenter: nil)
+        XCTAssertGreaterThan(resized.width, moved.width + 10, "the corner drag makes the tile bigger")
+
+        // 3. Playing: drag it back.
+        let play = app.buttons["studioPlayPause"]
+        step("Tap Play", screen: "Studio editor — playing") { play.tap(); usleep(700_000) }
+        step("Drag the tile \(Int(-dy)) points (playing)", screen: "Studio editor — playing") {
+            let from = tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -dy)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        step("Tap Pause", screen: "Studio editor") { play.tap(); usleep(500_000) }
+        _ = try checkAtRest("playing drag", oldBox: resized,
+                            expectedCenter: CGPoint(x: resized.midX, y: resized.midY - dy))
+        closeStudio()
+    }
+
     private func unbakedClipReadsOffsetPlusTime() throws {
         try openStudio(for: clipA)
         XCTAssertEqual(debug("previewBPM"), "none", "a new project has no heart-rate tile")

@@ -169,8 +169,8 @@ enum StudioSelfCheck {
     /// did not check anything, so it fails too. Otherwise every frame on every path must pass.
     ///
     /// `gated: false` (a scene whose phone limits are not set yet, `StudioGoldenScene.gatedOnDevice`;
-    /// today the heart-rate tile's two scenes, prompt 311; text, stickers and climb tags were measured
-    /// this way until prompt 319's fourth pass): a scene that rendered every frame is `measured`, with how many frames are
+    /// none today: text, stickers and climb tags were measured this way until prompt 319's fourth pass,
+    /// the heart-rate tile's two scenes until the fifth): a scene that rendered every frame is `measured`, with how many frames are
     /// over today's limits; a render error or a missing frame still fails it.
     static func status(frames: [FrameCheck], expectedFrames: Int, error: String? = nil,
                        gated: Bool = true) -> Status {

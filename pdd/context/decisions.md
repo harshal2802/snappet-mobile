@@ -14347,3 +14347,40 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
 - **The HR timing read-out reports the per-clip tiles only** (`StudioComposer.placedHR`, never the
   session-wide fallback), so a failed per-clip resolve cannot pass prompt 306's "one clip, one
   tile" check on the fallback.
+
+## 2026-12-03 — The fifth phone pass (prompt 311) and its follow-ups (prompt 319e)
+
+- **A settings restore writes through to the file** (`TestLaunchPrefs.Domain.flush`: `UserDefaults.synchronize`
+  and `CFPreferencesAppSynchronize` after each domain is put back). On MrRobot the unit host's restore had
+  worked, but the settings file still showed 8 cleared keys 2 s after the run. The values were in cfprefsd: the
+  next test launch's snapshot held them. A check that reads the file could not tell that apart from data loss.
+  The restore-only launch and the unit host both end right after restoring, so the write-through is in the
+  restore itself. The device runs' settings checks also poll the file for up to 60 s, before and after every
+  test class. A test launch must never start while the settings are cleared, because its snapshot would then
+  save the cleared state.
+- **`hr-tile` and `hr-tile-transition` are gated on a phone with the existing device limits.** They had 0 of 8
+  frames over them in two render-check runs. The worst values measured:
+  - `hr-tile`: export brightness 31, colour 11, at an edge 7.7, region brightness 1.5; preview brightness 33,
+    colour 10, at an edge 7.7, region brightness 1.5.
+  - `hr-tile-transition`: export brightness 23, colour 10, at an edge 6.3, region brightness 1.2; preview
+    brightness 11, at an edge 6.1, region brightness 0.9.
+
+  Every render-check scene is gated on a phone now.
+- **The base-with-and-without-the-tile test allows a 99th percentile of 3 on a phone** (2 on the simulator).
+  - **Phone, export path:** 3 at frame 3 and 2 at frames 15 and 27; mean 0.064 / 0.052 / 0.052; max 13 / 11 /
+    11; brightness 119.55 with the tile, 119.54 without, over 369,684 pixels.
+  - **Phone, preview path:** identical (max 0).
+
+  This is the phone's encoder coding the blocks beside the tile differently, not a lighter or darker base.
+  The brightness and mean limits (0.5) are unchanged.
+- **The overlay reference is the compositor's capture of 2026-12-03 22:07 UTC.** Its frozen `renderer` is
+  "StudioCompositor for text, stickers, climb tags and the heart-rate tile (prompt 311)".
+  - **Text, sticker and climb-tag frames:** byte-identical to the fourth pass's.
+  - **The six heart-rate frames:** the compositor's tile. The layout is the same, the dot moves along the curve,
+    and there is one tile at frame 21. The video under it is 4–12 levels lighter, the compositor's base.
+- **Each heart-rate tile corner handle is an accessibility element** ("Resize, top-right corner").
+  - **Why:** the device test's drag aimed at the tile's raw corner, 4 points inside, was taken on the simulator
+    but not on the phone. The handle's own frame is the dependable target, and VoiceOver users get the handles
+    too.
+  - **Not done:** the handle's touch area was not enlarged. That would change the editor, and the phone run is
+    owed first.

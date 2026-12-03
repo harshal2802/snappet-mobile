@@ -61,6 +61,17 @@ final class StudioHRTileCompositorTests: StudioFixtureTestCase {
     /// darker on the phone, prompt 319's fourth pass.) On the preview path (no encoder) they are
     /// equal; through the export's encoder they may differ by a level where a block is coded
     /// differently, never by a shift of the whole picture.
+    /// The 99th percentile of the base's difference through the export's encoder. The phone's encoder codes the
+    /// blocks next to the tile a little differently: 3 at frame 3 on an iPhone 13 Pro Max (prompt 319's fifth pass;
+    /// mean 0.064, brightness 119.55 / 119.54, preview identical), 2 on the simulator.
+    static var exportP99Limit: Int {
+        #if targetEnvironment(simulator)
+        2
+        #else
+        3
+        #endif
+    }
+
     func testTheBaseIsTheSameWithAndWithoutTheTile() async throws {
         let fixture = try fixture()
         let with = try scene(ref: "ref-hr-tile")
@@ -78,7 +89,7 @@ final class StudioHRTileCompositorTests: StudioFixtureTestCase {
                 XCTAssertGreaterThan(d.count, 300_000, "most of the frame is compared")
                 XCTAssertEqual(d.brightA, d.brightB, accuracy: 0.5, "\(path.rawValue) f\(frame): the base is not darker or lighter")
                 XCTAssertLessThan(d.mean, 0.5, "\(path.rawValue) f\(frame)")
-                XCTAssertLessThanOrEqual(d.p99, 2, "\(path.rawValue) f\(frame)")
+                XCTAssertLessThanOrEqual(d.p99, Self.exportP99Limit, "\(path.rawValue) f\(frame)")
                 if path == .preview { XCTAssertEqual(d.max, 0, "preview f\(frame): not one pixel of the base changes") }
             }
         }
