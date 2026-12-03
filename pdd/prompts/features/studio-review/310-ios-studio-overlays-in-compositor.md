@@ -307,3 +307,9 @@ The review of #512 found no race, crash, changed golden or loosened gate; it ask
 The golden images `text-*` and `climb-tags-*` were recorded again for item 7 (the shadow's faint
 edge and the text a pixel lower; introduced by this PR, no older image changed); `stickers-f010`
 is unchanged.
+
+Runs after the follow-up (iPhone 17 Pro simulator, iOS 26.5): full unit suite, Executed 3936 tests,
+with 13 tests skipped (the new playing-player test among them) and 0 failures; every golden-frame
+test passed. UI: `LiveWorkoutStudioWalkthroughTests`, `StudioHRTimingUITests` (2),
+`StudioSelfCheckUITests`, `StudioTimelineTouchUITests` (3): Executed 7 tests, with 0 failures. Device
+compile (`generic/platform=iOS`, Debug, fresh folder): BUILD SUCCEEDED.
