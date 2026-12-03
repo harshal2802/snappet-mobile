@@ -14239,3 +14239,25 @@ From the review of #512:
   compares the text's box before the text, with the live text, and after the bake. After the bake
   the text stands down and must come from the pixels. No new read-out was needed: the chip's
   absence shows the stand-down.
+- **Text, stickers and climb tags are gated on a phone with the existing device limits** (brightness
+  39, colour 22 export / 24 preview, frame 0.5 %, one region 5 %, region mean 6, at an edge 20, region
+  brightness 4). Two render-check runs on MrRobot left 0 frames over them. The worst values measured:
+  - **text**: export brightness 21, colour 12, at an edge 12.5, region brightness 1.4; preview
+    brightness 22, at an edge 7.3.
+  - **stickers**: export at an edge 5.9; preview at an edge 6.2.
+  - **climb tags**: on export, single pixels up to brightness 62, but only 0.01 % of the frame and
+    0.78 % of one region (limits 0.5 % / 5 %); at an edge 6.7, colour 11. Preview brightness 30, at
+    an edge 7.5.
+
+  Limits of their own were not needed: the overlay scenes sit inside the margins prompt 327 set
+  for the scenes without text. `gatedOnDevice` stays, for a future scene that is measured first.
+- **The overlay reference is now the compositor's capture** (prompt 307's plan once 310 landed).
+  The frozen `renderer` string in `testTheCommittedReferenceIsAWholePhoneCapture` changed with it,
+  to the new manifest's "StudioCompositor for text, stickers and climb tags (prompt 310);
+  AVVideoCompositionCoreAnimationTool for the heart-rate tile". The test freezes what the
+  committed capture says, not what today's build would write, so it changes only when the files do.
+  The six heart-rate frames are byte-identical to the old capture. In the other five the elements
+  match, and the video under them is 4–11 levels lighter. The compositor's base is the same with
+  and without overlays (simulator goldens); the Core Animation tool's export is the darker one.
+  That export still draws the HR tile, so prompt 311 has an acceptance criterion (PLAN.md): an
+  export with an HR tile has the same base brightness as one without.

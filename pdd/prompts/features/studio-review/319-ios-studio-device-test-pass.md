@@ -205,3 +205,10 @@ byte-identical. The text, sticker and climb-tag frames have the same elements in
 but the base video is 4–11 levels lighter. The goldens drawn by the compositor show the same base
 with and without overlays, so the darker base belongs to the Core Animation tool's export. The real
 store and settings were byte-identical before and after.
+
+Follow-ups, in the same change:
+- The overlay reference is replaced with this capture. The README says what changed and why the
+  base is lighter, and the frozen `renderer` string follows the new manifest.
+- Text, stickers and climb tags are gated on a phone with the existing device limits.
+- Prompt 311 gets an acceptance criterion in PLAN.md: an export with an HR tile must have the same
+  base brightness as one without.

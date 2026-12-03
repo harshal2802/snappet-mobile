@@ -214,11 +214,13 @@ final class StudioOverlayPlanTests: XCTestCase {
 
     // MARK: The render check on a phone
 
-    /// Text, stickers and climb tags are measured, not gated, on a phone until a phone run sets
-    /// their limits; on the simulator they are gated as before.
-    func testOverlayScenesAreMeasuredNotGatedOnAPhone() {
+    /// Every scene is gated on a phone: text, stickers and climb tags got the device limits after
+    /// prompt 319's fourth pass measured them (0 frames over in two runs). A scene whose phone limits
+    /// are not set yet would be measured, not gated; the mechanics stay and are checked here.
+    func testEveryRenderCheckSceneIsGatedOnAPhone() {
         let ungated = StudioGoldenScene.all.filter { !$0.gatedOnDevice }.map(\.id)
-        XCTAssertEqual(ungated, ["text", "stickers", "climb-tags"])
+        XCTAssertEqual(ungated, [], "a scene measured but not gated on a phone")
+        XCTAssertTrue(StudioGoldenScene.all.contains { $0.id == "text" })
         let failing = StudioSelfCheck.FrameCheck(
             frame: 3, path: .export, goldenName: "text-f003.png", outcome: .missingGolden, actualPNG: nil, diffPNG: nil)
         XCTAssertEqual(StudioSelfCheck.status(frames: [failing], expectedFrames: 1, gated: true).word, "fail")

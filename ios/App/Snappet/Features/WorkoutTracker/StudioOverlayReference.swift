@@ -19,8 +19,9 @@ enum StudioOverlayReference {
     /// The folder the frames are saved to, inside the temporary directory.
     static let folderName = "studio-overlay-reference"
     static let manifestName = "manifest.json"
-    /// What drew the overlays in a capture made by this code. (The committed capture says
-    /// "AVVideoCompositionCoreAnimationTool (before prompt 305)": everything by the tool.)
+    /// What drew the overlays in a capture made by this code. The committed capture (2026-12-03,
+    /// prompt 319's fourth pass) was made by this code and says the same; the captures before it
+    /// said "AVVideoCompositionCoreAnimationTool (before prompt 305)": everything by the tool.
     static let renderer = "StudioCompositor for text, stickers and climb tags (prompt 310); "
         + "AVVideoCompositionCoreAnimationTool for the heart-rate tile"
 
