@@ -1,8 +1,9 @@
-# Studio overlay reference (prompts 307, 310, 319)
+# Studio overlay reference (prompts 307, 310, 311, 319)
 
 What the Studio export draws for text, stickers, climb tags and the heart-rate tile, captured on
-a phone. Text, stickers and climb tags are drawn by the Studio compositor (prompt 310); the
-heart-rate tile is still drawn by the Core Animation tool until prompt 311 moves it. The
+a phone. In this capture text, stickers and climb tags were drawn by the Studio compositor
+(prompt 310) and the heart-rate tile by the Core Animation tool. Since prompt 311 the compositor
+draws the tile too, so the six heart-rate frames here are the "before" pictures of that move. The
 compositor's output on the simulator is compared with these frames, loosely (a phone and the
 simulator do not agree pixel for pixel).
 
@@ -45,8 +46,12 @@ simulator do not agree pixel for pixel).
 ## No known-wrong frames
 
 `StudioOverlayReference.knownWrongFrames` is empty. Frame 21 of the transition shows one tile
-(since prompt 325 a tile's opacity window ends just before its end time); prompt 311's compositor
-must also draw exactly one tile there.
+(since prompt 325 a tile's opacity window ends just before its end time), and so does the
+compositor (prompt 311: a tile is shown over `[start, end)`, `StudioRenderPlan.hrTileShown`).
+
+The heart-rate frames' video is the Core Animation tool's darker base (see above). The compositor
+draws the same base with and without a tile (`StudioHRTileCompositorTests`), so the comparison
+below measures the tile's own pixels, not the video under it.
 
 ## How it is used
 
@@ -54,7 +59,14 @@ must also draw exactly one tile there.
 through the compositor on the simulator (export and preview) and compares each element with these
 frames: present or not, centre, bounding box, turn and colour (`StudioOverlayElementCompare`; the
 tolerances are in prompt 310). The climb tag is rendered with its raw text for this, as captured.
-The heart-rate frames are prompt 311's reference.
+`StudioHRTileReferenceComparisonTests` (prompt 311) does the same for `ref-hr-tile` and
+`ref-hr-tile-transition`, with four elements: the card, the number's glyphs, the curve and the
+chart's dot (the tolerances and measured numbers are in prompt 311).
+
+**Owed (prompt 311):** a new phone capture. The tile is now the compositor's, and a new capture's
+manifest says so (`StudioOverlayReference.renderer`). When it replaces these files, the six
+heart-rate frames change (the compositor's tile, the lighter base) and the frozen `renderer` in
+`testTheCommittedReferenceIsAWholePhoneCapture` changes with them.
 
 ## Replacing the reference
 

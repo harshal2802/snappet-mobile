@@ -15,6 +15,9 @@ import os
 ///   soft black shadow. The sizes are `StudioRenderPlan`'s (the ones the Core Animation export
 ///   used, so a file looks as it did).
 /// - Stickers: `StudioOverlays.stickerImage` (prompt 308: the tinted symbol, not its raster).
+/// - The heart-rate tile's face at one moment and its chart dot (prompt 311): `StudioHRTileRaster`.
+///   A tile's face changes with its readings, so it is drawn again only when a reading changes,
+///   and those pictures are never pinned: the least recently used goes first, as for any other.
 ///
 /// **Colour.** Every picture is 8-bit sRGB, premultiplied, and tagged sRGB, the space the
 /// overlay's `#RRGGBB` is in. `StudioCompositor` converts it into the output buffer's own colour
@@ -140,6 +143,10 @@ enum StudioOverlayRaster {
         case .sticker(let sticker):
             size = StudioOverlays.stickerSize(symbol: sticker.symbol, pointSize: CGFloat(sticker.pointSize),
                                               maxSide: CGFloat(sticker.maxSide))
+        case .hrTile(let tile):
+            size = StudioHRTileRaster.pictureSize(tile)
+        case .hrDot(let dot):
+            size = StudioHRTileRaster.dotSize(dot)
         }
         if let size {
             cache.withLock { state in
@@ -173,6 +180,8 @@ enum StudioOverlayRaster {
         switch look {
         case .text(let text): return drawText(text)
         case .sticker(let sticker): return drawSticker(sticker)
+        case .hrTile(let tile): return StudioHRTileRaster.drawTile(tile)
+        case .hrDot(let dot): return StudioHRTileRaster.drawDot(dot)
         }
     }
 
@@ -293,7 +302,7 @@ enum StudioOverlayRaster {
 
     // MARK: Bitmaps
 
-    private static func bitmap(width: Int, height: Int) -> CGContext? {
+    static func bitmap(width: Int, height: Int) -> CGContext? {
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         context?.setAllowsAntialiasing(true)
@@ -302,7 +311,7 @@ enum StudioOverlayRaster {
         return context
     }
 
-    private static func picture(_ context: CGContext) -> Picture? {
+    static func picture(_ context: CGContext) -> Picture? {
         guard let image = context.makeImage() else { return nil }
         return Picture(cgImage: image, ciImage: CIImage(cgImage: image),
                        size: CGSize(width: image.width, height: image.height))

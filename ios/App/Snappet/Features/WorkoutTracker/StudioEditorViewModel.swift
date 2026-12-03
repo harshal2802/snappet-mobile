@@ -110,8 +110,9 @@ final class StudioEditorViewModel {
     /// The preview's player. Set and cleared only by `rebuildPreview` / `teardownPlayer`, together
     /// with `state.hasPlayer`.
     private(set) var previewPlayer: AVPlayer?
-    /// The preview's text, stickers and climb tags (prompt 310): the compositor draws them from
-    /// this feed, which an overlay edit updates in place (no rebuild). Set with the player.
+    /// The preview's text, stickers, climb tags (prompt 310) and HR tile (prompt 311): the
+    /// compositor draws them from this feed, which an overlay edit updates in place (no rebuild).
+    /// Set with the player.
     @ObservationIgnored private var previewOverlayFeed: StudioOverlayFeed?
     /// The video composition the preview's item plays, set again to ask for one new frame.
     @ObservationIgnored private var previewVideoComposition: AVVideoComposition?
@@ -759,11 +760,12 @@ final class StudioEditorViewModel {
             .map { (start: $0.startSec, end: $0.endSec) })
         let playable = gaps.playable(scopedSnapshot, unavailable: unavailable)
         do {
-            // `forPlayback` drops the Core Animation overlay tool, which AVPlayerItem rejects
-            // (export-only): the HR tile is drawn by SwiftUI in the preview. Text, stickers and
-            // climb tags are drawn by the compositor in both (prompt 310).
+            // Text, stickers, climb tags (prompt 310) and the HR tile (prompt 311) are drawn by
+            // the compositor in the preview as in the export, from the same heart-rate content
+            // the export gets (`renderComposition`).
             let (comp, vc, audioMix) = try await composer.makeComposition(
-                for: playable, sourceDurations: sourceDurations, hrSamples: hrSeries, forPlayback: true)
+                for: playable, sourceDurations: sourceDurations, hrSamples: hrSeries,
+                hrTile: resolvedSessionTile(), clipHRByID: clipHRContent(), forPlayback: true)
             // A newer edit already kicked off a rebuild while we awaited — drop this stale result.
             guard generation == rebuildGeneration else { return }
             let item = AVPlayerItem(asset: comp)
@@ -799,8 +801,8 @@ final class StudioEditorViewModel {
                 attachTransport(to: player)
             }
             playerGaps = gaps
-            // The compositor draws the text, stickers and climb tags (prompt 310), unless the
-            // item refused the composition (then the canvas draws them).
+            // The compositor draws the text, stickers, climb tags and the HR tile (prompts 310,
+            // 311), unless the item refused the composition (then the canvas draws them).
             setPreviewOverlays(item.videoComposition == nil ? nil : StudioComposer.overlayFeed(of: vc),
                                videoComposition: item.videoComposition)
             send(.previewBuilt(warning: warning))
@@ -861,7 +863,32 @@ final class StudioEditorViewModel {
         guard let feed else { return }
         // An edit made while the build ran, and an overlay the canvas is drawing right now.
         feed.update(overlays: previewOverlayItems)
+        feed.update(heartRate: previewHeartRate)
         feed.setHidden(liveOverlayID.map { [$0] } ?? [])
+    }
+
+    /// The heart-rate content the preview's compositor draws: what the export gets
+    /// (`renderComposition`), so the preview's tile is the file's (prompt 311).
+    private var previewHeartRate: StudioOverlayFeed.HeartRate {
+        StudioOverlayFeed.HeartRate(clipHRByID: clipHRContent(), sessionSamples: hrSeries,
+                                    sessionTile: resolvedSessionTile())
+    }
+
+    /// Whether the preview's video draws the HR tile (prompt 311). When it does, the canvas draws
+    /// only the tile's frame and handles, and the tile itself only while it is dragged or resized.
+    var compositorDrawsHRTile: Bool { compositorDrawsOverlays }
+    /// The canvas draws the HR tile itself now (the hand-over of a drag or a resize, prompt 310's).
+    var canvasDrawsHRTile: Bool { canvasDrawnOverlayID == StudioRenderPlan.hrTileOverlayID }
+
+    /// A drag or a corner resize of the HR tile started (`true`) or ended (`false`): the tile is
+    /// handed between the compositor and the canvas like a text (`overlayGestureChanged`).
+    func hrTileGestureChanged(_ active: Bool) {
+        if active {
+            guard liveOverlayID != StudioRenderPlan.hrTileOverlayID else { return }
+            overlayGestureChanged(StudioRenderPlan.hrTileOverlayID)
+        } else if liveOverlayID == StudioRenderPlan.hrTileOverlayID {
+            overlayGestureChanged(nil)
+        }
     }
 
     /// The feed the preview's compositor draws from, and a way to give the view model one without
@@ -881,13 +908,17 @@ final class StudioEditorViewModel {
     /// An overlay that left the project mid-gesture (Undo of its add, a delete) stops being live.
     private func refreshPreviewOverlays() {
         forgetVanishedLiveOverlay()
-        guard let feed = previewOverlayFeed, feed.update(overlays: previewOverlayItems) else { return }
+        guard let feed = previewOverlayFeed else { return }
+        let overlaysChanged = feed.update(overlays: previewOverlayItems)
+        let tileChanged = feed.update(heartRate: previewHeartRate)
+        guard overlaysChanged || tileChanged else { return }
         requestOverlayRedraw()
     }
 
     /// The overlay being dragged, or the one the canvas draws, is no longer in the project.
     private func forgetVanishedLiveOverlay() {
-        let ids = Set(snapshot.overlays.map(\.id))
+        var ids = Set(snapshot.overlays.map(\.id))
+        if hrTile != nil { ids.insert(StudioRenderPlan.hrTileOverlayID) }   // the HR tile (prompt 311)
         if let live = liveOverlayID, !ids.contains(live) {
             liveOverlayID = nil
             previewOverlayFeed?.setHidden([])
@@ -1370,8 +1401,8 @@ final class StudioEditorViewModel {
         }
         isVideo ? edit(t) : editOverlaysOnly(t)
     }
-    /// Resize an overlay. For text/sticker/climb-name this scales the font (no playback rebuild — they
-    /// render via the export-only Core Animation tool); a PiP `.video` is in the composition so it
+    /// Resize an overlay. For text/sticker/climb-name this scales the font (no playback rebuild — the
+    /// compositor draws them from the live feed, prompt 310); a PiP `.video` is in the composition so it
     /// rebuilds. PiP frame sizing normally goes through `setOverlayFrame` (per-axis); this is the
     /// uniform-scale path used by the Size slider / pinch.
     func setOverlayScale(_ id: UUID, _ scale: Double) {
@@ -1441,7 +1472,7 @@ final class StudioEditorViewModel {
         edit { StudioProjectEditor.setBaseFrame($0, center: c, size: size) }
     }
 
-    // MARK: Heart-rate chart overlay (preview = SwiftUI layer; export = Core Animation; no rebuild)
+    // MARK: Heart-rate tile (drawn by the compositor in the preview and the export, prompt 311; no rebuild)
 
     func toggleHROverlay() {
         if hrOverlay == nil {
@@ -1688,7 +1719,8 @@ final class StudioEditorViewModel {
     /// offsets, or no tile. The composer places each entry at the clip's output slot.
     /// Internal (not private) so a test can hand it to `StudioComposer.placedHR`, as the export does.
     func clipHRContent() -> [UUID: StudioClipHRContent] {
-        guard !hrSeries.isEmpty else { return [:] }
+        // No tile → no per-clip HR content (asked first: the preview asks on every overlay edit).
+        guard !hrSeries.isEmpty, let tile = snapshot.hrOverlay?.tile else { return [:] }
         // A clip baked with a tile gets no entry (prompt 295): the tile is in its pixels.
         let videoClips = visibleSnapshotClips.filter { !$0.isPhoto && !ClipBakePlan.hidesHRTile(over: $0) }
         // Each clip's EXTENDED window (prompt 115): footage widened by its lead-in/tail, so the burned
@@ -1703,9 +1735,8 @@ final class StudioEditorViewModel {
             if let hr = result.data { resolved[clip.id] = hr }
         }
         guard hasClock, !resolved.isEmpty else { return [:] }
-        // One composite tile per clip, resolved over the clip's own capture window. No tile → no per-clip
-        // HR content (legacy free-floating badges were removed once everything migrates to a tile).
-        guard let tile = snapshot.hrOverlay?.tile else { return [:] }
+        // One composite tile per clip, resolved over the clip's own capture window (legacy
+        // free-floating badges were removed once everything migrates to a tile).
         return resolved.mapValues { StudioClipHRContent(samples: $0.samples, tile: $0.values.resolveTile(tile)) }
     }
 

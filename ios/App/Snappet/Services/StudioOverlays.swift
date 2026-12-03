@@ -5,35 +5,20 @@ import SwiftUI
 import CoreText
 
 /// Builds the Core Animation overlay layer tree, composited into an export via
-/// `AVVideoCompositionCoreAnimationTool`. Since prompt 310 the **Studio** hands it only the HR tile
-/// (until prompt 311): its text, stickers and climb tags are drawn by `StudioCompositor`
-/// (`StudioOverlayRaster`), in the preview and the export. The text kinds below are still drawn here
-/// for the callers that do not use the Studio compositor: the reel maker's captions
-/// (`ReelExporter`, retired at PLAN P10) and the shared rally video's captions
-/// (`RacketVideoLibrary`); "Share with heart rate" (`ClipShareService`) hands it the HR tile and
-/// its own title layers.
+/// `AVVideoCompositionCoreAnimationTool`. **The Studio does not use it any more** (prompt 311): its
+/// text, stickers, climb tags (prompt 310) and heart-rate tile (prompt 311) are drawn by
+/// `StudioCompositor` (`StudioOverlayRaster`, `StudioHRTileRaster`), in the preview and the export.
+/// It is kept for the callers that do not use the Studio compositor: the reel maker's captions and
+/// scorebug tile (`ReelExporter`, retired at PLAN P10), "Share with heart rate"
+/// (`ClipShareService`: the HR tile and its own title layers) and the shared rally video's captions
+/// (`RacketVideoLibrary`). `StudioHRTileRaster` is this file's HR tile drawn with Core Graphics; a
+/// change to the tile's look is made in both until those callers move.
 /// Each text `OverlayItem` becomes a CATextLayer positioned (normalized → canvas via
 /// `ClipEditGeometry.layerPoint`), scaled, rotated, coloured, and **time-gated** to `[startSec,
 /// endSec]` by an opacity keyframe so it appears/disappears on cue. Device-only render (the
 /// simulator's offline renderer draws no glyphs).
 
-/// One video clip's HR placed on the composed output timeline — the per-clip analogue of the
-/// session-wide `(hrSamples, hrTile)` pair. `samples` are already sliced to the clip's capture window
-/// and rebased to clip-local time (`StudioHRPlacement` + `HRWindowSlicer`); the chart normalizes its own
-/// x-axis, so only the relative shape matters. `Sendable` so it crosses into the AVFoundation export actor.
-struct PlacedClipHR: Sendable, Equatable {
-    var startSec: Double          // clip's start on the output timeline
-    var durationSec: Double       // clip's output (trim+speed) length
-    var samples: [HRPoint]
-    /// The resolved HR stat **tile** for this clip — one composite tile drawn at the clip's slot.
-    var tile: ResolvedHRTile? = nil
-    /// When the tile is shown, if that is not the whole slot (prompt 303): during a transition two
-    /// slots overlap, and each clip's tile is shown only over the stretch the clip owns
-    /// (`StudioRenderPlan.PlacedMain.ownedStartSec`). `nil` = the slot's own start / end. The
-    /// tile's values and its chart keep running over the whole slot either way.
-    var visibleStartSec: Double? = nil
-    var visibleEndSec: Double? = nil
-}
+// `PlacedClipHR` lives in `StudioHRTilePlan.swift` (prompt 311).
 
 enum StudioOverlays {
 
@@ -267,17 +252,16 @@ enum StudioOverlays {
 
     /// When a clip's tile is shown, in output seconds: its slot, narrowed to the given stretch.
     /// The stretch cannot reach outside the slot.
+    /// The same rule as the compositor's (`StudioRenderPlan.hrTileGate`).
     static func tileGate(slotStartSec: Double, slotDurationSec: Double,
                          visibleStartSec: Double?, visibleEndSec: Double?) -> (start: Double, end: Double) {
-        let slotEnd = slotStartSec + max(0, slotDurationSec)
-        let start = min(slotEnd, max(slotStartSec, visibleStartSec ?? slotStartSec))
-        let end = max(start, min(slotEnd, visibleEndSec ?? slotEnd))
-        return (start, end)
+        StudioRenderPlan.hrTileGate(slotStartSec: slotStartSec, slotDurationSec: slotDurationSec,
+                                    visibleStartSec: visibleStartSec, visibleEndSec: visibleEndSec)
     }
 
     /// Whether a tile with this window is drawn at all. An empty window is not.
     static func tileIsShown(_ gate: (start: Double, end: Double)) -> Bool {
-        gate.end - gate.start > 1e-6
+        StudioRenderPlan.hrTileHasWindow(gate)
     }
 
     /// Value text for a hero / field / chip slot (issue #163), the export twin of `HRTileView`'s

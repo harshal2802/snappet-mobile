@@ -532,16 +532,24 @@ struct StudioEditorView: View {
     @ViewBuilder private var previewCanvas: some View {
             overlayCanvas
                 .allowsHitTesting(vm.canEdit)   // nothing on the canvas moves while a render runs
-            // The unified HR stat tile (the overlay redesign): one draggable + corner-resizable tile,
-            // rendered WYSIWYG with the per-clip export via the shared HRTileLayout. Any legacy
-            // free-floating-badge overlay is folded into a tile by HRTileMigration on appear.
+            // The unified HR stat tile: drawn by the preview's compositor (prompt 311, the export's
+            // pixels); this is its draggable + corner-resizable frame, which draws the tile itself
+            // only during a drag or resize. Any legacy free-floating-badge overlay is folded into a
+            // tile by HRTileMigration on appear.
             if let tile = vm.canvasHRTile {   // nil over a baked clip (prompt 295)
-                let preview = vm.previewTile
-                HRTileEditorView(tile: tile, values: preview.values,
-                                 fraction: preview.fraction, ratio: vm.previewRatio,
-                                 onFrame: { vm.setTileFrame(center: $0, size: $1) })
-                    .allowsHitTesting(vm.canEdit)
+                hrTileFrame(tile)
             }
+    }
+
+    private func hrTileFrame(_ tile: HRTile) -> some View {
+        let preview = vm.previewTile
+        return HRTileEditorView(tile: tile, values: preview.values,
+                                fraction: preview.fraction, ratio: vm.previewRatio,
+                                compositorDraws: vm.compositorDrawsHRTile,
+                                canvasDraws: vm.canvasDrawsHRTile,
+                                onFrame: { vm.setTileFrame(center: $0, size: $1) },
+                                onGesture: { vm.hrTileGestureChanged($0) })
+            .allowsHitTesting(vm.canEdit)
     }
 
     // MARK: Transport (play/pause + live timecode + undo/redo)
@@ -1130,8 +1138,8 @@ private struct StudioGridControls: View {
 }
 
 /// The text-styling sheet for the selected text / climb-name overlay: text colour, highlight (None +
-/// colours), font preset, and bold / italic. Every control commits immediately — overlays render via
-/// the export-only Core Animation tool, so there's no preview rebuild (just the WYSIWYG chip updating).
+/// colours), font preset, and bold / italic. Every control commits immediately — the compositor draws
+/// overlays from the preview's live feed (prompt 310), so there's no preview rebuild.
 private struct StudioTextStyleControls: View {
     @Bindable var vm: StudioEditorViewModel
     private let swatches = ["#FFFFFF", "#000000", "#FF3B30", "#FF9F0A", "#FFD60A", "#30D158", "#0A84FF", "#BF5AF2"]

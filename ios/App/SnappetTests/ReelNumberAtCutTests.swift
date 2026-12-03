@@ -269,6 +269,12 @@ final class ReelNumberAtCutTests: StudioFixtureTestCase {
         let mvc = try XCTUnwrap(videoComposition as? AVMutableVideoComposition)
         let canvas = mvc.renderSize
         XCTAssertEqual(composition.duration.seconds, 5, accuracy: 0.01)
+        // A Studio instruction asks for no post-processing since prompt 311 (the compositor draws
+        // the Studio's tile); the reel's Core Animation tool needs it, as `ReelExporter`'s own
+        // instructions have it.
+        mvc.instructions = mvc.instructions.map {
+            ($0 as? StudioCompositionInstruction)?.copied(postProcessing: true) ?? $0
+        }
         mvc.animationTool = try XCTUnwrap(StudioOverlays.makeAnimationTool(
             overlays: [], canvas: canvas, totalDuration: composition.duration.seconds, clipHR: placed))
         let images = try await StudioGoldenRenderer.frames(frames, composition: composition, videoComposition: mvc,

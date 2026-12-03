@@ -476,9 +476,9 @@ enum StudioGoldenRenderer {
 
     // MARK: The overlay reference
 
-    /// Render `StudioOverlayReference.scenes` through today's export (since prompt 310 the
-    /// compositor draws the text, stickers and climb tags; the Core Animation tool the heart-rate
-    /// tile) and save every frame as a PNG in `directory`, with a manifest. `directory` is
+    /// Render `StudioOverlayReference.scenes` through today's export (since prompt 311 the
+    /// compositor draws everything, the heart-rate tile included) and save every frame as a PNG in
+    /// `directory`, with a manifest. `directory` is
     /// emptied first. Returns the files written, the manifest last.
     static func captureOverlayReference(into directory: URL, machine: StudioSelfCheck.Machine,
                                         device: String, capturedAt: String) async throws -> [URL] {

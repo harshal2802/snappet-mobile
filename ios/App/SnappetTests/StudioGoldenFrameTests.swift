@@ -74,11 +74,12 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
     func testText() async throws { try await assertScene("text") }
     func testStickers() async throws { try await assertScene("stickers") }
     func testClimbTags() async throws { try await assertScene("climb-tags") }
+    // Prompt 311: the heart-rate tile, drawn by the compositor on both paths.
+    func testHeartRateTile() async throws { try await assertScene("hr-tile") }
+    func testHeartRateTileAcrossATransition() async throws { try await assertScene("hr-tile-transition") }
 
     // MARK: Placeholders — not drawn by the compositor yet
 
-    func testHeartRateTile() throws { throw XCTSkip(StudioGoldenScene.pendingHeartRate) }
-    func testHeartRateTileAcrossATransition() throws { throw XCTSkip(StudioGoldenScene.pendingHeartRate) }
     func testPhotoClip() throws { throw XCTSkip(StudioGoldenScene.pendingPhotos) }
 
     // MARK: The suite itself
@@ -90,11 +91,10 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
             "cut", "trim-speed", "crop", "base-frame", "base-frame-blur", "filters",
             "transition-dissolve", "transition-fadeThroughBlack", "transition-slideLeft",
             "transition-slideRight", "transition-zoomIn", "pip", "rotated", "ken-burns", "combined",
-            "text", "stickers", "climb-tags"])
+            "text", "stickers", "climb-tags", "hr-tile", "hr-tile-transition"])
         let pending = StudioGoldenScene.all.filter(\.isPending)
-        XCTAssertEqual(pending.map(\.id), ["hr-tile", "hr-tile-transition", "photo-clip"])
-        XCTAssertEqual(pending.map(\.pendingReason), [
-            StudioGoldenScene.pendingHeartRate, StudioGoldenScene.pendingHeartRate, StudioGoldenScene.pendingPhotos])
+        XCTAssertEqual(pending.map(\.id), ["photo-clip"])
+        XCTAssertEqual(pending.map(\.pendingReason), [StudioGoldenScene.pendingPhotos])
         XCTAssertTrue(pending.allSatisfy { $0.frames.isEmpty && $0.clips.isEmpty })
     }
 
@@ -120,7 +120,7 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
     }
 
     /// The export and the preview are built from the same plan: the same time ranges, the same
-    /// layers. Only the export has the overlay tool.
+    /// layers, the same heart-rate tiles. Neither has the Core Animation tool (prompt 311).
     func testPreviewAndExportCompositionsHaveTheSameInstructions() async throws {
         let fixture = try fixture()
         for scene in StudioGoldenScene.rendered {
@@ -132,6 +132,7 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
             let a = try XCTUnwrap(exportVC?.instructions as? [StudioCompositionInstruction], scene.id)
             let b = try XCTUnwrap(previewVC?.instructions as? [StudioCompositionInstruction], scene.id)
             XCTAssertNil(previewVC?.animationTool, scene.id)
+            XCTAssertNil(exportVC?.animationTool, "\(scene.id): the Studio export has no Core Animation tool")
             XCTAssertEqual(exportVC?.renderSize, previewVC?.renderSize, scene.id)
             XCTAssertEqual(exportVC?.frameDuration, previewVC?.frameDuration, scene.id)
             XCTAssertEqual(a.count, b.count, scene.id)
@@ -144,6 +145,8 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
                 // Text, stickers and climb tags (prompt 310): the same layers on both paths. The
                 // preview's feed is live (the editor updates it), the export's fixed.
                 XCTAssertEqual(x.overlays?.layers ?? [], y.overlays?.layers ?? [], scene.id)
+                XCTAssertEqual(x.overlays?.hrLayers ?? [], y.overlays?.hrLayers ?? [], scene.id)
+                XCTAssertEqual(x.overlays?.hrLayers.isEmpty ?? true, scene.heartRateTile == nil, scene.id)
                 XCTAssertEqual(y.overlays?.isLive, true, scene.id)
                 XCTAssertNotEqual(x.overlays?.isLive, true, scene.id)
             }

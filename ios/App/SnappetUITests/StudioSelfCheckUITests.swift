@@ -53,13 +53,13 @@ final class StudioSelfCheckUITests: XCTestCase {
         snap("01-before")
         run.tap()
 
-        // Eighteen small scenes, each through the export and the preview.
+        // Twenty small scenes, each through the export and the preview.
         let finished = NSPredicate(format: "value == 'pass' OR value == 'fail'")
         let done = expectation(for: finished, evaluatedWith: status)
         wait(for: [done], timeout: 480)
         snap("02-after")
 
-        // One element carries every scene's result: `cut=pass;…;hr-tile=skipped;…`.
+        // One element carries every scene's result: `cut=pass;…;photo-clip=skipped;…`.
         let words = try XCTUnwrap(any("studioSelfCheck.results").value as? String)
         var results: [String: String] = [:]
         for pair in words.split(separator: ";") {
@@ -67,7 +67,7 @@ final class StudioSelfCheckUITests: XCTestCase {
             if parts.count == 2 { results[String(parts[0])] = String(parts[1]) }
         }
         let rendered = results.filter { $0.value != "skipped" }
-        XCTAssertGreaterThanOrEqual(rendered.count, 18, "the scenes the compositor draws today: \(words)")
+        XCTAssertGreaterThanOrEqual(rendered.count, 20, "the scenes the compositor draws today: \(words)")
         for (id, word) in rendered.sorted(by: { $0.key < $1.key }) {
             XCTAssertEqual(word, "pass", "scene \(id): \(status.label)")
         }
@@ -75,7 +75,10 @@ final class StudioSelfCheckUITests: XCTestCase {
             XCTAssertEqual(results[id], "pass", "scene \(id) is in the list")
         }
         XCTAssertEqual(results["text"], "pass", "text is drawn by the compositor since prompt 310")
-        XCTAssertEqual(results["hr-tile"], "skipped")
+        // Prompt 311: the heart-rate tile is drawn by the compositor; gated on the simulator.
+        XCTAssertEqual(results["hr-tile"], "pass", "the heart-rate tile is drawn by the compositor since prompt 311")
+        XCTAssertEqual(results["hr-tile-transition"], "pass")
+        XCTAssertEqual(results["photo-clip"], "skipped")
         XCTAssertEqual(status.value as? String, "pass", status.label)
 
         // A scene opens its frames: the golden image, the rendered one and the difference.

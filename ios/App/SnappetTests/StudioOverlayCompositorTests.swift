@@ -500,6 +500,10 @@ final class StudioOverlayCompositorTests: StudioFixtureTestCase {
         let (composition, videoComposition, mix) = try await StudioGoldenRenderer.assemble(
             bare, fixture: try fixture(), composer: composer, forPlayback: false)
         let mvc = try XCTUnwrap(videoComposition?.mutableCopy() as? AVMutableVideoComposition)
+        // The tool needs post-processing, which Studio instructions no longer ask for (prompt 311).
+        mvc.instructions = mvc.instructions.map {
+            ($0 as? StudioCompositionInstruction)?.copied(postProcessing: true) ?? $0
+        }
         mvc.animationTool = try XCTUnwrap(StudioOverlays.makeAnimationTool(
             overlays: [line], canvas: mvc.renderSize, totalDuration: composition.duration.seconds))
         let tool = try await StudioGoldenRenderer.frames([10], composition: composition, videoComposition: mvc,
