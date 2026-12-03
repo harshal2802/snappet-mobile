@@ -14153,3 +14153,40 @@ tool never drew glyphs).
   `RacketVideoLibrary` (rally captions) and `ClipShareService` (HR tile, title block) build their own
   compositions without `StudioCompositor`; moving them is not this job (the reel maker is retired at
   PLAN P10). `StudioComposer` hands the tool only the HR tile, until prompt 311.
+
+## 2026-12-02 — Prompt 310 review: hand-over on rendered frames, a byte budget, phone scenes measured not gated
+
+From the review of #512:
+
+- **The canvas and the compositor hand an overlay over on rendered frames.** The feed counts its
+  changes (`generation`) and the compositor reports the generation of each frame it finished
+  (`markRendered`). When a drag starts the feed hides the overlay; the canvas draws it once it has
+  moved, and in any case from the first rendered frame without it. After the drop it draws it until
+  the first rendered frame that has it back. A fixed delay (250 ms) drew a semi-transparent overlay
+  twice (darker) at the start and could leave a gap at the end when a render was slow. With no
+  frame within 1 s the hand-over happens anyway. A tap (under 3 pt of movement) is not a drag: it
+  selects, and neither moves nor hands over.
+- **A paused preview is redrawn with new instruction objects and a seek.** Setting a copy of the
+  same composition could be taken as unchanged. `StudioComposer.redrawPaused` sets a composition
+  whose instructions are new objects (same feed) and seeks to the current time with no tolerance;
+  a test with a real `AVPlayer` and `AVPlayerItemVideoOutput` shows the edit on a frame 6 ms after
+  the redraw. The playing case could not be run on the simulator (the test host's player clock
+  does not advance); it is a phone check.
+- **The picture cache has a byte budget** (80 MB, least recently used out first), is emptied when
+  the Studio closes and on a memory warning, and the canvas never draws a picture for a hit box:
+  it measures the size (`pictureSize`) and draws only from the cache during a gesture, so a Size
+  slider tick does not rasterise on the main thread (the compositor draws on its own queue).
+- **The canvas draws a picture at its own size**; only the hit box grows to 24 pt. A selected
+  overlay the compositor draws under 15 % is topped up by the canvas to 15 % together
+  (`canvasTopUpOpacity`), instead of being drawn a second time at 15 %.
+- **Text's shadow margin is twice the blur** (the faint edge was cut), the Core Text frame's slack
+  is below the text (it pushed the text a pixel up), and a text taller than the canvas is cut there.
+- **Re-exports of keyframed overlays change on purpose.** A project with opacity keyframes on a
+  text, sticker or tag now exports the editor's fade (held at the first keyframe before it,
+  eased); the Core Animation export interpolated linearly and ramped from 0 at the window's start.
+- **On a phone, the text, sticker and climb-tag scenes are measured, not gated**
+  (`StudioGoldenScene.gatedOnDevice = false`, `StudioSelfCheck.Status.measured`). The phone limits
+  of prompt 327 were measured without text and these golden images are simulator renders, so glyph
+  edges may exceed them. The render check reports their numbers and the frames over the limits; it
+  does not fail on them. The next phone run sets their limits, and they become gated. The simulator
+  gates them as every other scene.

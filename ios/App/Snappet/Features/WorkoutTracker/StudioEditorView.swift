@@ -514,6 +514,8 @@ struct StudioEditorView: View {
                             canvasPixels: vm.previewCanvasSize,
                             compositorDrawsOverlays: vm.compositorDrawsOverlays,
                             liveOverlayID: vm.liveOverlayID,
+                            canvasDrawnOverlayID: vm.canvasDrawnOverlayID,
+                            totalDuration: vm.totalDuration,
                             snapEnabled: vm.snapEnabled,
                             baseFrame: vm.baseFrame,
                             sourceAspects: vm.sourceAspects,

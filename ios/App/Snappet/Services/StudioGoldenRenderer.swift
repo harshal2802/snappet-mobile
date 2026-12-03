@@ -415,7 +415,8 @@ enum StudioGoldenRenderer {
         let elapsed = clock.now - started
         return StudioSelfCheck.SceneResult(
             id: scene.id, title: scene.title,
-            status: StudioSelfCheck.status(frames: checks, expectedFrames: scene.frames.count, error: failure),
+            status: StudioSelfCheck.status(frames: checks, expectedFrames: scene.frames.count, error: failure,
+                                           gated: machine == .simulator || scene.gatedOnDevice),
             frames: checks,
             seconds: Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18)
     }

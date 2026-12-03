@@ -134,8 +134,9 @@ redraw at most every 50 ms; it does not rebuild the player item.
 
 ## Owed on device
 
-1. Settings → Developer → Studio render check → Run: all scenes pass (now with text, stickers and
-   climb tags). Copy the report.
+1. Settings → Developer → Studio render check → Run: every scene passes except `text`, `stickers`
+   and `climb-tags`, which say "measured" (not gated on a phone yet). Copy the report and send their
+   measured lines, so their phone limits can be set and they can be gated.
 2. "Capture overlay reference": the text, sticker and climb-tag frames now come from the
    compositor. Compare them with the committed (Core Animation) reference by eye and with
    `StudioOverlayReferenceComparisonTests`' measures; the HR frames are unchanged (311).
@@ -144,8 +145,12 @@ redraw at most every 50 ms; it does not rebuild the player item.
    colour, turn, wrap and timing.
 4. The same with an HDR clip from the camera: the overlays are not washed out or too bright.
 5. Drag, pinch and edit text on the phone: the item follows the finger, there is no flash on
-   drop, no double drawing at rest.
-6. "Save to original" with a text overlay: the baked clip shows it as the preview did.
+   drop, no double drawing at rest or at the start of a drag; a tap only selects. Play the
+   preview and change a text's style: the change shows within a few frames (the simulator could
+   not run this, see the review follow-up 4).
+6. Re-export a project that has opacity keyframes on a text, sticker or tag: the fade follows the
+   editor (held at the first keyframe, eased) — on purpose different from the old export.
+7. "Save to original" with a text overlay: the baked clip shows it as the preview did.
 
 ## Results
 
@@ -262,3 +267,43 @@ changed**: the 66 earlier frames pass unchanged (none of those scenes has text, 
   phone against the simulator's images); the phone limits of prompt 327 were set without text, so
   a text frame may fail there on glyph edges. If it does, the report's measured lines say by how
   much.
+
+## Review follow-up (2026-12-02)
+
+The review of #512 found no race, crash, changed golden or loosened gate; it asked for these.
+
+1. **Hit box vs picture.** The 24 pt minimum was applied to the drawn picture, stretching a small
+   one during a drag (a landscape climb tag ~13 pt tall drawn 24 pt). Now the picture is drawn at
+   its own size and only the hit box grows (`StudioRenderPlan.chipSizes`, tested).
+2. **Picture cache.** A byte budget of 80 MB, least recently used out first; emptied when the
+   Studio closes and on a memory warning. The canvas measures hit boxes without drawing
+   (`pictureSize`) and draws only cached pictures during a gesture, so the Size slider does not
+   rasterise on the main thread.
+3. **Hand-over on rendered frames** (feed generation reported by the compositor), not on fixed
+   delays: no darker double drawing at the start of a drag, no gap after a slow render. A tap is
+   not a drag. Tested with the feed's rendered generation, and the 1 s fallback.
+4. **Paused redraw.** New instruction objects and a zero-tolerance seek
+   (`StudioComposer.redrawPaused`). `testAPausedPlayerShowsAnOverlayEditAfterTheRedraw` uses a real
+   `AVPlayer` with `AVPlayerItemVideoOutput`: paused, the moved sticker is on a shown frame 6 ms
+   after the redraw (limit 1 s). `testAPlayingPlayerShowsAnOverlayEditWithinAFewFrames` asks the
+   same while playing (limit 0.5 s), but the simulator's test host does not run the player's clock
+   (the time stayed at 0.5 s while "playing", also with the host clock as its source), so it skips
+   itself there: **owed on device**. Found on the way: an output frame can arrive from before the
+   redraw, so the test waits for a frame with the change rather than taking the next one.
+5. **Undo / Redo** update the preview's feed at once.
+6. **The canvas reads windows with the timeline's length** (the last frame was drawn twice), and a
+   selected faint overlay is topped up to 15 % instead of drawn again at 15 %.
+7. **Text picture**: shadow margin 2 × blur, the frame's slack below the text (it sat a pixel
+   high), a text taller than the canvas is cut there (tested).
+8. **Owed on device, added**: re-export a project that has opacity keyframes on a text, sticker
+   or tag: the fade now follows the editor (held at the first keyframe, eased), on purpose
+   different from the old export.
+9. **Device render check**: the `text`, `stickers` and `climb-tags` scenes are *measured, not
+   gated* on a phone (`gatedOnDevice = false`, status `measured`, their numbers and the frames over
+   the limits in the report) until a phone run sets their limits; the simulator gates them as
+   before. Owed on device 1 now reads: all non-overlay scenes pass; copy the report and send the
+   three scenes' measured lines so their phone limits can be set.
+
+The golden images `text-*` and `climb-tags-*` were recorded again for item 7 (the shadow's faint
+edge and the text a pixel lower; introduced by this PR, no older image changed); `stickers-f010`
+is unchanged.

@@ -30,8 +30,12 @@ struct StudioOverlayCanvas: View {
     /// Whether the preview's compositor draws the text, stickers and climb tags (prompt 310). When
     /// it does not, the chips draw them, as before.
     var compositorDrawsOverlays = false
-    /// The overlay the canvas draws itself (dragged or pinched); the compositor leaves it out.
+    /// The overlay being dragged or pinched; the compositor leaves it out.
     var liveOverlayID: UUID? = nil
+    /// The overlay the view model has handed to the canvas to draw (see `TextOverlayChip`).
+    var canvasDrawnOverlayID: UUID? = nil
+    /// The timeline's length (a window that reaches the end is shown on the last frame).
+    var totalDuration: Double = 0
     /// Whether a moving/resizing frame snaps to the alignment grid (drives the live guide lines too).
     let snapEnabled: Bool
     /// The main video's collage frame (normalized centre + size), or `nil` when it fills the canvas.
@@ -104,9 +108,10 @@ struct StudioOverlayCanvas: View {
                            onGuides: { activeGuides = $0 })
         } else {
             TextOverlayChip(overlay: overlay, rect: rect, selected: overlay.id == selectedID,
-                            currentTime: currentTime, canvasPixels: pixels,
+                            currentTime: currentTime, totalDuration: totalDuration, canvasPixels: pixels,
                             compositorDraws: compositorDrawsOverlays,
                             isLive: liveOverlayID == overlay.id,
+                            canvasDrawn: canvasDrawnOverlayID == overlay.id,
                             onSelect: { onSelect(overlay.id) },
                             onMove: { onMove(overlay.id, $0) },
                             onScale: { onScale(overlay.id, $0) },
@@ -335,28 +340,35 @@ private struct ResizableFrame: View {
 
 /// One draggable + pinch-resizable text/sticker/climb-name overlay (prompt 310). At rest it draws
 /// NOTHING: the preview's compositor draws the overlay into the video frame, the same pixels the
-/// export gets. The chip is its hit box (the size of that drawing, from the same picture), its
+/// export gets. The chip is its hit box (the size of that drawing, at least 24 pt a side), its
 /// selection outline, its gestures and its accessibility.
 ///
-/// The chip draws the overlay itself, from the same `StudioOverlayRaster` picture the compositor
-/// uses, only while it is dragged or pinched (`isLive`; the compositor leaves it out meanwhile, so
-/// the finger moves it with no lag), when it is selected but the compositor shows it fainter than
-/// 15 % (outside its window, or keyframed down: it stays grabbable), and when the preview has no
-/// compositor drawing (`compositorDraws` off: no preview yet, or a refused composition). Live drag
-/// feedback comes from a `@GestureState` offset; a pinch scales the picture live; both commit (one
-/// model write) on gesture end.
+/// The chip draws the overlay itself, from the same `StudioOverlayRaster` picture at its own size:
+/// - while the view model hands it to the canvas (`canvasDrawn`: from the first rendered frame
+///   without it during a drag or pinch, to the first rendered frame with it back after the drop),
+///   and during a drag or pinch once it has moved (it is then away from the compositor's copy);
+/// - when no compositor draws (`compositorDraws` off: no preview yet, or a refused composition);
+/// - when it is selected and the compositor draws it under 15 % (outside its window, keyframed
+///   down): only enough on top to make 15 % together (`canvasTopUpOpacity`), so it stays grabbable.
+/// A plain tap selects; only a real movement (over `dragThreshold`) is a drag. Live drag feedback
+/// comes from a `@GestureState` offset; a pinch scales the picture live (no new picture is drawn
+/// until it ends); both commit (one model write) on gesture end.
 private struct TextOverlayChip: View {
     let overlay: OverlayItem
     let rect: CGRect
     let selected: Bool
     /// The playhead in output seconds.
     let currentTime: Double
+    /// The timeline's length, so a window that reaches the end is read as the compositor reads it.
+    let totalDuration: Double
     /// The composition's canvas in pixels: the picture is scaled from it to the display rect.
     let canvasPixels: CGSize
     /// The preview's compositor draws this overlay at rest.
     let compositorDraws: Bool
-    /// The canvas draws it: a drag or a pinch is on (or just ended).
+    /// A drag or pinch of this overlay is on.
     let isLive: Bool
+    /// The view model has handed this overlay to the canvas.
+    let canvasDrawn: Bool
     let onSelect: () -> Void
     let onMove: (CGPoint) -> Void
     let onScale: (Double) -> Void
@@ -364,6 +376,9 @@ private struct TextOverlayChip: View {
     let onLive: (Bool) -> Void
     @GestureState private var dragTranslation: CGSize = .zero
     @GestureState private var magnify: CGFloat = 1
+
+    /// A touch that moves less than this is a tap (points).
+    static let dragThreshold = 3.0
 
     var body: some View {
         let base = ClipEditGeometry.previewPoint(normalized: overlay.position, in: rect)
@@ -379,7 +394,7 @@ private struct TextOverlayChip: View {
             .simultaneousGesture(
                 MagnifyGesture()
                     .updating($magnify) { v, s, _ in s = v.magnification }
-                    .onChanged { _ in onLive(true) }
+                    .onChanged { _ in if !isLive { onLive(true) } }
                     .onEnded { v in onScale(overlay.scale * v.magnification); onLive(false) }
             )
     }
@@ -387,64 +402,76 @@ private struct TextOverlayChip: View {
     private func dragGesture(base: CGPoint) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .updating($dragTranslation) { value, state, _ in state = value.translation }
-            .onChanged { _ in
+            .onChanged { value in
                 if !selected { onSelect() }
-                if !isLive { onLive(true) }
+                if !isLive, Self.isDrag(value.translation) { onLive(true) }
             }
             .onEnded { value in
-                let dropped = CGPoint(x: base.x + value.translation.width,
-                                      y: base.y + value.translation.height)
-                onMove(ClipEditGeometry.normalizedPoint(fromPreview: dropped, in: rect))
+                // A tap selects only: it neither moves the overlay nor hands it to the canvas.
+                if Self.isDrag(value.translation) {
+                    let dropped = CGPoint(x: base.x + value.translation.width,
+                                          y: base.y + value.translation.height)
+                    onMove(ClipEditGeometry.normalizedPoint(fromPreview: dropped, in: rect))
+                }
                 onLive(false)
             }
     }
 
-    /// The overlay as the compositor lays it out on the canvas (the window is not cut here).
-    private var layer: StudioRenderPlan.OverlayLayer? {
-        StudioRenderPlan.overlayLayer(overlay, canvas: canvasPixels, totalDuration: 0)
+    private static func isDrag(_ translation: CGSize) -> Bool {
+        hypot(translation.width, translation.height) > dragThreshold
     }
 
-    /// The hit box and, when the chip draws, the picture; with the selection outline. Turned and
-    /// pinched with the overlay.
+    /// The overlay as the compositor lays it out on the canvas.
+    private var layer: StudioRenderPlan.OverlayLayer? {
+        StudioRenderPlan.overlayLayer(overlay, canvas: canvasPixels, totalDuration: totalDuration)
+    }
+
+    /// The hit box and, when the chip draws, the picture at its own size; with the selection
+    /// outline. Turned and pinched with the overlay.
     private var chip: some View {
-        let picture = layer.flatMap { StudioOverlayRaster.picture(for: $0.look) }
+        let look = layer?.look
         let k = canvasPixels.width > 0 ? rect.width / canvasPixels.width : 1
-        let size = picture.map { CGSize(width: $0.size.width * k, height: $0.size.height * k) }
-            ?? CGSize(width: 44, height: 44)
+        // Measured without drawing: a Size-slider tick never rasterises on the main thread.
+        let measured = look.flatMap { StudioOverlayRaster.pictureSize(for: $0) } ?? .zero
+        let sizes = StudioRenderPlan.chipSizes(picture: measured, displayScale: k)
+        let opacity = canvasOpacity
         return ZStack {
-            if let picture, drawsItself {
+            if opacity > 0.001, let look,
+               let picture = StudioOverlayRaster.cachedPicture(for: look) ?? StudioOverlayRaster.picture(for: look) {
                 Image(decorative: picture.cgImage, scale: 1)
                     .resizable()
                     .interpolation(.high)
-                    .opacity(canvasOpacity)
-            } else {
-                Color.clear
+                    .frame(width: sizes.draw.width, height: sizes.draw.height)
+                    .opacity(opacity)
             }
             if selected {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(SnappetColor.workout, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
             }
         }
-        .frame(width: max(24, size.width), height: max(24, size.height))
+        .frame(width: sizes.hit.width, height: sizes.hit.height)
         .rotationEffect(.degrees(overlay.rotationDegrees))
         .scaleEffect(magnify)
     }
 
-    /// The overlay's opacity at the playhead, the compositor's rule (`overlayOpacity`).
+    /// The overlay's own opacity at the playhead (keyframes included), the compositor's rule.
     private var compositorOpacity: Double {
         layer.map { StudioRenderPlan.overlayOpacity($0, at: currentTime) } ?? 0
     }
 
-    /// Whether the canvas draws the overlay itself rather than leaving it to the compositor.
-    private var drawsItself: Bool {
-        isLive || !compositorDraws || (selected && compositorOpacity < 0.15)
+    /// Whether the canvas, not the compositor, is the one drawing the overlay now.
+    private var ownsDrawing: Bool {
+        let moved = dragTranslation != .zero || magnify != 1
+        return canvasDrawn || (isLive && moved) || !compositorDraws
     }
 
-    /// The opacity the canvas draws with: the overlay's own at the playhead (keyframes included),
-    /// held at a legible 15 % while selected so it stays grabbable.
+    /// What the canvas draws the overlay with (0 = not drawn).
     private var canvasOpacity: Double {
-        let o = StudioGeometry.value(of: overlay.opacityKeyframes, at: currentTime, default: overlay.opacity)
-        return selected ? max(0.15, o) : o
+        let own = StudioGeometry.value(of: overlay.opacityKeyframes, at: currentTime, default: overlay.opacity)
+        if ownsDrawing {
+            return selected ? max(StudioRenderPlan.selectedMinimumOpacity, own) : own
+        }
+        return selected ? StudioRenderPlan.canvasTopUpOpacity(compositorOpacity: compositorOpacity) : 0
     }
 
     /// VoiceOver label for the chip — names the overlay kind so the WYSIWYG layer is navigable (#79).

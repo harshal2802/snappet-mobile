@@ -56,6 +56,9 @@ extension StudioRenderPlan {
         var fontSize: Double
         /// The widest the text itself may be before it wraps, in canvas pixels.
         var wrapWidth: Double
+        /// The tallest the text may be, in canvas pixels (the canvas height less the padding):
+        /// a very long text is cut there, so its picture is never taller than the frame.
+        var maxHeight: Double = .greatestFiniteMagnitude
     }
 
     /// What a sticker looks like.
@@ -142,7 +145,8 @@ extension StudioRenderPlan {
             colorHex: overlay.colorHex,
             highlightHex: overlay.highlightHex ?? (kind == .climbTag ? climbTagDefaultHighlight : nil),
             fontSize: max(minimumFontSize, canvas.height * fraction * scale),
-            wrapWidth: max(1, canvas.width * textWrapFraction - 2 * textPadding.width))
+            wrapWidth: max(1, canvas.width * textWrapFraction - 2 * textPadding.width),
+            maxHeight: max(1, canvas.height - 2 * textPadding.height))
     }
 
     static func stickerLook(_ overlay: OverlayItem, canvas: CGSize) -> StickerLook {
@@ -182,8 +186,10 @@ extension StudioRenderPlan {
 
     /// The box around measured text: the text's size rounded up, capped at the wrap width, plus
     /// the padding on each side. `textOrigin` is where the text starts inside the box (top-left).
-    static func textBox(textSize: CGSize, wrapWidth: Double) -> (box: CGSize, textOrigin: CGPoint, text: CGSize) {
-        let text = CGSize(width: min(wrapWidth, ceil(max(0, textSize.width))), height: ceil(max(0, textSize.height)))
+    static func textBox(textSize: CGSize, wrapWidth: Double,
+                        maxHeight: Double = .greatestFiniteMagnitude) -> (box: CGSize, textOrigin: CGPoint, text: CGSize) {
+        let text = CGSize(width: min(wrapWidth, ceil(max(0, textSize.width))),
+                          height: min(maxHeight, ceil(max(0, textSize.height))))
         let box = CGSize(width: text.width + 2 * textPadding.width, height: text.height + 2 * textPadding.height)
         return (box, CGPoint(x: textPadding.width, y: textPadding.height), text)
     }
@@ -198,6 +204,36 @@ extension StudioRenderPlan {
         let move = CGAffineTransform(translationX: origin.x, y: origin.y)
         guard turned else { return move }
         return move.concatenating(rotation(degrees: rotationDegrees, about: center))
+    }
+
+    // MARK: The editing canvas
+
+    /// The smallest side of an overlay's hit box on the editing canvas, in points.
+    static let minimumHitSide = 24.0
+
+    /// An overlay's picture on the editing canvas: `draw` is the picture at its own size on the
+    /// display (`displayScale` = display points per canvas pixel), so the item the canvas draws
+    /// during a drag is the size the compositor draws; `hit` is that size grown to at least
+    /// `minimumHitSide` on each side, for the finger only. (Growing the drawn picture stretched a
+    /// small one: a landscape climb tag 13 pt tall was drawn 24 pt tall.)
+    static func chipSizes(picture: CGSize, displayScale: Double) -> (draw: CGSize, hit: CGSize) {
+        let k = displayScale.isFinite && displayScale > 0 ? displayScale : 1
+        let draw = CGSize(width: max(0, picture.width) * k, height: max(0, picture.height) * k)
+        return (draw, CGSize(width: max(minimumHitSide, draw.width), height: max(minimumHitSide, draw.height)))
+    }
+
+    /// A selected overlay is kept at least this visible on the canvas, so it stays grabbable.
+    static let selectedMinimumOpacity = 0.15
+
+    /// The opacity the canvas draws a selected overlay with, ON TOP of the compositor's drawing
+    /// of it at `compositorOpacity`, so that together they are `floor` visible — and nothing when
+    /// the compositor already draws it at least that much. (Drawing it at `floor` on top of a
+    /// faint compositor drawing made it darker than the floor.) Over a picture, two layers at
+    /// `a` and `b` cover `1 − (1 − a)(1 − b)`.
+    static func canvasTopUpOpacity(compositorOpacity: Double, floor: Double = selectedMinimumOpacity) -> Double {
+        let o = min(1, max(0, compositorOpacity))
+        guard o < floor else { return 0 }
+        return 1 - (1 - floor) / (1 - o)
     }
 
     // MARK: Climb tags

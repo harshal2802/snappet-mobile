@@ -32,27 +32,42 @@ enum StudioOverlayRaster {
         let size: CGSize
     }
 
-    /// How many pictures are kept. A project has a handful of overlays; a resize or a text edit
-    /// makes a new look, and the old one is dropped when the cache is full.
-    static let capacity = 64
+    /// How many bytes of pictures are kept (4 bytes a pixel). A project has a handful of
+    /// overlays, but one picture can be large (a 4K-wide caption, a big sticker), and a resize or
+    /// a text edit makes a new look: the pictures used longest ago are dropped first. The cache is
+    /// emptied when the Studio closes and on a memory warning (`StudioEditorViewModel`).
+    static let byteBudget = 80 * 1_048_576
 
     private struct Cache {
         var pictures: [StudioRenderPlan.OverlayLook: Picture] = [:]
+        /// Least recently used first.
         var order: [StudioRenderPlan.OverlayLook] = []
+        var bytes = 0
         /// Looks that draw nothing (an unknown symbol), so they are not tried on every frame.
         var empty: Set<StudioRenderPlan.OverlayLook> = []
+        /// Picture sizes measured without drawing (the editing canvas's hit boxes).
+        var sizes: [StudioRenderPlan.OverlayLook: CGSize] = [:]
         var made = 0
+
+        mutating func touch(_ look: StudioRenderPlan.OverlayLook) {
+            if let i = order.firstIndex(of: look) { order.remove(at: i) }
+            order.append(look)
+        }
     }
     private static let cache = OSAllocatedUnfairLock(initialState: Cache())
 
+    static func bytes(of picture: Picture) -> Int { Int(picture.size.width) * Int(picture.size.height) * 4 }
+
     /// How many pictures have been drawn since launch. Read by tests (a picture is drawn once).
     static var drawCount: Int { cache.withLock { $0.made } }
+    /// The bytes of the pictures kept now. Read by tests.
+    static var keptBytes: Int { cache.withLock { $0.bytes } }
 
     /// The picture for `look`, drawn on first use. `nil` when it draws nothing (an unknown
     /// symbol, empty text).
     static func picture(for look: StudioRenderPlan.OverlayLook) -> Picture? {
         let hit: Picture?? = cache.withLock { state in
-            if let found = state.pictures[look] { return .some(found) }
+            if let found = state.pictures[look] { state.touch(look); return .some(found) }
             if state.empty.contains(look) { return .some(nil) }
             return nil
         }
@@ -61,19 +76,71 @@ enum StudioOverlayRaster {
         cache.withLock { state in
             state.made += 1
             guard let drawn else { state.empty.insert(look); return }
-            if state.pictures[look] == nil { state.order.append(look) }
+            if let old = state.pictures[look] { state.bytes -= bytes(of: old) }
             state.pictures[look] = drawn
-            while state.order.count > capacity {
-                state.pictures[state.order.removeFirst()] = nil
+            state.bytes += bytes(of: drawn)
+            state.touch(look)
+            state.sizes[look] = drawn.size
+            // Over the budget: drop the least recently used, never the one just drawn.
+            while state.bytes > byteBudget, state.order.count > 1 {
+                let gone = state.order.removeFirst()
+                if let picture = state.pictures.removeValue(forKey: gone) { state.bytes -= bytes(of: picture) }
             }
         }
         return drawn
     }
 
-    /// Forget every picture. For tests.
-    static func removeAll() {
-        cache.withLock { $0 = Cache() }
+    /// The picture for `look` if it is already drawn; never draws. The editing canvas asks this
+    /// first, so a slider tick does not rasterise on the main thread (the compositor draws on its
+    /// own queue).
+    static func cachedPicture(for look: StudioRenderPlan.OverlayLook) -> Picture? {
+        cache.withLock { state in
+            guard let found = state.pictures[look] else { return nil }
+            state.touch(look)
+            return found
+        }
     }
+
+    /// The size of `look`'s picture, measured without drawing it (Core Text's layout for text, the
+    /// symbol's size for a sticker); `nil` when it draws nothing. For the canvas's hit boxes.
+    static func pictureSize(for look: StudioRenderPlan.OverlayLook) -> CGSize? {
+        if let known = cache.withLock({ $0.sizes[look] }) { return known }
+        let size: CGSize?
+        switch look {
+        case .text(let text):
+            let laid = layout(text)
+            size = laid.length > 0 ? textPictureSize(text, measured: laid.size) : nil
+        case .sticker(let sticker):
+            size = StudioOverlays.stickerSize(symbol: sticker.symbol, pointSize: CGFloat(sticker.pointSize),
+                                              maxSide: CGFloat(sticker.maxSide))
+        }
+        if let size {
+            cache.withLock { state in
+                if state.sizes.count > 512 { state.sizes.removeAll() }
+                state.sizes[look] = size
+            }
+        }
+        return size
+    }
+
+    /// Forget every picture: when the Studio closes, on a memory warning, and in tests.
+    static func removeAll() {
+        cache.withLock { state in
+            let made = state.made
+            state = Cache()
+            state.made = made
+        }
+    }
+
+    /// Empty the cache on every memory warning from now on. Called by the Studio; registers once.
+    @MainActor static func emptyOnMemoryWarnings() {
+        guard memoryWarningObserver == nil else { return }
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
+            removeAll()
+        }
+    }
+    @MainActor private static var memoryWarningObserver: NSObjectProtocol?
 
     static func draw(_ look: StudioRenderPlan.OverlayLook) -> Picture? {
         switch look {
@@ -109,16 +176,34 @@ enum StudioOverlayRaster {
 
     /// The box a text look is drawn in (the highlight's size), in pixels.
     static func textBoxSize(_ look: StudioRenderPlan.TextLook) -> CGSize {
-        StudioRenderPlan.textBox(textSize: layout(look).size, wrapWidth: look.wrapWidth).box
+        textBox(look, measured: layout(look).size).box
+    }
+
+    private static func textBox(_ look: StudioRenderPlan.TextLook, measured: CGSize)
+        -> (box: CGSize, textOrigin: CGPoint, text: CGSize) {
+        StudioRenderPlan.textBox(textSize: measured, wrapWidth: look.wrapWidth, maxHeight: look.maxHeight)
+    }
+
+    /// The margin a text picture has round its box: room for the shadow. Core Graphics' blur
+    /// reaches about twice its value before it is invisible, so the margin is that (less and the
+    /// faint edge of the shadow was cut off in a straight line).
+    static func shadowMargin(_ look: StudioRenderPlan.TextLook) -> Double {
+        look.highlightHex == nil ? ceil(2 * StudioRenderPlan.textShadowBlur) : 0
+    }
+
+    private static func textPictureSize(_ look: StudioRenderPlan.TextLook, measured: CGSize) -> CGSize {
+        let box = textBox(look, measured: measured).box
+        let margin = shadowMargin(look)
+        return CGSize(width: box.width + 2 * margin, height: box.height + 2 * margin)
     }
 
     private static func drawText(_ look: StudioRenderPlan.TextLook) -> Picture? {
         let laid = layout(look)
         guard laid.length > 0 else { return nil }
-        let box = StudioRenderPlan.textBox(textSize: laid.size, wrapWidth: look.wrapWidth)
-        // A shadow reaches about its blur past the glyphs; the picture grows by that all round so
-        // the box stays centred in it.
-        let margin = look.highlightHex == nil ? ceil(StudioRenderPlan.textShadowBlur) + 2 : 0
+        let box = textBox(look, measured: laid.size)
+        // A shadow reaches past the glyphs; the picture grows by that all round so the box stays
+        // centred in it.
+        let margin = shadowMargin(look)
         let width = Int(box.box.width + 2 * margin), height = Int(box.box.height + 2 * margin)
         guard width > 0, height > 0, let context = bitmap(width: width, height: height) else { return nil }
 
@@ -134,10 +219,11 @@ enum StudioOverlayRaster {
             context.setShadow(offset: .zero, blur: StudioRenderPlan.textShadowBlur,
                               color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: StudioRenderPlan.textShadowAlpha))
         }
-        // One pixel of slack in the frame so the measured lines are never wrapped again; the
-        // lines are centred in it and laid out from its top.
+        // One pixel of slack in the frame so the measured lines are never wrapped again: half on
+        // each side across (the lines are centred), and below the text, because Core Text lays
+        // the lines out from the frame's top, which stays the text's top (y is up here).
         let textRect = CGRect(x: margin + box.textOrigin.x - 0.5,
-                              y: margin + box.textOrigin.y,
+                              y: margin + box.textOrigin.y - 1,
                               width: box.text.width + 1, height: box.text.height + 1)
         let frame = CTFramesetterCreateFrame(laid.framesetter, CFRange(location: 0, length: 0),
                                              CGPath(rect: textRect, transform: nil), nil)

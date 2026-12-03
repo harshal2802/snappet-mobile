@@ -77,6 +77,25 @@ final class StudioComposer: Sendable {
         (videoComposition?.instructions.first as? StudioCompositionInstruction)?.overlays
     }
 
+    /// Ask a PAUSED preview for a new frame after its overlay feed changed (prompt 310). The item
+    /// gets a copy of its video composition whose instructions are new objects (the same objects
+    /// can be taken as unchanged), and the player seeks to where it is with no tolerance, which
+    /// makes it render that frame again. Returns the composition the item now has; `nil` when the
+    /// item refused it (then nothing changed). A playing player needs none of this: the compositor
+    /// reads the feed on every frame.
+    @MainActor
+    @discardableResult
+    static func redrawPaused(_ player: AVPlayer, composition: AVVideoComposition) -> AVVideoComposition? {
+        guard let item = player.currentItem,
+              let fresh = composition.mutableCopy() as? AVMutableVideoComposition else { return nil }
+        fresh.instructions = composition.instructions.map { instruction in
+            (instruction as? StudioCompositionInstruction)?.copied() ?? instruction
+        }
+        if ObjCException.catching({ item.videoComposition = fresh }) != nil { return nil }
+        player.seek(to: item.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+        return fresh
+    }
+
     enum ComposerError: LocalizedError {
         case noRenderableClips, exportFailed(String)
         var errorDescription: String? {

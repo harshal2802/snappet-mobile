@@ -121,11 +121,15 @@ final class StudioEditorViewModel {
     /// The preview's canvas in pixels (the composition's render size). The editing canvas scales
     /// an overlay's picture by it.
     private(set) var previewCanvasSize: CGSize?
-    /// The overlay the editing canvas draws itself while it is dragged or pinched; the compositor
-    /// leaves it out meanwhile.
+    /// The overlay being dragged or pinched on the canvas; the compositor leaves it out meanwhile.
     private(set) var liveOverlayID: UUID?
-    @ObservationIgnored private var liveOverlayRelease: Task<Void, Never>?
+    /// The overlay the canvas draws itself (prompt 310's hand-over): from the first rendered frame
+    /// without it (until then the compositor still shows it, and the canvas draws it only once it
+    /// has moved), to the first rendered frame with it back where it was dropped.
+    private(set) var canvasDrawnOverlayID: UUID?
+    @ObservationIgnored private var overlayHandover: Task<Void, Never>?
     @ObservationIgnored private var overlayRedrawPending = false
+    @ObservationIgnored private var lastOverlayRedraw: ContinuousClock.Instant?
     /// How many times the paused preview was asked for a new frame after an overlay edit. Tests.
     @ObservationIgnored private(set) var overlayRedrawCount = 0
     var isBuildingPreview: Bool { state.isBuildingPreview }
@@ -168,6 +172,7 @@ final class StudioEditorViewModel {
         self.suggestedClimbCaption = suggestedClimbCaption?.isEmpty == false ? suggestedClimbCaption : nil
         self.suggestedAttemptNumber = (suggestedAttemptNumber ?? 0) > 0 ? suggestedAttemptNumber : nil
         undo = UndoStack(StudioProjectSnapshot(project))
+        StudioOverlayRaster.emptyOnMemoryWarnings()   // the overlay pictures go on a memory warning (prompt 310)
     }
 
     // MARK: Title
@@ -876,51 +881,87 @@ final class StudioEditorViewModel {
         requestOverlayRedraw()
     }
 
-    /// The canvas started (`id`) or stopped (`nil`) drawing an overlay itself, for a drag or a
-    /// pinch. While it does, the compositor leaves that overlay out, so it is not drawn twice.
-    /// After the gesture the canvas keeps drawing it a moment longer, until the compositor's new
-    /// frame (with the overlay where it was dropped) is up, so it does not blink.
+    /// A drag or pinch of an overlay on the canvas started (`id`) or ended (`nil`). A plain tap is
+    /// neither (the canvas reports only a real movement).
+    ///
+    /// The hand-over happens on rendered frames, not after fixed delays, so a semi-transparent
+    /// overlay is never drawn twice (darker) and never missing:
+    /// - start: the feed hides the overlay and the player is asked for a frame. The canvas draws
+    ///   it once it has moved (it is then elsewhere than the compositor's copy) and in any case
+    ///   from the first rendered frame without it (`canvasDrawnOverlayID`).
+    /// - end: the dropped position is already committed (the canvas calls `onMove` first). The
+    ///   canvas keeps drawing it until the first rendered frame that has it back, then stops.
+    /// With no rendered frame within `overlayHandoverTimeout` (no preview playing or paused on a
+    /// frame) the hand-over happens anyway.
     func overlayGestureChanged(_ id: UUID?) {
-        liveOverlayRelease?.cancel()
+        overlayHandover?.cancel()
         if let id {
             liveOverlayID = id
-            if previewOverlayFeed?.setHidden([id]) == true { requestOverlayRedraw() }
+            guard let feed = previewOverlayFeed else { return }
+            feed.setHidden([id])
+            requestOverlayRedraw()
+            handOver(after: feed.generation, feed: feed) { [weak self] in
+                guard let self, self.liveOverlayID == id else { return }
+                self.canvasDrawnOverlayID = id
+            }
             return
         }
-        guard liveOverlayID != nil else { return }
-        if previewOverlayFeed?.setHidden([]) == true { requestOverlayRedraw() }
-        liveOverlayRelease = Task { [weak self] in
-            try? await Task.sleep(for: Self.overlayHandoverDelay)
-            guard !Task.isCancelled else { return }
-            self?.liveOverlayID = nil
+        guard let dropped = liveOverlayID else { return }
+        liveOverlayID = nil
+        guard let feed = previewOverlayFeed else { canvasDrawnOverlayID = nil; return }
+        canvasDrawnOverlayID = dropped
+        feed.setHidden([])
+        requestOverlayRedraw()
+        handOver(after: feed.generation, feed: feed) { [weak self] in
+            guard let self, self.liveOverlayID == nil else { return }
+            self.canvasDrawnOverlayID = nil
+        }
+    }
+
+    /// Run `action` once the compositor has rendered a frame of `generation` (or later), or after
+    /// `overlayHandoverTimeout`.
+    private func handOver(after generation: Int, feed: StudioOverlayFeed, _ action: @escaping @MainActor () -> Void) {
+        overlayHandover = Task { [weak self] in
+            let clock = ContinuousClock()
+            let deadline = clock.now + Self.overlayHandoverTimeout
+            while feed.renderedGeneration < generation, clock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(8))
+                if Task.isCancelled { return }
+            }
+            guard !Task.isCancelled, self != nil else { return }
+            action()
         }
     }
 
     /// How often at most an overlay edit asks the paused preview for a new frame.
     static let overlayRedrawInterval = Duration.milliseconds(50)
-    /// How long the canvas keeps drawing a dropped overlay: a redraw interval and a frame or two.
-    static let overlayHandoverDelay = Duration.milliseconds(250)
+    /// How long the hand-over waits for a rendered frame before it happens anyway.
+    static let overlayHandoverTimeout = Duration.milliseconds(1000)
 
-    /// Ask the preview for a new frame, at most once per `overlayRedrawInterval`. A playing
-    /// player draws new frames anyway (the compositor reads the feed on every frame); a paused one
-    /// is given its video composition again, which makes it draw the current frame again.
+    /// Ask the preview for a new frame, at most once per `overlayRedrawInterval` (at once when the
+    /// last was longer ago). A playing player draws new frames anyway (the compositor reads the
+    /// feed on every frame); a paused one is redrawn by `StudioComposer.redrawPaused`.
     private func requestOverlayRedraw() {
         guard !overlayRedrawPending else { return }
         overlayRedrawPending = true
+        let clock = ContinuousClock()
+        let wait = lastOverlayRedraw.map { Self.overlayRedrawInterval - (clock.now - $0) } ?? .zero
         Task { [weak self] in
-            try? await Task.sleep(for: Self.overlayRedrawInterval)
+            if wait > .zero { try? await Task.sleep(for: wait) } else { await Task.yield() }
             self?.redrawPreviewFrame()
         }
     }
 
     private func redrawPreviewFrame() {
         overlayRedrawPending = false
-        guard let item = previewPlayer?.currentItem, let composition = previewVideoComposition,
-              previewPlayer?.timeControlStatus != .playing else { return }
+        lastOverlayRedraw = ContinuousClock().now
+        guard let player = previewPlayer, let composition = previewVideoComposition,
+              player.timeControlStatus != .playing else { return }
         overlayRedrawCount += 1
-        let copy = (composition.mutableCopy() as? AVVideoComposition) ?? composition
-        if let ex = ObjCException.catching({ item.videoComposition = copy }) {
-            Self.log.error("overlay redraw refused: \(ex.reason ?? ex.name.rawValue, privacy: .public)")
+        if let redrawn = StudioComposer.redrawPaused(player, composition: composition) {
+            previewVideoComposition = redrawn
+        } else {
+            Self.log.error("overlay redraw: the player item refused the composition")
         }
     }
 
@@ -953,12 +994,12 @@ final class StudioEditorViewModel {
     func undoEdit() {
         guard canEdit else { return }
         endGesture()                      // the open drag becomes a step first, then Undo removes it
-        undo.undo(); persist(); scheduleRebuild()
+        undo.undo(); persist(); refreshPreviewOverlays(); scheduleRebuild()
     }
     func redoEdit() {
         guard canEdit else { return }
         endGesture()
-        undo.redo(); persist(); scheduleRebuild()
+        undo.redo(); persist(); refreshPreviewOverlays(); scheduleRebuild()
     }
     /// The ONE place a snapshot is written to the project and the store (prompt 302). A failed
     /// save is reported through the state (a message the user can close); the edit stays in
@@ -2408,5 +2449,8 @@ final class StudioEditorViewModel {
         exportTask?.cancel()
         send(.studioClosed)
         cancelClipDownload()
+        // The overlay pictures are kept only while a Studio is open (prompt 310). An export still
+        // running draws any it needs again.
+        StudioOverlayRaster.removeAll()
     }
 }

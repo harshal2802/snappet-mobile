@@ -373,6 +373,8 @@ struct StudioSelfCheckView: View {
                 Text(result.title)
                 if case .skipped(let reason) = result.status {
                     Text(reason).font(.caption).foregroundStyle(.secondary)
+                } else if case .measured(let reason) = result.status {
+                    Text(reason).font(.caption).foregroundStyle(.orange).lineLimit(3)
                 } else if case .failed(let reason) = result.status {
                     Text(reason).font(.caption).foregroundStyle(.red).lineLimit(3)
                 }
@@ -398,6 +400,7 @@ struct StudioSelfCheckView: View {
         case .passed: return .green
         case .failed: return .red
         case .skipped: return .secondary
+        case .measured: return .orange
         }
     }
 }

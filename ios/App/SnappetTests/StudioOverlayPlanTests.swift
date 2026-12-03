@@ -145,6 +145,80 @@ final class StudioOverlayPlanTests: XCTestCase {
         XCTAssertEqual(StudioRenderPlan.visibleOverlays(layers, at: 1, hidden: [a.id]).map(\.layer.overlayID), [c.id])
     }
 
+    // MARK: The editing canvas
+
+    /// The picture is drawn at its own size; only the hit box grows to 24 pt.
+    func testTheCanvasDrawsAPictureAtItsSizeAndOnlyGrowsTheHitBox() {
+        // A landscape climb tag: 1000 × 50 px on a 1920-wide canvas shown 500 pt wide.
+        let k = 500.0 / 1920
+        let tag = StudioRenderPlan.chipSizes(picture: CGSize(width: 1000, height: 50), displayScale: k)
+        XCTAssertEqual(tag.draw.width, 260.4, accuracy: 0.1)
+        XCTAssertEqual(tag.draw.height, 13.0, accuracy: 0.1, "drawn 13 pt tall, as the compositor draws it")
+        XCTAssertEqual(tag.hit.height, 24, "the finger gets 24 pt")
+        XCTAssertEqual(tag.hit.width, tag.draw.width)
+        let big = StudioRenderPlan.chipSizes(picture: CGSize(width: 400, height: 300), displayScale: 0.5)
+        XCTAssertEqual(big.draw, CGSize(width: 200, height: 150))
+        XCTAssertEqual(big.hit, big.draw)
+        XCTAssertEqual(StudioRenderPlan.chipSizes(picture: .zero, displayScale: 1).hit, CGSize(width: 24, height: 24))
+    }
+
+    /// A selected overlay is topped up to 15 % with the compositor's drawing, never doubled.
+    func testASelectedFaintOverlayIsToppedUpToFifteenPercent() {
+        func together(_ o: Double) -> Double {
+            1 - (1 - o) * (1 - StudioRenderPlan.canvasTopUpOpacity(compositorOpacity: o))
+        }
+        XCTAssertEqual(StudioRenderPlan.canvasTopUpOpacity(compositorOpacity: 0), 0.15, accuracy: 1e-12,
+                       "outside its window the canvas draws it at 15 %")
+        XCTAssertEqual(together(0.05), 0.15, accuracy: 1e-12)
+        XCTAssertEqual(together(0.1), 0.15, accuracy: 1e-12)
+        XCTAssertEqual(StudioRenderPlan.canvasTopUpOpacity(compositorOpacity: 0.15), 0)
+        XCTAssertEqual(StudioRenderPlan.canvasTopUpOpacity(compositorOpacity: 0.8), 0, "drawn enough: nothing on top")
+    }
+
+    /// At the last frame a window reaching the end is the compositor's (the canvas must read it
+    /// with the real length: with none it thought the overlay gone and drew it too).
+    func testTheLastFrameIsReadWithTheTimelinesLength() throws {
+        let overlay = OverlayItem(kind: .text, content: "a", startSec: 0, endSec: 3)
+        let real = try layer(overlay, total: 3)
+        XCTAssertEqual(StudioRenderPlan.overlayOpacity(real, at: 3), 1)
+        let unknown = try XCTUnwrap(StudioRenderPlan.overlayLayer(overlay, canvas: canvas, totalDuration: 0))
+        XCTAssertEqual(StudioRenderPlan.overlayOpacity(unknown, at: 3), 0, "why the canvas needs the length")
+    }
+
+    func testAVeryLongTextIsCutAtTheCanvasHeight() throws {
+        let look = try textLook(layer(OverlayItem(kind: .text, content: "long")))
+        XCTAssertEqual(look.maxHeight, 1920 - 12, accuracy: 1e-9)
+        let box = StudioRenderPlan.textBox(textSize: CGSize(width: 900, height: 5000), wrapWidth: 948, maxHeight: look.maxHeight)
+        XCTAssertEqual(box.box.height, 1920, "never taller than the canvas")
+    }
+
+    // MARK: The render check on a phone
+
+    /// Text, stickers and climb tags are measured, not gated, on a phone until a phone run sets
+    /// their limits; on the simulator they are gated as before.
+    func testOverlayScenesAreMeasuredNotGatedOnAPhone() {
+        let ungated = StudioGoldenScene.all.filter { !$0.gatedOnDevice }.map(\.id)
+        XCTAssertEqual(ungated, ["text", "stickers", "climb-tags"])
+        let failing = StudioSelfCheck.FrameCheck(
+            frame: 3, path: .export, goldenName: "text-f003.png", outcome: .missingGolden, actualPNG: nil, diffPNG: nil)
+        XCTAssertEqual(StudioSelfCheck.status(frames: [failing], expectedFrames: 1, gated: true).word, "fail")
+        var both = [failing, failing]
+        both[1] = StudioSelfCheck.FrameCheck(frame: 3, path: .preview, goldenName: "text-f003.png",
+                                             outcome: .missingGolden, actualPNG: nil, diffPNG: nil)
+        let measured = StudioSelfCheck.status(frames: both, expectedFrames: 1, gated: false)
+        XCTAssertEqual(measured, .measured("not gated on this machine yet; 2 of 2 frames over its limits"))
+        XCTAssertEqual(StudioSelfCheck.status(frames: [failing], expectedFrames: 1, gated: false).word, "fail",
+                       "a missing frame still fails")
+        XCTAssertEqual(StudioSelfCheck.status(frames: [], expectedFrames: 1, error: "boom", gated: false), .failed("boom"))
+        let results = [StudioSelfCheck.SceneResult(id: "cut", title: "Cut", status: .passed),
+                       StudioSelfCheck.SceneResult(id: "text", title: "Text", status: measured)]
+        let summary = StudioSelfCheck.summary(results)
+        XCTAssertTrue(summary.allPassed, "a measured scene does not fail the check")
+        XCTAssertEqual(summary.line, "1 passed, 0 failed, 1 measured, not gated")
+        let report = StudioSelfCheck.report(header: [], machine: .device, results: results, timing: nil)
+        XCTAssertTrue(report.contains("measured text — not gated on this machine yet; 2 of 2 frames over its limits"), report)
+    }
+
     // MARK: Climb tags
 
     func testAClimbTagsTextIsComposedLikeTheEditor() {

@@ -160,6 +160,11 @@ struct StudioGoldenScene: Identifiable, Sendable {
     var heartRateTile: ResolvedHRTile?
     /// Why the scene is not rendered yet; `nil` for a real scene.
     var pendingReason: String?
+    /// False for a scene whose phone limits are not set yet (prompt 310: text, stickers and climb
+    /// tags; the phone limits of prompt 327 were measured without text, and their golden images
+    /// are simulator renders). On a phone such a scene is rendered and compared and its numbers
+    /// reported, but it is `measured`, not passed or failed. The simulator gates it as any other.
+    var gatedOnDevice = true
 
     var isPending: Bool { pendingReason != nil }
 
@@ -329,7 +334,7 @@ extension StudioGoldenScene {
                             position: CGPoint(x: 0.5, y: 0.8), colorHex: "#34C759", font: .serif, bold: false,
                             opacityKeyframes: [StudioKeyframe(timeSec: 0.2, value: 0, easing: .linear),
                                                StudioKeyframe(timeSec: 0.6, value: 1, easing: .linear)])],
-            frames: [3, 9, 15, 23, 24])
+            frames: [3, 9, 15, 23, 24], gatedOnDevice: false)
 
         // A white star; an orange flame at 1.5×, turned −20° (counter-clockwise); a pink heart at
         // 0.8×, turned 30°, at 60 %.
@@ -345,7 +350,7 @@ extension StudioGoldenScene {
                 OverlayItem(kind: .sticker, content: "heart.fill", startSec: 0, endSec: 1,
                             position: CGPoint(x: 0.3, y: 0.8), scale: 0.8, rotationDegrees: 30, opacity: 0.6,
                             colorHex: "#FF2D55")],
-            frames: [10])
+            frames: [10], gatedOnDevice: false)
 
         // Two clips, each with its own tag over its own slot, as the editor resolves them: the
         // first on the default dark highlight with "Attempt 2" on a second line, the second with a
@@ -362,7 +367,7 @@ extension StudioGoldenScene {
                 OverlayItem(kind: .climbName, content: "Blue Crux\n6c · 40°", startSec: 1, endSec: 2,
                             position: CGPoint(x: 0.5, y: 0.8), clipID: second.id,
                             showsAttempt: true, attemptNumber: 3, highlightHex: "#0A84FF")],
-            frames: [10, 29, 30, 45])
+            frames: [10, 29, 30, 45], gatedOnDevice: false)
         return [text, stickers, tags]
     }()
 

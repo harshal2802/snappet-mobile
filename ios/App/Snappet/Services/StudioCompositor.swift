@@ -51,6 +51,14 @@ final class StudioCompositionInstruction: NSObject, AVVideoCompositionInstructio
         self.containsTweening = main.contains { $0.layer.isTweened } || pips.contains { $0.layer.isTweened }
             || overlays.map { $0.isLive || !$0.isEmpty } == true
     }
+
+    /// The same instruction as a new object. A paused preview is asked for a new frame with a
+    /// video composition whose instructions are new objects (`StudioComposer.redrawPaused`): one
+    /// whose instructions are the same objects can be taken as unchanged and not drawn again.
+    func copied() -> StudioCompositionInstruction {
+        StudioCompositionInstruction(timeRange: timeRange, canvas: canvas, background: background,
+                                     main: main, pips: pips, overlays: overlays)
+    }
 }
 
 /// The Studio's **one** video compositor (prompt 300). It draws a `StudioCompositionInstruction`
@@ -146,7 +154,10 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
         }
         let size = request.renderContext.size
         let space = colorSpace(of: output)
-        var image = compose(instruction, at: request.compositionTime.seconds, blendSpace: space) { trackID in
+        let t = request.compositionTime.seconds
+        // The overlays of this frame and the feed's generation they belong to (prompt 310).
+        let overlayFrame = instruction.overlays?.frame(at: t)
+        var image = compose(instruction, at: t, blendSpace: space, overlays: overlayFrame?.overlays) { trackID in
             request.sourceFrame(byTrackID: trackID).map { CIImage(cvPixelBuffer: $0) }
         }
         // The plan works top-left; a pixel buffer drawn by Core Image is bottom-left. Flip once,
@@ -159,6 +170,7 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
         }
         context.render(image, to: output, bounds: CGRect(origin: .zero, size: size), colorSpace: space)
         request.finish(withComposedVideoFrame: output)
+        if let overlayFrame { instruction.overlays?.markRendered(overlayFrame.generation) }
     }
 
     // MARK: Drawing (Core Image only — no AVFoundation below this line)
@@ -173,6 +185,7 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
     /// result is an ordinary colour-managed image.
     static func compose(_ instruction: StudioCompositionInstruction, at t: Double,
                         blendSpace: CGColorSpace = videoColorSpace,
+                        overlays: [(layer: StudioRenderPlan.OverlayLayer, opacity: Double)]? = nil,
                         frame: (CMPersistentTrackID) -> CIImage?) -> CIImage {
         // A decoded video frame can hold values a little under 0 and over 1 (a fully saturated
         // colour, an overshoot at an edge). The output cannot show them, and a value under 0
@@ -250,7 +263,7 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
 
         // Text, stickers and climb tags (prompt 310): each one's finished picture, placed, turned
         // and faded. Nothing is laid out here; `StudioOverlayRaster` drew each picture once.
-        for (layer, opacity) in instruction.overlays?.visible(at: t) ?? [] {
+        for (layer, opacity) in overlays ?? instruction.overlays?.visible(at: t) ?? [] {
             guard let picture = StudioOverlayRaster.picture(for: layer.look) else { continue }
             result = faded(encoded(overlayImage(picture, layer)), opacity).composited(over: result)
         }

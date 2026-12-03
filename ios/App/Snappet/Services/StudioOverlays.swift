@@ -904,14 +904,9 @@ enum StudioOverlays {
         CATransform3DMakeRotation(-CGFloat(degrees) * .pi / 180, 0, 0, 1)
     }
 
-    /// The pixels a sticker layer shows: the symbol drawn by UIKit in `colorHex`, at its own size,
-    /// into an 8-bit sRGB bitmap with a transparent background. The canvas is already in output
-    /// pixels, so one bitmap pixel is one output pixel (scale 1). `size` is the bitmap's size: the
-    /// symbol's size rounded up. Its longest side is at most `maxSide` (the canvas's longest side):
-    /// a bigger symbol is drawn at a smaller point size, so a huge sticker cannot take hundreds of
-    /// megabytes. `nil` when the name is not a symbol.
-    static func stickerImage(symbol: String, colorHex: String, pointSize: CGFloat,
-                             maxSide: CGFloat) -> (cgImage: CGImage, size: CGSize)? {
+    /// The symbol a sticker draws (at a smaller point size when it would be longer than
+    /// `maxSide`) and its bitmap's size, the symbol's size rounded up. Nothing is drawn.
+    private static func stickerSymbol(symbol: String, pointSize: CGFloat, maxSide: CGFloat) -> (UIImage, CGSize)? {
         func symbolImage(_ points: CGFloat) -> UIImage? {
             UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: points, weight: .semibold))
         }
@@ -923,6 +918,23 @@ enum StudioOverlays {
         }
         let size = CGSize(width: min(maxSide, ceil(base.size.width)), height: min(maxSide, ceil(base.size.height)))
         guard size.width > 0, size.height > 0 else { return nil }
+        return (base, size)
+    }
+
+    /// The size of a sticker's bitmap (`stickerImage`'s), without drawing it.
+    static func stickerSize(symbol: String, pointSize: CGFloat, maxSide: CGFloat) -> CGSize? {
+        stickerSymbol(symbol: symbol, pointSize: pointSize, maxSide: maxSide)?.1
+    }
+
+    /// The pixels a sticker layer shows: the symbol drawn by UIKit in `colorHex`, at its own size,
+    /// into an 8-bit sRGB bitmap with a transparent background. The canvas is already in output
+    /// pixels, so one bitmap pixel is one output pixel (scale 1). `size` is the bitmap's size: the
+    /// symbol's size rounded up. Its longest side is at most `maxSide` (the canvas's longest side):
+    /// a bigger symbol is drawn at a smaller point size, so a huge sticker cannot take hundreds of
+    /// megabytes. `nil` when the name is not a symbol.
+    static func stickerImage(symbol: String, colorHex: String, pointSize: CGFloat,
+                             maxSide: CGFloat) -> (cgImage: CGImage, size: CGSize)? {
+        guard let (base, size) = stickerSymbol(symbol: symbol, pointSize: pointSize, maxSide: maxSide) else { return nil }
         let tinted = base.withTintColor(uiColor(colorHex), renderingMode: .alwaysOriginal)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

@@ -56,7 +56,7 @@ final class StudioOverlayCompositorTests: StudioFixtureTestCase {
         let picture = try XCTUnwrap(StudioOverlayRaster.picture(for: plain))
         let box = StudioOverlayRaster.textBoxSize(text)
         let margin = (picture.size.width - box.width) / 2
-        XCTAssertEqual(margin, StudioRenderPlan.textShadowBlur + 2, accuracy: 0.01)
+        XCTAssertEqual(margin, 2 * StudioRenderPlan.textShadowBlur, accuracy: 0.01)
         XCTAssertEqual(picture.size.height - box.height, 2 * margin, accuracy: 0.01)
         // Dark, half-transparent pixels around the white letters: the shadow.
         let p = pixels(picture.cgImage)
@@ -68,6 +68,85 @@ final class StudioOverlayCompositorTests: StudioFixtureTestCase {
         }
         XCTAssertGreaterThan(white, 500)
         XCTAssertGreaterThan(shadow, 200)
+        // The margin holds the whole shadow: the picture's outermost rows and columns are clear
+        // (a shadow cut off by the picture's edge leaves a straight line of faint pixels there).
+        var edge = 0
+        for x in 0 ..< p.width { edge = max(edge, Int(p.rgba[x * 4 + 3]), Int(p.rgba[((p.height - 1) * p.width + x) * 4 + 3])) }
+        for y in 0 ..< p.height { edge = max(edge, Int(p.rgba[(y * p.width) * 4 + 3]), Int(p.rgba[(y * p.width + p.width - 1) * 4 + 3])) }
+        XCTAssertLessThanOrEqual(edge, 1, "nothing of the shadow reaches the picture's edge")
+    }
+
+    /// The text sits in the middle of its highlight box: as much highlight above the glyphs as
+    /// below (a pixel off was the slack of the Core Text frame put on top).
+    func testTextIsCentredInItsBox() throws {
+        let tag = try look(OverlayItem(kind: .text, content: "HHHH", colorHex: "#000000", highlightHex: "#FFFFFF"))
+        let p = pixels(try XCTUnwrap(StudioOverlayRaster.picture(for: tag)).cgImage)
+        // Rows where some pixel is dark: the glyphs (cap letters, no descenders).
+        let dark = (0 ..< p.height).filter { y in
+            (0 ..< p.width).contains { x in
+                let i = (y * p.width + x) * 4
+                return p.rgba[i + 3] > 100 && p.rgba[i] < 60
+            }
+        }
+        let top = try XCTUnwrap(dark.first), bottom = p.height - 1 - (try XCTUnwrap(dark.last))
+        print("StudioOverlayCompositorTests: highlight above the glyphs \(top) px, below \(bottom) px")
+        // The room above cap letters (ascent − cap height) and below them (the descent) are close
+        // in the system font; the frame's slack must not add a pixel to either side.
+        let fontSize = 1920 * 0.05
+        XCTAssertLessThanOrEqual(abs(top - bottom), Int(fontSize * 0.12), "the glyphs are in the middle of the box")
+    }
+
+    /// A very long text is cut at the canvas height: its picture is never taller than the frame.
+    func testAVeryLongTextIsNoTallerThanTheCanvas() throws {
+        let canvas = CGSize(width: 180, height: 320)
+        let essay = String(repeating: "a very long caption that wraps many times ", count: 60)
+        let look = try look(OverlayItem(kind: .text, content: essay, highlightHex: "#000000"), canvas: canvas)
+        let picture = try XCTUnwrap(StudioOverlayRaster.picture(for: look))
+        XCTAssertLessThanOrEqual(picture.size.height, canvas.height)
+        XCTAssertEqual(StudioOverlayRaster.pictureSize(for: look), picture.size)
+    }
+
+    /// The canvas's hit boxes are measured without drawing, and match what is drawn.
+    func testAPicturesSizeIsKnownWithoutDrawingIt() throws {
+        for overlay in [OverlayItem(kind: .text, content: "Measure \(UUID())"),
+                        OverlayItem(kind: .climbName, content: "Tag \(UUID())\nAttempt 2"),
+                        OverlayItem(kind: .sticker, content: "flame.fill", scale: 1 + Double.random(in: 0 ..< 0.5))] {
+            let look = try look(overlay)
+            let before = StudioOverlayRaster.drawCount
+            let measured = try XCTUnwrap(StudioOverlayRaster.pictureSize(for: look))
+            XCTAssertNil(StudioOverlayRaster.cachedPicture(for: look), "measuring draws nothing")
+            XCTAssertEqual(StudioOverlayRaster.drawCount, before)
+            let drawn = try XCTUnwrap(StudioOverlayRaster.picture(for: look))
+            XCTAssertEqual(drawn.size, measured, overlay.content)
+            XCTAssertTrue(StudioOverlayRaster.cachedPicture(for: look)?.cgImage === drawn.cgImage)
+        }
+    }
+
+    /// The cache keeps at most its byte budget, dropping the least recently used picture, and is
+    /// emptied by `removeAll` (the Studio closing, a memory warning).
+    func testTheCacheKeepsToItsByteBudget() throws {
+        StudioOverlayRaster.removeAll()
+        defer { StudioOverlayRaster.removeAll() }
+        // Big stickers on a 4K canvas: each about 2000 × 2000 px, 16 MB.
+        let canvas = CGSize(width: 2160, height: 3840)
+        var looks: [StudioRenderPlan.OverlayLook] = []
+        for i in 0 ..< 9 {
+            looks.append(try look(OverlayItem(kind: .sticker, content: "square.fill", scale: 4 + Double(i) * 0.01), canvas: canvas))
+        }
+        let first = looks[0]
+        _ = try XCTUnwrap(StudioOverlayRaster.picture(for: first))
+        let one = StudioOverlayRaster.keptBytes
+        XCTAssertGreaterThan(one, 10 * 1_048_576)
+        for look in looks.dropFirst() {
+            _ = StudioOverlayRaster.picture(for: look)
+            _ = StudioOverlayRaster.cachedPicture(for: first)      // used again: the newest
+        }
+        XCTAssertLessThanOrEqual(StudioOverlayRaster.keptBytes, StudioOverlayRaster.byteBudget)
+        XCTAssertNotNil(StudioOverlayRaster.cachedPicture(for: first), "the one in use is kept")
+        XCTAssertNil(StudioOverlayRaster.cachedPicture(for: looks[1]), "the least recently used is dropped")
+        StudioOverlayRaster.removeAll()
+        XCTAssertEqual(StudioOverlayRaster.keptBytes, 0)
+        XCTAssertNil(StudioOverlayRaster.cachedPicture(for: first))
     }
 
     func testALongLineWrapsAtTheWrapWidth() throws {
@@ -174,6 +253,126 @@ final class StudioOverlayCompositorTests: StudioFixtureTestCase {
         image = try await frame()
         XCTAssertFalse(isOrange(image, 0.75, 0.75), "hidden while the canvas draws it")
     }
+
+    // MARK: A real player (review of #512, item 4)
+
+    /// A player as the editor has it: the preview composition of four clips with an orange square
+    /// at the top left, an `AVPlayerItemVideoOutput` to read what it shows, opened and paused at
+    /// 0.5 s.
+    @MainActor
+    private func openPlayer() async throws
+        -> (player: AVPlayer, item: AVPlayerItem, output: AVPlayerItemVideoOutput, feed: StudioOverlayFeed,
+            composition: AVVideoComposition, sticker: OverlayItem) {
+        let sticker = OverlayItem(kind: .sticker, content: "square.fill", startSec: 0, endSec: 4,
+                                  position: CGPoint(x: 0.25, y: 0.25), colorHex: "#FF9500")
+        let s = StudioGoldenScene(id: "player", title: "Player",
+                                  clips: (0 ..< 4).map { StudioGoldenScene.clip(.portraitA, $0) }, overlays: [sticker])
+        let (asset, videoComposition, mix) = try await StudioGoldenRenderer.assemble(
+            s, fixture: try fixture(), composer: StudioComposer(), forPlayback: true)
+        let vc = try XCTUnwrap(videoComposition)
+        let feed = try XCTUnwrap(StudioComposer.overlayFeed(of: vc))
+        let item = AVPlayerItem(asset: asset)
+        item.videoComposition = vc
+        item.audioMix = mix
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        item.add(output)
+        let player = AVPlayer(playerItem: item)
+        player.isMuted = true
+        // Ready first (a seek on an item that is still opening does nothing). A loaded simulator
+        // took about 16 s to open the first item of a test run.
+        let opening = ContinuousClock.now
+        while item.status == .unknown, ContinuousClock.now - opening < .seconds(40) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        print("StudioOverlayCompositorTests: the item opened in \(ContinuousClock.now - opening), status \(item.status.rawValue)")
+        XCTAssertEqual(item.status, .readyToPlay, "the item opened")
+        await player.seek(to: CMTime(value: 1, timescale: 2), toleranceBefore: .zero, toleranceAfter: .zero)
+        return (player, item, output, feed, vc, sticker)
+    }
+
+    /// Whether the output's pixel at (x, y) is the orange square. The output holds BT.709 video
+    /// values: #FF9500 is about (255, 138, 0) there; the fixture's yellow quarter (215, 185, 60 in
+    /// sRGB) about (208, 176, 52), which this must not take for it.
+    private static func orange(_ buffer: CVPixelBuffer, _ x: Double, _ y: Double) -> Bool {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return false }
+        let row = CVPixelBufferGetBytesPerRow(buffer)
+        let px = Int(x * Double(CVPixelBufferGetWidth(buffer))), py = Int(y * Double(CVPixelBufferGetHeight(buffer)))
+        let p = base.advanced(by: py * row + px * 4).assumingMemoryBound(to: UInt8.self)
+        let b = Int(p[0]), g = Int(p[1]), r = Int(p[2])
+        return r > 230 && g > 110 && g < 165 && b < 35
+    }
+
+    /// Wait (at most `seconds`) for a frame from the output that satisfies `accept`, for the item's
+    /// time (paused) or for now (playing). Returns how long it took, or `nil`.
+    @MainActor
+    private func waitForFrame(_ output: AVPlayerItemVideoOutput, item: AVPlayerItem, playing: Bool,
+                              within seconds: Double, _ accept: (CVPixelBuffer) -> Bool) async throws -> Duration? {
+        let clock = ContinuousClock(), started = clock.now
+        while clock.now - started < .seconds(seconds) {
+            let t = playing ? output.itemTime(forHostTime: CACurrentMediaTime()) : item.currentTime()
+            if output.hasNewPixelBuffer(forItemTime: t),
+               let buffer = output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil), accept(buffer) {
+                return clock.now - started
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return nil
+    }
+
+    /// Paused: an overlay moved in the live feed is on a frame the player shows within a second,
+    /// after `StudioComposer.redrawPaused` (what the editor does).
+    @MainActor
+    func testAPausedPlayerShowsAnOverlayEditAfterTheRedraw() async throws {
+        let p = try await openPlayer()
+        let shown = try await waitForFrame(p.output, item: p.item, playing: false, within: 10) {
+            Self.orange($0, 0.25, 0.25) && !Self.orange($0, 0.75, 0.75)
+        }
+        XCTAssertNotNil(shown, "the paused player shows the square at the top left")
+
+        var moved = p.sticker
+        moved.position = CGPoint(x: 0.75, y: 0.75)
+        XCTAssertTrue(p.feed.update(overlays: [moved]))
+        XCTAssertNotNil(StudioComposer.redrawPaused(p.player, composition: p.composition), "the item took the composition")
+        let redrawn = try await waitForFrame(p.output, item: p.item, playing: false, within: 1) {
+            Self.orange($0, 0.75, 0.75) && !Self.orange($0, 0.25, 0.25)
+        }
+        print("StudioOverlayCompositorTests: paused, the edit was on a shown frame after \(String(describing: redrawn))")
+        XCTAssertNotNil(redrawn, "the moved square is on a frame within 1 s of the edit")
+        XCTAssertGreaterThanOrEqual(p.feed.renderedGeneration, p.feed.generation, "the compositor reported the frame")
+    }
+
+    /// Playing: an edit is there within a few frames with nothing asked of the player (the
+    /// compositor reads the feed on every frame). Skipped where the player's clock does not run
+    /// (the simulator's test host: the time stayed at 0.5 s while "playing" in every try); a phone
+    /// check then (prompt 310, "Owed on device").
+    @MainActor
+    func testAPlayingPlayerShowsAnOverlayEditWithinAFewFrames() async throws {
+        let p = try await openPlayer()
+        p.player.automaticallyWaitsToMinimizeStalling = false
+        p.player.play()
+        try await Task.sleep(for: .milliseconds(500))
+        let from = p.item.currentTime().seconds
+        try await Task.sleep(for: .milliseconds(500))
+        let moving = p.item.currentTime().seconds - from
+        guard moving > 0.1 else {
+            p.player.pause()
+            throw XCTSkip("the player's clock does not run here (\(moving) s in 0.5 s)")
+        }
+        var moved = p.sticker
+        moved.position = CGPoint(x: 0.75, y: 0.75)
+        XCTAssertTrue(p.feed.update(overlays: [moved]))
+        let seen = try await waitForFrame(p.output, item: p.item, playing: true, within: 2) {
+            Self.orange($0, 0.75, 0.75) && !Self.orange($0, 0.25, 0.25)
+        }
+        p.player.pause()
+        print("StudioOverlayCompositorTests: playing, the edit was on a frame after \(String(describing: seen))")
+        let delay = try XCTUnwrap(seen, "the playing player showed the edit")
+        XCTAssertLessThan(delay, .milliseconds(500), "within a few frames")
+    }
+
 
     /// Overlays are drawn after the source is converted to the output (SDR BT.709), so they are
     /// the same on a Display P3 and an HLG clip as on a BT.709 one, and their colour is their
@@ -282,18 +481,51 @@ final class StudioOverlayCompositorTests: StudioFixtureTestCase {
         guard case .text(let look) = feed.layers.first?.look else { return XCTFail() }
         XCTAssertEqual(look.text, "Hello again")
 
+        // The hand-over follows rendered frames (here the test plays the compositor and marks
+        // them), not delays.
+        func waitUntil(_ condition: () -> Bool) async throws {
+            for _ in 0 ..< 100 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        }
         vm.overlayGestureChanged(id)
-        XCTAssertEqual(feed.hidden, [id], "the canvas draws it during the drag")
+        XCTAssertEqual(feed.hidden, [id], "the compositor leaves it out during the drag")
         XCTAssertEqual(vm.liveOverlayID, id)
-        vm.overlayGestureChanged(nil)
-        XCTAssertEqual(feed.hidden, [], "the compositor draws it again")
-        XCTAssertEqual(vm.liveOverlayID, id, "the canvas keeps it until the compositor's frame is up")
-        try await Task.sleep(for: StudioEditorViewModel.overlayHandoverDelay + .milliseconds(150))
-        XCTAssertNil(vm.liveOverlayID)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(vm.canvasDrawnOverlayID, "no frame without it rendered yet: the compositor's copy is still up")
+        feed.markRendered(feed.generation)
+        try await waitUntil { vm.canvasDrawnOverlayID == id }
+        XCTAssertEqual(vm.canvasDrawnOverlayID, id, "from the first frame without it, the canvas draws it")
 
+        vm.setOverlayPosition(id, normalized: CGPoint(x: 0.5, y: 0.5))   // the drop, committed first
+        vm.overlayGestureChanged(nil)
+        XCTAssertNil(vm.liveOverlayID)
+        XCTAssertEqual(feed.hidden, [], "the compositor draws it again")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(vm.canvasDrawnOverlayID, id, "the canvas keeps it until a frame with it is rendered")
+        feed.markRendered(feed.generation)
+        try await waitUntil { vm.canvasDrawnOverlayID == nil }
+        XCTAssertNil(vm.canvasDrawnOverlayID)
+
+        // With no frame rendered at all, the hand-over happens after the timeout, not never.
+        vm.overlayGestureChanged(id)
+        vm.overlayGestureChanged(nil)
+        XCTAssertEqual(vm.canvasDrawnOverlayID, id)
+        try await Task.sleep(for: StudioEditorViewModel.overlayHandoverTimeout + .milliseconds(200))
+        XCTAssertNil(vm.canvasDrawnOverlayID)
+
+        // Undo moves the feed with the hit boxes, at once (the rebuild comes after).
+        vm.undoEdit()
+        XCTAssertEqual(feed.layers.first?.center, CGPoint(x: 270, y: 1440), "undo puts it back in the feed")
+        vm.redoEdit()
+        XCTAssertEqual(feed.layers.first?.center, CGPoint(x: 540, y: 960))
+        await vm.previewBuildsFinished()
+        let afterUndo = vm.previewBuildCount
+
+        XCTAssertEqual(afterUndo, builds + 2, "only Undo and Redo rebuilt the preview")
+        // (The rebuild found no video here and dropped the player and its feed; give it one again.)
+        vm.useOverlayFeedForTests(feed)
         vm.deleteOverlay(id)
         XCTAssertTrue(feed.layers.isEmpty)
         await vm.previewBuildsFinished()
-        XCTAssertEqual(vm.previewBuildCount, builds, "no overlay edit rebuilt the preview")
+        XCTAssertEqual(vm.previewBuildCount, afterUndo, "no overlay edit rebuilt the preview")
     }
 }
