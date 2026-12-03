@@ -192,6 +192,26 @@ final class StudioOverlayPlanTests: XCTestCase {
         XCTAssertEqual(box.box.height, 1920, "never taller than the canvas")
     }
 
+    // MARK: When the preview is redrawn (review of #512)
+
+    func testARedrawWaitsForASeekAndForAPlayerAboutToPlay() {
+        XCTAssertEqual(StudioOverlayRedraw.decide(player: .paused, seekInFlight: false), .now)
+        XCTAssertEqual(StudioOverlayRedraw.decide(player: .paused, seekInFlight: true), .later,
+                       "a rebuild's resume or a scrub is on its way: the redraw's seek would replace it")
+        XCTAssertEqual(StudioOverlayRedraw.decide(player: .waiting, seekInFlight: false), .later,
+                       "right after play(): it will draw new frames, or stop and be redrawn")
+        XCTAssertEqual(StudioOverlayRedraw.decide(player: .playing, seekInFlight: false), .notNeeded)
+        XCTAssertEqual(StudioOverlayRedraw.decide(player: .playing, seekInFlight: true), .notNeeded)
+    }
+
+    func testWhilePlayingTheHandOverWaitsForTheFramesRenderedAhead() {
+        XCTAssertEqual(StudioOverlayRedraw.handOverDelay(player: .paused), 0, "a paused player shows what it rendered")
+        XCTAssertEqual(StudioOverlayRedraw.handOverDelay(player: .playing), 4.0 / 30, accuracy: 1e-12)
+        XCTAssertEqual(StudioOverlayRedraw.handOverDelay(player: .waiting), 4.0 / 30, accuracy: 1e-12)
+        XCTAssertGreaterThanOrEqual(StudioOverlayRedraw.handOverDelay(player: .playing), 2.0 / 30,
+                                    "at least two frame durations")
+    }
+
     // MARK: The render check on a phone
 
     /// Text, stickers and climb tags are measured, not gated, on a phone until a phone run sets

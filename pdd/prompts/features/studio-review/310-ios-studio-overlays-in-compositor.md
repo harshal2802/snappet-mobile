@@ -313,3 +313,22 @@ with 13 tests skipped (the new playing-player test among them) and 0 failures; e
 test passed. UI: `LiveWorkoutStudioWalkthroughTests`, `StudioHRTimingUITests` (2),
 `StudioSelfCheckUITests`, `StudioTimelineTouchUITests` (3): Executed 7 tests, with 0 failures. Device
 compile (`generic/platform=iOS`, Debug, fresh folder): BUILD SUCCEEDED.
+
+## Re-review follow-up (2026-12-02)
+
+1. **A redraw never replaces a seek.** `StudioOverlayRedraw.decide(player:seekInFlight:)` (pure,
+   tested): paused with no seek in flight → redraw now; a seek in flight (a rebuild's resume, a
+   scrub) or a player waiting to play → later (retried when the seek ends or the status changes);
+   playing → not needed. The redraw seeks to the editor's playhead in the player's time, through
+   the seek gate. `testARedrawRightAfterASeekLandsOnTheSeeksTarget` (real player): a seek to 0.2 s
+   in flight, then the redraw: the frame shown is source frame 6 (the target) with the edit, and the
+   player rests at 0.2 s.
+2. **Playing hand-over** waits 4 frame durations after the rendered frame (AVPlayer renders ahead).
+3. **Picture cache**: a live feed's looks are pinned (never dropped for the budget); the size
+   cache is capped (512) on both paths. Tested with six 4K stickers over the budget: nothing is
+   drawn twice while the feed lives.
+4. **Two quick drags**: the second drag ends the first's hand-over at the same rendered frame
+   (tested). 5. **An overlay removed mid-drag** stops being live and canvas-drawn (tested).
+6. A selected faint overlay gets the full 15 % top-up as soon as its drag starts.
+7. The playing-player test skips only on the simulator (`#if targetEnvironment(simulator)`, "simulator
+   only"); on a device it fails if the player does not play.

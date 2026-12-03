@@ -79,20 +79,25 @@ final class StudioComposer: Sendable {
 
     /// Ask a PAUSED preview for a new frame after its overlay feed changed (prompt 310). The item
     /// gets a copy of its video composition whose instructions are new objects (the same objects
-    /// can be taken as unchanged), and the player seeks to where it is with no tolerance, which
-    /// makes it render that frame again. Returns the composition the item now has; `nil` when the
-    /// item refused it (then nothing changed). A playing player needs none of this: the compositor
-    /// reads the feed on every frame.
+    /// can be taken as unchanged), and the player seeks with no tolerance to `time` — the
+    /// editor's playhead, in the player's time — which makes it render that frame again. (Not to
+    /// `item.currentTime()`: during a seek of its own that is still the time before it, and the
+    /// redraw's seek would replace the other one. The editor redraws only with no seek in flight,
+    /// `StudioOverlayRedraw`.) `done` runs when the seek finished. Returns the composition the item
+    /// now has; `nil` when the item refused it (then nothing changed and `done` does not run).
     @MainActor
     @discardableResult
-    static func redrawPaused(_ player: AVPlayer, composition: AVVideoComposition) -> AVVideoComposition? {
+    static func redrawPaused(_ player: AVPlayer, composition: AVVideoComposition, at time: CMTime,
+                             done: (@MainActor @Sendable () -> Void)? = nil) -> AVVideoComposition? {
         guard let item = player.currentItem,
               let fresh = composition.mutableCopy() as? AVMutableVideoComposition else { return nil }
         fresh.instructions = composition.instructions.map { instruction in
             (instruction as? StudioCompositionInstruction)?.copied() ?? instruction
         }
         if ObjCException.catching({ item.videoComposition = fresh }) != nil { return nil }
-        player.seek(to: item.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+            Task { @MainActor in done?() }
+        }
         return fresh
     }
 

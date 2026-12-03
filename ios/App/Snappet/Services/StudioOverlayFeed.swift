@@ -37,6 +37,7 @@ final class StudioOverlayFeed: Sendable {
         state = OSAllocatedUnfairLock(initialState: State(
             layers: StudioRenderPlan.overlayLayers(overlays, canvas: canvas, totalDuration: totalDuration),
             totalDuration: totalDuration))
+        pinPictures(layers)
     }
 
     var layers: [StudioRenderPlan.OverlayLayer] { state.withLock { $0.layers } }
@@ -51,14 +52,27 @@ final class StudioOverlayFeed: Sendable {
     /// anything the compositor draws changed.
     @discardableResult
     func update(overlays: [OverlayItem], totalDuration: Double? = nil) -> Bool {
-        state.withLock { state in
+        let changed: [StudioRenderPlan.OverlayLayer]? = state.withLock { state in
             if let totalDuration { state.totalDuration = totalDuration }
             let layers = StudioRenderPlan.overlayLayers(overlays, canvas: canvas, totalDuration: state.totalDuration)
-            guard layers != state.layers else { return false }
+            guard layers != state.layers else { return nil }
             state.layers = layers
             state.generation += 1
-            return true
+            return layers
         }
+        guard let changed else { return false }
+        pinPictures(changed)
+        return true
+    }
+
+    /// The pictures this composition draws are kept in `StudioOverlayRaster` whatever its budget,
+    /// until the feed goes.
+    private func pinPictures(_ layers: [StudioRenderPlan.OverlayLayer]) {
+        StudioOverlayRaster.setWorkingSet(Set(layers.map(\.look)), for: ObjectIdentifier(self))
+    }
+
+    deinit {
+        StudioOverlayRaster.setWorkingSet([], for: ObjectIdentifier(self))
     }
 
     /// Overlays the compositor leaves out (the canvas draws them). Returns whether it changed.

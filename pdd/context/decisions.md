@@ -14190,3 +14190,23 @@ From the review of #512:
   edges may exceed them. The render check reports their numbers and the frames over the limits; it
   does not fail on them. The next phone run sets their limits, and they become gated. The simulator
   gates them as every other scene.
+
+## 2026-12-02 — Prompt 310 re-review: a redraw never replaces a seek; playing hand-over waits for display
+
+- **A paused preview is redrawn only with no seek in flight** (`StudioOverlayRedraw.decide`):
+  paused and the seek gate open (prompt 303's `StudioSeekGate`) → now; a seek in flight, or a
+  player waiting to play → later, when the seek ends or the status changes; playing → not needed.
+  The redraw's own seek goes to the editor's playhead in the player's time
+  (`playerGaps.playerTime(forTimelineTime: currentTime)`) and through the gate. Seeking to
+  `item.currentTime()` during a rebuild's resume or a scrub replaced that seek with one back to the
+  old time: the playhead said one place, the picture showed another.
+- **While playing, the hand-over waits four frame durations after the rendered frame**
+  (`StudioOverlayRedraw.handOverDelay`): AVPlayer renders a few frames ahead of the screen, so a
+  rendered generation is not yet a shown one. Reading the displayed frame (a video output on the
+  preview item) was the alternative; it costs a second pull of every frame for a few frames'
+  accuracy. Paused, a rendered frame is the shown one.
+- **A live composition's pictures are pinned**: each feed registers the looks it draws, and the
+  cache's budget never drops those (it floats up to the working set), so two 4K pictures of one
+  project are not drawn again every frame. A feed's set is released when it goes.
+- **Two quick drags**: the second takes over the first's pending hand-over, ending it at the same
+  rendered frame. An overlay removed mid-gesture stops being live and canvas-drawn.

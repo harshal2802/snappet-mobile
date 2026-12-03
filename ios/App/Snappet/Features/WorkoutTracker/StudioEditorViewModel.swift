@@ -211,13 +211,13 @@ final class StudioEditorViewModel {
         let generation = seekGate.begin()
         let target = playerGaps.playerTime(forTimelineTime: clamped)
         if let playerSeek {
-            playerSeek(target) { [weak self] in self?.seekGate.finish(generation) }
+            playerSeek(target) { [weak self] in self?.seekGate.finish(generation); self?.retryOverlayRedraw() }
             return
         }
         guard let player = previewPlayer else { return }
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.seekGate.finish(generation) }
+            Task { @MainActor [weak self] in self?.seekGate.finish(generation); self?.retryOverlayRedraw() }
         }
     }
 
@@ -240,6 +240,7 @@ final class StudioEditorViewModel {
 
     private func playerStatusChanged(_ status: StudioPlayerStatus) {
         send(.playerStatusChanged(status))
+        retryOverlayRedraw()   // a redraw that waited for the player to stop (prompt 310)
     }
 
     /// For a test only: behave as if a preview was built and its player plays, with `seek`
@@ -856,6 +857,7 @@ final class StudioEditorViewModel {
         previewVideoComposition = feed == nil ? nil : videoComposition
         compositorDrawsOverlays = feed != nil
         previewCanvasSize = feed?.canvas
+        forgetVanishedLiveOverlay()
         guard let feed else { return }
         // An edit made while the build ran, and an overlay the canvas is drawing right now.
         feed.update(overlays: previewOverlayItems)
@@ -876,9 +878,24 @@ final class StudioEditorViewModel {
     }
 
     /// Put the project's overlays into the preview's feed; ask for a new frame if anything changed.
+    /// An overlay that left the project mid-gesture (Undo of its add, a delete) stops being live.
     private func refreshPreviewOverlays() {
+        forgetVanishedLiveOverlay()
         guard let feed = previewOverlayFeed, feed.update(overlays: previewOverlayItems) else { return }
         requestOverlayRedraw()
+    }
+
+    /// The overlay being dragged, or the one the canvas draws, is no longer in the project.
+    private func forgetVanishedLiveOverlay() {
+        let ids = Set(snapshot.overlays.map(\.id))
+        if let live = liveOverlayID, !ids.contains(live) {
+            liveOverlayID = nil
+            previewOverlayFeed?.setHidden([])
+        }
+        if let drawn = canvasDrawnOverlayID, !ids.contains(drawn) {
+            overlayHandover?.cancel()
+            canvasDrawnOverlayID = nil
+        }
     }
 
     /// A drag or pinch of an overlay on the canvas started (`id`) or ended (`nil`). A plain tap is
@@ -891,8 +908,13 @@ final class StudioEditorViewModel {
     ///   from the first rendered frame without it (`canvasDrawnOverlayID`).
     /// - end: the dropped position is already committed (the canvas calls `onMove` first). The
     ///   canvas keeps drawing it until the first rendered frame that has it back, then stops.
-    /// With no rendered frame within `overlayHandoverTimeout` (no preview playing or paused on a
-    /// frame) the hand-over happens anyway.
+    /// While the player plays, a rendered frame is on screen a few frames later
+    /// (`StudioOverlayRedraw.handOverDelay`), so the hand-over waits that much more. With no
+    /// rendered frame within `overlayHandoverTimeout` the hand-over happens anyway.
+    ///
+    /// A second drag that starts while the first overlay's drop is still being handed over takes
+    /// the hand-over: the first overlay stops being drawn by the canvas at the same rendered frame
+    /// (the feed shows it again in that frame), not when its own wait would have ended.
     func overlayGestureChanged(_ id: UUID?) {
         overlayHandover?.cancel()
         if let id {
@@ -918,8 +940,8 @@ final class StudioEditorViewModel {
         }
     }
 
-    /// Run `action` once the compositor has rendered a frame of `generation` (or later), or after
-    /// `overlayHandoverTimeout`.
+    /// Run `action` once the compositor has rendered a frame of `generation` (or later) and, while
+    /// playing, that frame has had time to reach the screen; or after `overlayHandoverTimeout`.
     private func handOver(after generation: Int, feed: StudioOverlayFeed, _ action: @escaping @MainActor () -> Void) {
         overlayHandover = Task { [weak self] in
             let clock = ContinuousClock()
@@ -928,6 +950,9 @@ final class StudioEditorViewModel {
                 try? await Task.sleep(for: .milliseconds(8))
                 if Task.isCancelled { return }
             }
+            guard let status = self?.state.player else { return }
+            let lookahead = StudioOverlayRedraw.handOverDelay(player: status)
+            if lookahead > 0 { try? await Task.sleep(for: .seconds(lookahead)) }
             guard !Task.isCancelled, self != nil else { return }
             action()
         }
@@ -939,8 +964,8 @@ final class StudioEditorViewModel {
     static let overlayHandoverTimeout = Duration.milliseconds(1000)
 
     /// Ask the preview for a new frame, at most once per `overlayRedrawInterval` (at once when the
-    /// last was longer ago). A playing player draws new frames anyway (the compositor reads the
-    /// feed on every frame); a paused one is redrawn by `StudioComposer.redrawPaused`.
+    /// last was longer ago). Whether and when is `StudioOverlayRedraw.decide`: a player with a seek
+    /// in flight, or waiting to play, is redrawn when that ends (`retryOverlayRedraw`).
     private func requestOverlayRedraw() {
         guard !overlayRedrawPending else { return }
         overlayRedrawPending = true
@@ -952,16 +977,42 @@ final class StudioEditorViewModel {
         }
     }
 
+    /// A redraw that had to wait (a seek in flight, a player about to play).
+    @ObservationIgnored private var overlayRedrawWaiting = false
+
+    /// The player's seek ended or its status changed: a redraw that waited may go now.
+    private func retryOverlayRedraw() {
+        guard overlayRedrawWaiting, !overlayRedrawPending else { return }
+        redrawPreviewFrame()
+    }
+
     private func redrawPreviewFrame() {
         overlayRedrawPending = false
-        lastOverlayRedraw = ContinuousClock().now
-        guard let player = previewPlayer, let composition = previewVideoComposition,
-              player.timeControlStatus != .playing else { return }
-        overlayRedrawCount += 1
-        if let redrawn = StudioComposer.redrawPaused(player, composition: composition) {
-            previewVideoComposition = redrawn
-        } else {
-            Self.log.error("overlay redraw: the player item refused the composition")
+        guard let player = previewPlayer, let composition = previewVideoComposition else {
+            overlayRedrawWaiting = false
+            return
+        }
+        switch StudioOverlayRedraw.decide(player: state.player, seekInFlight: !seekGate.acceptsTick) {
+        case .notNeeded:
+            overlayRedrawWaiting = false
+        case .later:
+            overlayRedrawWaiting = true
+        case .now:
+            overlayRedrawWaiting = false
+            lastOverlayRedraw = ContinuousClock().now
+            overlayRedrawCount += 1
+            // The redraw is a seek: through the gate, to the playhead (in the player's time).
+            let generation = seekGate.begin()
+            let target = CMTime(seconds: playerGaps.playerTime(forTimelineTime: currentTime), preferredTimescale: 600)
+            if let redrawn = StudioComposer.redrawPaused(player, composition: composition, at: target, done: { [weak self] in
+                self?.seekGate.finish(generation)
+                self?.retryOverlayRedraw()
+            }) {
+                previewVideoComposition = redrawn
+            } else {
+                seekGate.finish(generation)
+                Self.log.error("overlay redraw: the player item refused the composition")
+            }
         }
     }
 

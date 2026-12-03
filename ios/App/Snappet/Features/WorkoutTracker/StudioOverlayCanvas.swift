@@ -471,7 +471,10 @@ private struct TextOverlayChip: View {
         if ownsDrawing {
             return selected ? max(StudioRenderPlan.selectedMinimumOpacity, own) : own
         }
-        return selected ? StudioRenderPlan.canvasTopUpOpacity(compositorOpacity: compositorOpacity) : 0
+        // Once a drag or pinch has started the feed hides it: the compositor's share is going to
+        // nothing, so the canvas gives the whole 15 % at once (no faint dip before it moves).
+        let compositorShare = isLive ? 0 : compositorOpacity
+        return selected ? StudioRenderPlan.canvasTopUpOpacity(compositorOpacity: compositorShare) : 0
     }
 
     /// VoiceOver label for the chip — names the overlay kind so the WYSIWYG layer is navigable (#79).

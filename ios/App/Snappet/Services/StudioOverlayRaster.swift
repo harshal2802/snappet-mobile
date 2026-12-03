@@ -45,9 +45,22 @@ enum StudioOverlayRaster {
         var bytes = 0
         /// Looks that draw nothing (an unknown symbol), so they are not tried on every frame.
         var empty: Set<StudioRenderPlan.OverlayLook> = []
-        /// Picture sizes measured without drawing (the editing canvas's hit boxes).
+        /// Picture sizes measured without drawing (the editing canvas's hit boxes). At most
+        /// `sizeCapacity` (each is a few bytes; emptied when full).
         var sizes: [StudioRenderPlan.OverlayLook: CGSize] = [:]
         var made = 0
+        /// The looks each live composition draws (its feed's working set): never dropped for the
+        /// budget, so two big pictures of one project are not drawn again on every frame.
+        var pinned: [ObjectIdentifier: Set<StudioRenderPlan.OverlayLook>] = [:]
+
+        func isPinned(_ look: StudioRenderPlan.OverlayLook) -> Bool {
+            pinned.values.contains { $0.contains(look) }
+        }
+
+        mutating func remember(_ size: CGSize, for look: StudioRenderPlan.OverlayLook) {
+            if sizes[look] == nil, sizes.count >= StudioOverlayRaster.sizeCapacity { sizes.removeAll() }
+            sizes[look] = size
+        }
 
         mutating func touch(_ look: StudioRenderPlan.OverlayLook) {
             if let i = order.firstIndex(of: look) { order.remove(at: i) }
@@ -80,15 +93,29 @@ enum StudioOverlayRaster {
             state.pictures[look] = drawn
             state.bytes += bytes(of: drawn)
             state.touch(look)
-            state.sizes[look] = drawn.size
-            // Over the budget: drop the least recently used, never the one just drawn.
-            while state.bytes > byteBudget, state.order.count > 1 {
-                let gone = state.order.removeFirst()
-                if let picture = state.pictures.removeValue(forKey: gone) { state.bytes -= bytes(of: picture) }
+            state.remember(drawn.size, for: look)
+            // Over the budget: drop the least recently used, never the one just drawn and never one
+            // a live composition draws (the budget floats up to the working set).
+            var index = 0
+            while state.bytes > byteBudget, index < state.order.count - 1 {
+                let candidate = state.order[index]
+                guard !state.isPinned(candidate) else { index += 1; continue }
+                state.order.remove(at: index)
+                if let picture = state.pictures.removeValue(forKey: candidate) { state.bytes -= bytes(of: picture) }
             }
         }
         return drawn
     }
+
+    /// The looks `owner` (a `StudioOverlayFeed`) draws now: kept whatever the budget. Replaces
+    /// the owner's previous set; an empty set releases it.
+    static func setWorkingSet(_ looks: Set<StudioRenderPlan.OverlayLook>, for owner: ObjectIdentifier) {
+        cache.withLock { state in
+            if looks.isEmpty { state.pinned[owner] = nil } else { state.pinned[owner] = looks }
+        }
+    }
+
+    static let sizeCapacity = 512
 
     /// The picture for `look` if it is already drawn; never draws. The editing canvas asks this
     /// first, so a slider tick does not rasterise on the main thread (the compositor draws on its
@@ -116,8 +143,7 @@ enum StudioOverlayRaster {
         }
         if let size {
             cache.withLock { state in
-                if state.sizes.count > 512 { state.sizes.removeAll() }
-                state.sizes[look] = size
+                state.remember(size, for: look)
             }
         }
         return size
@@ -126,9 +152,10 @@ enum StudioOverlayRaster {
     /// Forget every picture: when the Studio closes, on a memory warning, and in tests.
     static func removeAll() {
         cache.withLock { state in
-            let made = state.made
+            let made = state.made, pinned = state.pinned
             state = Cache()
             state.made = made
+            state.pinned = pinned      // the live compositions' working sets stay; their pictures go
         }
     }
 

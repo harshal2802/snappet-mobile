@@ -106,6 +106,29 @@ final class StudioOverlayCompositorTests: StudioFixtureTestCase {
         XCTAssertEqual(StudioOverlayRaster.pictureSize(for: look), picture.size)
     }
 
+    /// A live composition's pictures are never dropped for the budget, even when together they are
+    /// bigger than it (two 4K stickers): they would be drawn again on every frame. When the feed
+    /// goes, they can be dropped again.
+    func testALiveCompositionsPicturesAreKeptOverTheBudget() throws {
+        StudioOverlayRaster.removeAll()
+        defer { StudioOverlayRaster.removeAll() }
+        let canvas = CGSize(width: 2160, height: 3840)
+        let big = (0 ..< 6).map {
+            OverlayItem(kind: .sticker, content: "square.fill", startSec: 0, endSec: 1, scale: 4 + Double($0) * 0.01)
+        }
+        var feed: StudioOverlayFeed? = StudioOverlayFeed(overlays: big, canvas: canvas, totalDuration: 1, isLive: true)
+        let looks = try XCTUnwrap(feed?.layers.map(\.look))
+        for look in looks { _ = StudioOverlayRaster.picture(for: look) }
+        XCTAssertGreaterThan(StudioOverlayRaster.keptBytes, StudioOverlayRaster.byteBudget, "the working set is over budget")
+        let drawn = StudioOverlayRaster.drawCount
+        for look in looks { XCTAssertNotNil(StudioOverlayRaster.picture(for: look)) }
+        XCTAssertEqual(StudioOverlayRaster.drawCount, drawn, "a frame draws nothing again")
+        feed = nil
+        // Released: the next picture drawn brings the cache back under its budget.
+        _ = StudioOverlayRaster.picture(for: try look(OverlayItem(kind: .text, content: "after \(UUID())")))
+        XCTAssertLessThanOrEqual(StudioOverlayRaster.keptBytes, StudioOverlayRaster.byteBudget)
+    }
+
     /// The canvas's hit boxes are measured without drawing, and match what is drawn.
     func testAPicturesSizeIsKnownWithoutDrawingIt() throws {
         for overlay in [OverlayItem(kind: .text, content: "Measure \(UUID())"),
@@ -335,13 +358,53 @@ final class StudioOverlayCompositorTests: StudioFixtureTestCase {
         var moved = p.sticker
         moved.position = CGPoint(x: 0.75, y: 0.75)
         XCTAssertTrue(p.feed.update(overlays: [moved]))
-        XCTAssertNotNil(StudioComposer.redrawPaused(p.player, composition: p.composition), "the item took the composition")
+        XCTAssertNotNil(StudioComposer.redrawPaused(p.player, composition: p.composition,
+                                                    at: CMTime(value: 1, timescale: 2)), "the item took the composition")
         let redrawn = try await waitForFrame(p.output, item: p.item, playing: false, within: 1) {
             Self.orange($0, 0.75, 0.75) && !Self.orange($0, 0.25, 0.25)
         }
         print("StudioOverlayCompositorTests: paused, the edit was on a shown frame after \(String(describing: redrawn))")
         XCTAssertNotNil(redrawn, "the moved square is on a frame within 1 s of the edit")
         XCTAssertGreaterThanOrEqual(p.feed.renderedGeneration, p.feed.generation, "the compositor reported the frame")
+    }
+
+    /// Whether the fixture's moving white block is where it is in source frame `frame` (its middle).
+    private static func block(at frame: Int, in buffer: CVPixelBuffer) -> Bool {
+        let w = StudioGoldenSource.portraitA.bufferWidth, h = StudioGoldenSource.portraitA.bufferHeight
+        let side = StudioGoldenPattern.blockSide(width: w, height: h)
+        let origin = StudioGoldenPattern.blockOrigin(frame: frame, width: w, height: h)
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer), CVPixelBufferGetWidth(buffer) == w else { return false }
+        let p = base.advanced(by: (origin.y + side / 2) * CVPixelBufferGetBytesPerRow(buffer) + (origin.x + side / 2) * 4)
+            .assumingMemoryBound(to: UInt8.self)
+        return p[0] > 240 && p[1] > 240 && p[2] > 240
+    }
+
+    /// The review of #512's case: a redraw right after a seek (a rebuild's resume, a scrub) lands
+    /// on the seek's target, not on the time the player had before it. (Seeking to
+    /// `item.currentTime()` replaced the seek in flight with one back to the old time.)
+    @MainActor
+    func testARedrawRightAfterASeekLandsOnTheSeeksTarget() async throws {
+        let p = try await openPlayer()
+        let first = try await waitForFrame(p.output, item: p.item, playing: false, within: 10) {
+            Self.orange($0, 0.25, 0.25) && Self.block(at: 15, in: $0)
+        }
+        XCTAssertNotNil(first, "paused at 0.5 s (source frame 15)")
+
+        // A seek to 0.2 s (source frame 6) is on its way when the overlay changes and the redraw goes.
+        let target = CMTime(value: 1, timescale: 5)
+        p.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { _ in }   // not awaited: in flight
+        var moved = p.sticker
+        moved.position = CGPoint(x: 0.75, y: 0.75)
+        XCTAssertTrue(p.feed.update(overlays: [moved]))
+        XCTAssertNotNil(StudioComposer.redrawPaused(p.player, composition: p.composition, at: target))
+        let landed = try await waitForFrame(p.output, item: p.item, playing: false, within: 2) {
+            Self.orange($0, 0.75, 0.75) && Self.block(at: 6, in: $0)
+        }
+        XCTAssertNotNil(landed, "the frame shown is the seek's target, with the edit")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(p.item.currentTime().seconds, 0.2, accuracy: 0.02, "the player rests on the target")
     }
 
     /// Playing: an edit is there within a few frames with nothing asked of the player (the
@@ -359,7 +422,12 @@ final class StudioOverlayCompositorTests: StudioFixtureTestCase {
         let moving = p.item.currentTime().seconds - from
         guard moving > 0.1 else {
             p.player.pause()
-            throw XCTSkip("the player's clock does not run here (\(moving) s in 0.5 s)")
+            #if targetEnvironment(simulator)
+            throw XCTSkip("simulator only: the test host's player clock does not run (\(moving) s in 0.5 s)")
+            #else
+            XCTFail("the player did not play (\(moving) s in 0.5 s)")
+            return
+            #endif
         }
         var moved = p.sticker
         moved.position = CGPoint(x: 0.75, y: 0.75)
@@ -523,8 +591,37 @@ final class StudioOverlayCompositorTests: StudioFixtureTestCase {
         XCTAssertEqual(afterUndo, builds + 2, "only Undo and Redo rebuilt the preview")
         // (The rebuild found no video here and dropped the player and its feed; give it one again.)
         vm.useOverlayFeedForTests(feed)
+        // Deleted in the middle of a drag (the review's case: Undo of its add, a delete): it stops
+        // being live and hidden, and the canvas stops drawing it.
+        vm.overlayGestureChanged(id)
+        feed.markRendered(feed.generation)
+        try await waitUntil { vm.canvasDrawnOverlayID == id }
         vm.deleteOverlay(id)
         XCTAssertTrue(feed.layers.isEmpty)
+        XCTAssertNil(vm.liveOverlayID)
+        XCTAssertNil(vm.canvasDrawnOverlayID)
+        XCTAssertEqual(feed.hidden, [])
+
+        // Two quick drags: B is grabbed while A's drop is still being handed over. At the next
+        // rendered frame (A back in it, B out of it) the canvas draws B and no longer A.
+        vm.addText("A")
+        let a = try XCTUnwrap(vm.overlays.last?.id)
+        vm.addText("B")
+        let b = try XCTUnwrap(vm.overlays.last?.id)
+        vm.overlayGestureChanged(a)
+        feed.markRendered(feed.generation)
+        try await waitUntil { vm.canvasDrawnOverlayID == a }
+        vm.overlayGestureChanged(nil)
+        XCTAssertEqual(vm.canvasDrawnOverlayID, a, "A is drawn by the canvas until a frame has it back")
+        vm.overlayGestureChanged(b)
+        XCTAssertEqual(feed.hidden, [b], "the feed shows A again and hides B")
+        feed.markRendered(feed.generation)
+        try await waitUntil { vm.canvasDrawnOverlayID == b }
+        XCTAssertEqual(vm.canvasDrawnOverlayID, b, "A handed back at the same frame B was taken out")
+        vm.overlayGestureChanged(nil)
+        feed.markRendered(feed.generation)
+        try await waitUntil { vm.canvasDrawnOverlayID == nil }
+        XCTAssertNil(vm.canvasDrawnOverlayID)
         await vm.previewBuildsFinished()
         XCTAssertEqual(vm.previewBuildCount, afterUndo, "no overlay edit rebuilt the preview")
     }
