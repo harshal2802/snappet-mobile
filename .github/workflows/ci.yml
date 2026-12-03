@@ -303,6 +303,57 @@ jobs:
             -retry-tests-on-failure -test-iterations 3 \
             CODE_SIGNING_ALLOWED=NO
 
+      # The Photos isolation tests (prompt 322): the real "Save to original" / "Replace original" writes against
+      # the simulator's Photos library. The unit run above skips them (no Photos access, and parallel clones do not
+      # carry it). Here: grant access with `simctl privacy` (the iOS 26.5 simulator stored but ignored it locally),
+      # then by answering the system dialog (PhotosAccessGrantUITests), then run the tests serially.
+      # What blocks: the isolation tests FAILING or CRASHING (the regression this guards). What only warns: Photos
+      # access that could not be obtained on the runner (the grant test fails, or the isolation tests skip); then
+      # the bug is NOT guarded on this run, and the annotation says so. The grant test prints the dialog's
+      # element trees when it fails; both result bundles are uploaded.
+      - name: Photos isolation tests (SnappetTests leg, serial, with Photos access)
+        if: matrix.suite == 'SnappetTests'
+        working-directory: ios/App
+        run: |
+          set -uo pipefail
+          UDID="${{ steps.sim.outputs.udid }}"
+          COMMON=(-scheme "$SCHEME" -destination "id=$UDID"
+                  -clonedSourcePackagesDirPath "$SPM_CACHE" CODE_SIGNING_ALLOWED=NO)
+          xcrun simctl privacy "$UDID" grant photos com.snappet.app \
+            || echo "::notice::simctl privacy grant photos failed; relying on the dialog tap"
+          if ! TEST_RUNNER_SNAPPET_GRANT_PHOTOS=1 xcodebuild test "${COMMON[@]}" \
+               -only-testing:SnappetUITests/PhotosAccessGrantUITests \
+               -resultBundlePath "$RUNNER_TEMP/PhotosGrant.xcresult" > "$RUNNER_TEMP/photos-grant.log" 2>&1; then
+            grep -E "PhotosAccessGrantUITests|error:" "$RUNNER_TEMP/photos-grant.log" | tail -200
+            echo "::warning title=Photos grant::PhotosAccessGrantUITests could not give the app Photos access on the runner (see the printed element trees and PhotosGrant.xcresult)"
+          else
+            grep -E "PhotosAccessGrantUITests:|Test Case" "$RUNNER_TEMP/photos-grant.log" || true
+          fi
+          set -e
+          xcodebuild test "${COMMON[@]}" \
+            -only-testing:SnappetTests/ClipBakePhotosIsolationTests -parallel-testing-enabled NO \
+            -resultBundlePath "$RUNNER_TEMP/PhotosIsolation.xcresult" 2>&1 | tee "$RUNNER_TEMP/photos-isolation.log" \
+            | grep -E "Test Case|Executed|error:|Restarting|\*\* " || true
+          # `tee` hides xcodebuild's status: a failure or crash must still fail the step.
+          if grep -qE "\*\* TEST FAILED \*\*|Restarting after unexpected exit" "$RUNNER_TEMP/photos-isolation.log" \
+             || ! grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/photos-isolation.log"; then
+            echo "::error title=Photos isolation::ClipBakePhotosIsolationTests failed or crashed (the prompt 322 trap?)"
+            exit 1
+          fi
+          if grep -qE "ClipBakePhotosIsolationTests.* skipped" "$RUNNER_TEMP/photos-isolation.log"; then
+            echo "::warning title=Photos isolation not run::No Photos access on the runner, so ClipBakePhotosIsolationTests skipped: the prompt 322 crash is NOT guarded on this run"
+          fi
+
+      - name: Upload Photos result bundles
+        if: always() && matrix.suite == 'SnappetTests'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SnappetTests-photos.xcresult
+          path: |
+            ${{ runner.temp }}/PhotosGrant.xcresult
+            ${{ runner.temp }}/PhotosIsolation.xcresult
+          if-no-files-found: ignore
+
       - name: Upload xcresult bundle
         if: always()
         uses: actions/upload-artifact@v4
