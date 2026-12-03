@@ -332,3 +332,10 @@ compile (`generic/platform=iOS`, Debug, fresh folder): BUILD SUCCEEDED.
 6. A selected faint overlay gets the full 15 % top-up as soon as its drag starts.
 7. The playing-player test skips only on the simulator (`#if targetEnvironment(simulator)`, "simulator
    only"); on a device it fails if the player does not play.
+
+Runs after the re-review follow-up (iPhone 17 Pro simulator, iOS 26.5): the touched classes
+(`StudioOverlayPlanTests`, `StudioOverlayCompositorTests`, `StudioEditorStateTests`,
+`StudioMediaPlanTests`, `StudioCompositorRenderTests`): Executed 121 tests, 1 skipped (the playing
+player, simulator only), 0 failures. Full unit suite: Executed 3940 tests, with 13 tests skipped and
+0 failures. The four Studio UI classes: Executed 7 tests, with 0 failures. Device compile
+(`generic/platform=iOS`, Debug, fresh folder): BUILD SUCCEEDED.
