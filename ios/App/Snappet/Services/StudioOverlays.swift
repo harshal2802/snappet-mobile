@@ -4,15 +4,18 @@ import UIKit
 import SwiftUI
 import CoreText
 
-/// Builds the Core Animation overlay layer tree for the studio's **text overlays** (S4), composited
-/// into export + preview via `AVVideoCompositionCoreAnimationTool` (the layer-tree pattern the studio's
-/// render engine, `StudioComposer`, drives).
-/// Each `OverlayItem` (kind `.text`) becomes a CATextLayer positioned (normalized → canvas via
+/// Builds the Core Animation overlay layer tree, composited into an export via
+/// `AVVideoCompositionCoreAnimationTool`. Since prompt 310 the **Studio** hands it only the HR tile
+/// (until prompt 311): its text, stickers and climb tags are drawn by `StudioCompositor`
+/// (`StudioOverlayRaster`), in the preview and the export. The text kinds below are still drawn here
+/// for the callers that do not use the Studio compositor: the reel maker's captions
+/// (`ReelExporter`, retired at PLAN P10) and the shared rally video's captions
+/// (`RacketVideoLibrary`); "Share with heart rate" (`ClipShareService`) hands it the HR tile and
+/// its own title layers.
+/// Each text `OverlayItem` becomes a CATextLayer positioned (normalized → canvas via
 /// `ClipEditGeometry.layerPoint`), scaled, rotated, coloured, and **time-gated** to `[startSec,
-/// endSec]` by an opacity keyframe so it appears/disappears on cue. Device-only render; attached only
-/// on the instruction-based composer paths (no-filter / transition) — combining overlays WITH a colour
-/// filter is a follow-up (the CIFilter handler composites tracks itself). Sticker overlays + animated
-/// (keyframed) opacity are follow-ups; v1 is static, time-gated text.
+/// endSec]` by an opacity keyframe so it appears/disappears on cue. Device-only render (the
+/// simulator's offline renderer draws no glyphs).
 
 /// One video clip's HR placed on the composed output timeline — the per-clip analogue of the
 /// session-wide `(hrSamples, hrTile)` pair. `samples` are already sliced to the clip's capture window
@@ -901,14 +904,9 @@ enum StudioOverlays {
         CATransform3DMakeRotation(-CGFloat(degrees) * .pi / 180, 0, 0, 1)
     }
 
-    /// The pixels a sticker layer shows: the symbol drawn by UIKit in `colorHex`, at its own size,
-    /// into an 8-bit sRGB bitmap with a transparent background. The canvas is already in output
-    /// pixels, so one bitmap pixel is one output pixel (scale 1). `size` is the bitmap's size: the
-    /// symbol's size rounded up. Its longest side is at most `maxSide` (the canvas's longest side):
-    /// a bigger symbol is drawn at a smaller point size, so a huge sticker cannot take hundreds of
-    /// megabytes. `nil` when the name is not a symbol.
-    static func stickerImage(symbol: String, colorHex: String, pointSize: CGFloat,
-                             maxSide: CGFloat) -> (cgImage: CGImage, size: CGSize)? {
+    /// The symbol a sticker draws (at a smaller point size when it would be longer than
+    /// `maxSide`) and its bitmap's size, the symbol's size rounded up. Nothing is drawn.
+    private static func stickerSymbol(symbol: String, pointSize: CGFloat, maxSide: CGFloat) -> (UIImage, CGSize)? {
         func symbolImage(_ points: CGFloat) -> UIImage? {
             UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: points, weight: .semibold))
         }
@@ -920,6 +918,23 @@ enum StudioOverlays {
         }
         let size = CGSize(width: min(maxSide, ceil(base.size.width)), height: min(maxSide, ceil(base.size.height)))
         guard size.width > 0, size.height > 0 else { return nil }
+        return (base, size)
+    }
+
+    /// The size of a sticker's bitmap (`stickerImage`'s), without drawing it.
+    static func stickerSize(symbol: String, pointSize: CGFloat, maxSide: CGFloat) -> CGSize? {
+        stickerSymbol(symbol: symbol, pointSize: pointSize, maxSide: maxSide)?.1
+    }
+
+    /// The pixels a sticker layer shows: the symbol drawn by UIKit in `colorHex`, at its own size,
+    /// into an 8-bit sRGB bitmap with a transparent background. The canvas is already in output
+    /// pixels, so one bitmap pixel is one output pixel (scale 1). `size` is the bitmap's size: the
+    /// symbol's size rounded up. Its longest side is at most `maxSide` (the canvas's longest side):
+    /// a bigger symbol is drawn at a smaller point size, so a huge sticker cannot take hundreds of
+    /// megabytes. `nil` when the name is not a symbol.
+    static func stickerImage(symbol: String, colorHex: String, pointSize: CGFloat,
+                             maxSide: CGFloat) -> (cgImage: CGImage, size: CGSize)? {
+        guard let (base, size) = stickerSymbol(symbol: symbol, pointSize: pointSize, maxSide: maxSide) else { return nil }
         let tinted = base.withTintColor(uiColor(colorHex), renderingMode: .alwaysOriginal)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -983,7 +998,7 @@ enum StudioOverlays {
     }
 
     /// Resolve an overlay's font preset + bold/italic into a `UIFont` (design family + symbolic traits)
-    /// — the export twin of `StudioFont.swiftUIDesign`.
+    /// — the same rule as `StudioOverlayRaster.uiFont`, which the Studio compositor draws with.
     private static func uiFont(_ overlay: OverlayItem, size: CGFloat) -> UIFont {
         let design: UIFontDescriptor.SystemDesign
         switch overlay.font {

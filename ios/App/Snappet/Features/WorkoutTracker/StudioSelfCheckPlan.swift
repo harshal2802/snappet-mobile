@@ -96,6 +96,9 @@ enum StudioSelfCheck {
         case passed
         case failed(String)
         case skipped(String)
+        /// Rendered and compared, its numbers reported, but not a pass or a fail (prompt 310):
+        /// a scene with no limits set for this machine yet. The reason says what it measured.
+        case measured(String)
 
         /// The word the screen and the report show, and the UI test reads.
         var word: String {
@@ -103,6 +106,7 @@ enum StudioSelfCheck {
             case .passed: return "pass"
             case .failed: return "fail"
             case .skipped: return "skipped"
+            case .measured: return "measured"
             }
         }
     }
@@ -163,10 +167,20 @@ enum StudioSelfCheck {
 
     /// What a scene's frames add up to. A render error fails the scene. A scene with no frames
     /// did not check anything, so it fails too. Otherwise every frame on every path must pass.
-    static func status(frames: [FrameCheck], expectedFrames: Int, error: String? = nil) -> Status {
+    ///
+    /// `gated: false` (prompt 310: text, stickers and climb tags on a phone, until a phone run sets
+    /// their limits): a scene that rendered every frame is `measured`, with how many frames are
+    /// over today's limits; a render error or a missing frame still fails it.
+    static func status(frames: [FrameCheck], expectedFrames: Int, error: String? = nil,
+                       gated: Bool = true) -> Status {
         if let error { return .failed(error) }
         guard !frames.isEmpty else { return .failed("no frame was rendered") }
         let failing = frames.filter { !$0.passed }
+        if !gated {
+            let wanted = expectedFrames * RenderPath.allCases.count
+            guard frames.count == wanted else { return .failed("\(frames.count) of \(wanted) frames were checked") }
+            return .measured("not gated on this machine yet; \(failing.count) of \(frames.count) frames over its limits")
+        }
         if let first = failing.first {
             return .failed(failing.count == 1 ? first.line : "\(failing.count) frames differ; first: \(first.line)")
         }
@@ -184,26 +198,30 @@ enum StudioSelfCheck {
 
     struct Summary: Equatable, Sendable {
         let passed: Int, failed: Int, skipped: Int
+        /// Scenes measured but not gated (`Status.measured`).
+        var measured = 0
 
         /// True when something was checked and nothing failed.
         var allPassed: Bool { failed == 0 && passed > 0 }
         var line: String {
             var parts = ["\(passed) passed", "\(failed) failed"]
+            if measured > 0 { parts.append("\(measured) measured, not gated") }
             if skipped > 0 { parts.append("\(skipped) skipped") }
             return parts.joined(separator: ", ")
         }
     }
 
     static func summary(_ results: [SceneResult]) -> Summary {
-        var passed = 0, failed = 0, skipped = 0
+        var passed = 0, failed = 0, skipped = 0, measured = 0
         for result in results {
             switch result.status {
             case .passed: passed += 1
             case .failed: failed += 1
             case .skipped: skipped += 1
+            case .measured: measured += 1
             }
         }
-        return Summary(passed: passed, failed: failed, skipped: skipped)
+        return Summary(passed: passed, failed: failed, skipped: skipped, measured: measured)
     }
 
     // MARK: The timed export
@@ -271,6 +289,9 @@ enum StudioSelfCheck {
                 lines.append("pass     \(result.id) — \(result.frames.count) frames, \(format(result.seconds, 2)) s")
             case .skipped(let reason):
                 lines.append("skipped  \(result.id) — \(reason)")
+            case .measured(let reason):
+                lines.append("measured \(result.id) — \(reason)")
+                for frame in result.frames where !frame.passed { lines.append("         \(frame.line)") }
             case .failed(let reason):
                 lines.append("FAIL     \(result.id) — \(reason)")
                 for frame in result.frames where !frame.passed { lines.append("         \(frame.line)") }

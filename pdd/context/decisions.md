@@ -14116,3 +14116,110 @@ a cut would have shown both numbers on top of each other; the same holds for the
 at a transition's handover (prompt 303). The gauge's arc glides between steps as before but snaps at
 a cut (`gaugeKeyframes`). The Studio export and "Share with heart rate" never had the lag: each
 Studio clip is its own tile and the switch is the tile's gate; a share is one clip.
+
+## 2026-12-02 — Text, stickers and climb tags are drawn by the Studio compositor, from a feed (prompt 310)
+
+Until prompt 310 a Studio text line, sticker or climb tag was drawn twice: by SwiftUI in the
+preview (`StudioOverlayCanvas`) and by a Core Animation tree in the export
+(`StudioOverlays.makeAnimationTool`). Now `StudioCompositor` draws them into the frame for both, so
+the preview is the export by construction, and the simulator can check text (its Core Animation
+tool never drew glyphs).
+
+- **A function of time, not segments.** The plan's overlays (`StudioRenderPlan.OverlayLayer`,
+  `StudioOverlayPlan.swift`) are not cut into the plan's segments: `visibleOverlays(at:)` says what
+  is drawn at a time. So adding, moving or editing an overlay changes no instruction, and the
+  preview can show it without rebuilding the player item.
+- **One feed per composition.** Every `StudioCompositionInstruction` of a composition holds the
+  same `StudioOverlayFeed` (a lock). The export's is fixed. The preview's is live: every
+  overlay-only edit updates it in place (`StudioEditorViewModel.refreshPreviewOverlays`), and a
+  paused player is asked for a new frame by setting its item's video composition again (a copy),
+  at most every 50 ms. A playing player draws new frames anyway. Rebuilding the item on each edit
+  was the alternative; it restarts the player and flashes, and a text edit would rebuild on every
+  keystroke of a style change.
+- **The dragged item is drawn by the canvas.** While an overlay is dragged or pinched the feed hides
+  it from the compositor and the canvas draws it from the same picture (so it looks the same and
+  follows the finger with no render in between). After the drop the canvas keeps drawing it for
+  250 ms, until the compositor's new frame is up, so it does not blink. At rest the canvas draws
+  nothing but hit boxes and the selection; it draws everything, as before, when there is no
+  compositor drawing (no preview, or a refused composition).
+- **Pictures are made once.** `StudioOverlayRaster` draws each look (text, font, colours, size,
+  wrap width; or symbol, colour, size) once at one pixel per output pixel into an 8-bit sRGB
+  bitmap and keeps it (64 kept). Per frame the compositor only flips, places, turns and fades a
+  `CIImage`. Text is measured and drawn by the same engine (Core Text's `CTFramesetter`), so the box
+  and the lines agree.
+- **Colour.** The pictures are sRGB-tagged and converted into the output buffer's colour space
+  like the video layers (prompt 304), then blended in the output's encoded values, as the Core
+  Animation tool blended (measured on the simulator, where the tool draws the highlight box: see
+  prompt 310). The output is SDR BT.709 whatever the source, and the overlays are drawn after the
+  source's conversion, so an HLG or Display P3 clip does not change an overlay's colour and its
+  white is the output's white.
+- **Sizes and timing are the export's**, with three rules from the editor: a window is half open
+  (prompt 325: two tags meeting at a cut draw one on that frame), a turn is clockwise for a
+  positive angle (prompt 321), and opacity keyframes are read with `StudioGeometry.value` (easing
+  included). The Core Animation path interpolated keyframes linearly and ramped from 0 at the
+  window's start to the first keyframe; the editor never showed that, and the compositor draws
+  what the editor shows.
+- **A climb tag's text is composed in one place** (`StudioRenderPlan.renderedContent`), used by the
+  view model and by the golden scenes; the overlay reference capture keeps the raw text (as the
+  committed capture had it) so a new capture compares like for like.
+- **Other callers keep the Core Animation tool.** `ReelExporter` (captions, scorebug),
+  `RacketVideoLibrary` (rally captions) and `ClipShareService` (HR tile, title block) build their own
+  compositions without `StudioCompositor`; moving them is not this job (the reel maker is retired at
+  PLAN P10). `StudioComposer` hands the tool only the HR tile, until prompt 311.
+
+## 2026-12-02 — Prompt 310 review: hand-over on rendered frames, a byte budget, phone scenes measured not gated
+
+From the review of #512:
+
+- **The canvas and the compositor hand an overlay over on rendered frames.** The feed counts its
+  changes (`generation`) and the compositor reports the generation of each frame it finished
+  (`markRendered`). When a drag starts the feed hides the overlay; the canvas draws it once it has
+  moved, and in any case from the first rendered frame without it. After the drop it draws it until
+  the first rendered frame that has it back. A fixed delay (250 ms) drew a semi-transparent overlay
+  twice (darker) at the start and could leave a gap at the end when a render was slow. With no
+  frame within 1 s the hand-over happens anyway. A tap (under 3 pt of movement) is not a drag: it
+  selects, and neither moves nor hands over.
+- **A paused preview is redrawn with new instruction objects and a seek.** Setting a copy of the
+  same composition could be taken as unchanged. `StudioComposer.redrawPaused` sets a composition
+  whose instructions are new objects (same feed) and seeks to the current time with no tolerance;
+  a test with a real `AVPlayer` and `AVPlayerItemVideoOutput` shows the edit on a frame 6 ms after
+  the redraw. The playing case could not be run on the simulator (the test host's player clock
+  does not advance); it is a phone check.
+- **The picture cache has a byte budget** (80 MB, least recently used out first), is emptied when
+  the Studio closes and on a memory warning, and the canvas never draws a picture for a hit box:
+  it measures the size (`pictureSize`) and draws only from the cache during a gesture, so a Size
+  slider tick does not rasterise on the main thread (the compositor draws on its own queue).
+- **The canvas draws a picture at its own size**; only the hit box grows to 24 pt. A selected
+  overlay the compositor draws under 15 % is topped up by the canvas to 15 % together
+  (`canvasTopUpOpacity`), instead of being drawn a second time at 15 %.
+- **Text's shadow margin is twice the blur** (the faint edge was cut), the Core Text frame's slack
+  is below the text (it pushed the text a pixel up), and a text taller than the canvas is cut there.
+- **Re-exports of keyframed overlays change on purpose.** A project with opacity keyframes on a
+  text, sticker or tag now exports the editor's fade (held at the first keyframe before it,
+  eased); the Core Animation export interpolated linearly and ramped from 0 at the window's start.
+- **On a phone, the text, sticker and climb-tag scenes are measured, not gated**
+  (`StudioGoldenScene.gatedOnDevice = false`, `StudioSelfCheck.Status.measured`). The phone limits
+  of prompt 327 were measured without text and these golden images are simulator renders, so glyph
+  edges may exceed them. The render check reports their numbers and the frames over the limits; it
+  does not fail on them. The next phone run sets their limits, and they become gated. The simulator
+  gates them as every other scene.
+
+## 2026-12-02 — Prompt 310 re-review: a redraw never replaces a seek; playing hand-over waits for display
+
+- **A paused preview is redrawn only with no seek in flight** (`StudioOverlayRedraw.decide`):
+  paused and the seek gate open (prompt 303's `StudioSeekGate`) → now; a seek in flight, or a
+  player waiting to play → later, when the seek ends or the status changes; playing → not needed.
+  The redraw's own seek goes to the editor's playhead in the player's time
+  (`playerGaps.playerTime(forTimelineTime: currentTime)`) and through the gate. Seeking to
+  `item.currentTime()` during a rebuild's resume or a scrub replaced that seek with one back to the
+  old time: the playhead said one place, the picture showed another.
+- **While playing, the hand-over waits four frame durations after the rendered frame**
+  (`StudioOverlayRedraw.handOverDelay`): AVPlayer renders a few frames ahead of the screen, so a
+  rendered generation is not yet a shown one. Reading the displayed frame (a video output on the
+  preview item) was the alternative; it costs a second pull of every frame for a few frames'
+  accuracy. Paused, a rendered frame is the shown one.
+- **A live composition's pictures are pinned**: each feed registers the looks it draws, and the
+  cache's budget never drops those (it floats up to the working set), so two 4K pictures of one
+  project are not drawn again every frame. A feed's set is released when it goes.
+- **Two quick drags**: the second takes over the first's pending hand-over, ending it at the same
+  rendered frame. An overlay removed mid-gesture stops being live and canvas-drawn.

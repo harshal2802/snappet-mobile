@@ -53,13 +53,13 @@ final class StudioSelfCheckUITests: XCTestCase {
         snap("01-before")
         run.tap()
 
-        // Fifteen small scenes, each through the export and the preview.
+        // Eighteen small scenes, each through the export and the preview.
         let finished = NSPredicate(format: "value == 'pass' OR value == 'fail'")
         let done = expectation(for: finished, evaluatedWith: status)
         wait(for: [done], timeout: 480)
         snap("02-after")
 
-        // One element carries every scene's result: `cut=pass;…;text=skipped;…`.
+        // One element carries every scene's result: `cut=pass;…;hr-tile=skipped;…`.
         let words = try XCTUnwrap(any("studioSelfCheck.results").value as? String)
         var results: [String: String] = [:]
         for pair in words.split(separator: ";") {
@@ -67,14 +67,14 @@ final class StudioSelfCheckUITests: XCTestCase {
             if parts.count == 2 { results[String(parts[0])] = String(parts[1]) }
         }
         let rendered = results.filter { $0.value != "skipped" }
-        XCTAssertGreaterThanOrEqual(rendered.count, 15, "the scenes the compositor draws today: \(words)")
+        XCTAssertGreaterThanOrEqual(rendered.count, 18, "the scenes the compositor draws today: \(words)")
         for (id, word) in rendered.sorted(by: { $0.key < $1.key }) {
             XCTAssertEqual(word, "pass", "scene \(id): \(status.label)")
         }
         for id in ["cut", "trim-speed", "filters", "transition-dissolve", "pip", "rotated", "combined"] {
             XCTAssertEqual(results[id], "pass", "scene \(id) is in the list")
         }
-        XCTAssertEqual(results["text"], "skipped")
+        XCTAssertEqual(results["text"], "pass", "text is drawn by the compositor since prompt 310")
         XCTAssertEqual(results["hr-tile"], "skipped")
         XCTAssertEqual(status.value as? String, "pass", status.label)
 

@@ -144,6 +144,37 @@ struct StudioSeekGate: Equatable, Sendable {
     var acceptsTick: Bool { finished >= latest }
 }
 
+/// When the preview is asked to draw its frame again after an overlay edit (prompt 310).
+///
+/// Only a player that is paused, with no seek of its own in flight, is redrawn: the redraw is a
+/// seek too, and one issued while a rebuild's or a scrub's seek is on its way would replace it
+/// (the playhead would say one place, the picture show another). A player that plays draws new
+/// frames anyway; one that is waiting to play will. Otherwise the redraw waits for the seek to end
+/// or the player to stop.
+enum StudioOverlayRedraw: Equatable, Sendable {
+    case now
+    case later
+    case notNeeded
+
+    static func decide(player: StudioPlayerStatus, seekInFlight: Bool) -> StudioOverlayRedraw {
+        switch player {
+        case .playing: return .notNeeded
+        case .waiting: return .later
+        case .paused: return seekInFlight ? .later : .now
+        }
+    }
+
+    /// A playing player renders a few frames ahead of the one on screen, so a rendered frame of
+    /// an overlay change is shown this many frame durations later; the canvas keeps drawing the
+    /// overlay that long more. A paused player shows the frame it rendered.
+    static let playingLookaheadFrames = 4.0
+
+    /// How long after the compositor rendered the change the canvas hands over, in seconds.
+    static func handOverDelay(player: StudioPlayerStatus, frameDuration: Double = 1.0 / 30) -> Double {
+        player == .paused ? 0 : playingLookaheadFrames * frameDuration
+    }
+}
+
 // MARK: - Presentation
 
 /// The bottom-sheet tool invoked from the action bar (Speed · Filter · Transition · Canvas) — keeps

@@ -80,3 +80,5 @@ ios/App/fastlane/README.md
 .wardrobe-real-blobs
 # Studio golden frames (prompt 304): the record-mode marker is never committed.
 ios/App/SnappetTests/GoldenFrames/.record
+# Prompt 310: the marker that turns on the slow overlay export timing test.
+ios/App/SnappetTests/GoldenFrames/.timing

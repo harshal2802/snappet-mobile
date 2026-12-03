@@ -151,7 +151,7 @@ final class StudioGoldenMutationTests: StudioFixtureTestCase {
                     scaleKeyframes: layer.scaleKeyframes, clipStartSec: layer.clipStartSec,
                     entering: eased(layer.entering), leaving: eased(layer.leaving)), entry.source)
             },
-            pips: instruction.pips)
+            pips: instruction.pips, overlays: instruction.overlays)
     }
 
     /// The rewrite above changes nothing but the progress: with the plan's own (linear) timing

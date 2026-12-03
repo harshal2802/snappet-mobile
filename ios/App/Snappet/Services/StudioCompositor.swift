@@ -19,7 +19,7 @@ final class StudioCompositionInstruction: NSObject, AVVideoCompositionInstructio
     }
 
     let timeRange: CMTimeRange
-    /// The Core Animation tool (text, climb tags, HR tile) draws over every frame on export.
+    /// The Core Animation tool (the HR tile, until prompt 311) draws over every frame on export.
     let enablePostProcessing = true
     let containsTweening: Bool
     let passthroughTrackID = kCMPersistentTrackID_Invalid
@@ -32,23 +32,40 @@ final class StudioCompositionInstruction: NSObject, AVVideoCompositionInstructio
     let background: StudioBackground
     let main: [(layer: StudioRenderPlan.MainLayer, source: Source)]
     let pips: [(layer: StudioRenderPlan.PiPLayer, source: Source)]
+    /// Text, stickers and climb tags (prompt 310), drawn on top of everything else. The same feed
+    /// for every instruction of a composition; `nil` when there are none to draw.
+    let overlays: StudioOverlayFeed?
 
     init(timeRange: CMTimeRange, canvas: CGSize, background: StudioBackground,
          main: [(layer: StudioRenderPlan.MainLayer, source: Source)],
-         pips: [(layer: StudioRenderPlan.PiPLayer, source: Source)]) {
+         pips: [(layer: StudioRenderPlan.PiPLayer, source: Source)],
+         overlays: StudioOverlayFeed? = nil) {
         self.timeRange = timeRange
         self.canvas = canvas
         self.background = background
         self.main = main
         self.pips = pips
+        self.overlays = overlays
+        // An overlay can appear, fade or (in the preview) move while the source frames stay the
+        // same (a slowed clip shows each source frame twice), so such a frame is never reused.
         self.containsTweening = main.contains { $0.layer.isTweened } || pips.contains { $0.layer.isTweened }
+            || overlays.map { $0.isLive || !$0.isEmpty } == true
+    }
+
+    /// The same instruction as a new object. A paused preview is asked for a new frame with a
+    /// video composition whose instructions are new objects (`StudioComposer.redrawPaused`): one
+    /// whose instructions are the same objects can be taken as unchanged and not drawn again.
+    func copied() -> StudioCompositionInstruction {
+        StudioCompositionInstruction(timeRange: timeRange, canvas: canvas, background: background,
+                                     main: main, pips: pips, overlays: overlays)
     }
 }
 
 /// The Studio's **one** video compositor (prompt 300). It draws a `StudioCompositionInstruction`
 /// with Core Image: background, the main clip (orientation, crop or base frame, Ken-Burns scale,
-/// filter, adjust), the incoming clip of a transition, and the picture-in-picture layers — in the
-/// preview and in the export, from the same plan. It decides nothing; `StudioRenderPlan` does.
+/// filter, adjust), the incoming clip of a transition, the picture-in-picture layers, and on top
+/// the text lines, stickers and climb tags (prompt 310) — in the preview and in the export, from
+/// the same plan. It decides nothing; `StudioRenderPlan` does.
 ///
 /// Frames are rendered one at a time on a private serial queue through one shared Metal-backed
 /// `CIContext`. Output is SDR BT.709. HDR and wide-colour sources are converted to SDR BT.709 by
@@ -137,7 +154,10 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
         }
         let size = request.renderContext.size
         let space = colorSpace(of: output)
-        var image = compose(instruction, at: request.compositionTime.seconds, blendSpace: space) { trackID in
+        let t = request.compositionTime.seconds
+        // The overlays of this frame and the feed's generation they belong to (prompt 310).
+        let overlayFrame = instruction.overlays?.frame(at: t)
+        var image = compose(instruction, at: t, blendSpace: space, overlays: overlayFrame?.overlays) { trackID in
             request.sourceFrame(byTrackID: trackID).map { CIImage(cvPixelBuffer: $0) }
         }
         // The plan works top-left; a pixel buffer drawn by Core Image is bottom-left. Flip once,
@@ -150,6 +170,7 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
         }
         context.render(image, to: output, bounds: CGRect(origin: .zero, size: size), colorSpace: space)
         request.finish(withComposedVideoFrame: output)
+        if let overlayFrame { instruction.overlays?.markRendered(overlayFrame.generation) }
     }
 
     // MARK: Drawing (Core Image only — no AVFoundation below this line)
@@ -164,6 +185,7 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
     /// result is an ordinary colour-managed image.
     static func compose(_ instruction: StudioCompositionInstruction, at t: Double,
                         blendSpace: CGColorSpace = videoColorSpace,
+                        overlays: [(layer: StudioRenderPlan.OverlayLayer, opacity: Double)]? = nil,
                         frame: (CMPersistentTrackID) -> CIImage?) -> CIImage {
         // A decoded video frame can hold values a little under 0 and over 1 (a fully saturated
         // colour, an overshoot at an edge). The output cannot show them, and a value under 0
@@ -238,6 +260,13 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
             }
             result = faded(image, opacity).composited(over: result)
         }
+
+        // Text, stickers and climb tags (prompt 310): each one's finished picture, placed, turned
+        // and faded. Nothing is laid out here; `StudioOverlayRaster` drew each picture once.
+        for (layer, opacity) in overlays ?? instruction.overlays?.visible(at: t) ?? [] {
+            guard let picture = StudioOverlayRaster.picture(for: layer.look) else { continue }
+            result = faded(encoded(overlayImage(picture, layer)), opacity).composited(over: result)
+        }
         let finished = result.cropped(to: canvasRect)
         return finished.matchedToWorkingSpace(from: blendSpace) ?? finished
     }
@@ -249,6 +278,16 @@ final class StudioCompositor: NSObject, AVVideoCompositing, Sendable {
         return raw
             .transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -e.minX, ty: e.maxY))
             .transformed(by: orient)
+    }
+
+    /// An overlay's picture on the canvas (top-left origin): flipped from Core Image's bottom-left
+    /// rows, then placed and turned as the plan says.
+    static func overlayImage(_ picture: StudioOverlayRaster.Picture, _ layer: StudioRenderPlan.OverlayLayer) -> CIImage {
+        let size = picture.size
+        return picture.ciImage
+            .transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: size.height))
+            .transformed(by: StudioRenderPlan.overlayPlacement(size: size, center: layer.center,
+                                                               rotationDegrees: layer.rotationDegrees))
     }
 
     private static func faded(_ image: CIImage, _ opacity: Double) -> CIImage {

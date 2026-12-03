@@ -504,23 +504,33 @@ struct StudioEditorView: View {
         .accessibilityIdentifier("studioMissingClipPanel")
     }
 
+    /// WYSIWYG overlay editing layer: the hit boxes, selection and gestures of the text, stickers
+    /// and climb tags the preview's compositor draws (prompt 310), and the picture-in-picture and
+    /// base frames. Positions map to the same normalized values the export reads.
+    private var overlayCanvas: some View {
+        StudioOverlayCanvas(overlays: vm.canvasOverlays, ratio: vm.previewRatio,
+                            selectedID: vm.selectedOverlayID,
+                            currentTime: vm.currentTime,
+                            canvasPixels: vm.previewCanvasSize,
+                            compositorDrawsOverlays: vm.compositorDrawsOverlays,
+                            liveOverlayID: vm.liveOverlayID,
+                            canvasDrawnOverlayID: vm.canvasDrawnOverlayID,
+                            totalDuration: vm.totalDuration,
+                            snapEnabled: vm.snapEnabled,
+                            baseFrame: vm.baseFrame,
+                            sourceAspects: vm.sourceAspects,
+                            baseAspect: vm.baseSourceAspect,
+                            onSelect: { vm.selectOverlay($0) },
+                            onMove: { vm.setOverlayPosition($0, normalized: $1) },
+                            onScale: { vm.setOverlayScale($0, $1) },
+                            onLiveEdit: { vm.overlayGestureChanged($0) },
+                            onFrame: { vm.setOverlayFrame($0, center: $1, size: $2) },
+                            onBaseFrame: { vm.setBaseFrame(center: $0, size: $1) })
+    }
+
     /// The layers drawn over the video: the overlay canvas and the HR tile.
     @ViewBuilder private var previewCanvas: some View {
-            // WYSIWYG overlay editing layer: text/sticker overlays are draggable here (they're not in
-            // the live preview video — Core Animation overlays are export-only), and map to the same
-            // normalized position export reads, so what you place is what renders.
-            StudioOverlayCanvas(overlays: vm.canvasOverlays, ratio: vm.previewRatio,
-                                selectedID: vm.selectedOverlayID,
-                                currentTime: vm.currentTime,
-                                snapEnabled: vm.snapEnabled,
-                                baseFrame: vm.baseFrame,
-                                sourceAspects: vm.sourceAspects,
-                                baseAspect: vm.baseSourceAspect,
-                                onSelect: { vm.selectOverlay($0) },
-                                onMove: { vm.setOverlayPosition($0, normalized: $1) },
-                                onScale: { vm.setOverlayScale($0, $1) },
-                                onFrame: { vm.setOverlayFrame($0, center: $1, size: $2) },
-                                onBaseFrame: { vm.setBaseFrame(center: $0, size: $1) })
+            overlayCanvas
                 .allowsHitTesting(vm.canEdit)   // nothing on the canvas moves while a render runs
             // The unified HR stat tile (the overlay redesign): one draggable + corner-resizable tile,
             // rendered WYSIWYG with the per-clip export via the shared HRTileLayout. Any legacy

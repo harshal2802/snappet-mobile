@@ -32,6 +32,15 @@ prompt 325 a tile's opacity window ends just before its end time, and this captu
 there: the glass at frame 21 has the same pixels as at frame 10. Prompt 311's compositor must also
 draw exactly one tile there.
 
+## How it is used (prompt 310)
+
+`StudioOverlayReferenceComparisonTests` renders `ref-text`, `ref-sticker` and `ref-climb-tag`
+through the compositor on the simulator (export and preview) and compares each element with these
+frames: present or not, centre, bounding box, turn and colour (`StudioOverlayElementCompare`; the
+tolerances and the measured numbers are in prompt 310). The climb tag is rendered with its raw text
+for this, as captured. Since prompt 310 a new capture draws text, stickers and climb tags with the
+compositor, so it is no longer a "before" picture for them: keep these files as the reference.
+
 ## Replacing the reference
 
 Capture on a phone (the simulator draws no letters, and its manifest says it is not a
