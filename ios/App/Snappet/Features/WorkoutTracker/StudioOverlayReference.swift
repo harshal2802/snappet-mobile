@@ -21,17 +21,13 @@ enum StudioOverlayReference {
 
     /// Committed frames that show a bug in the export they were captured from, not the look the
     /// compositor is to match (prompt 307). A comparison against the reference skips them.
-    /// - `ref-hr-tile-transition-f021.png`: frame 21 is 0.7 s, exactly the handover between the
-    ///   two clips' tiles, and both windows include that instant, so both tiles are drawn (darker
-    ///   glass, two chart markers). One frame at most in a real export. Since prompt 325 the Core
-    ///   Animation path draws one tile there too (its opacity windows are half open,
-    ///   `StudioOverlays.gateKeyframes`); the committed capture predates that, so it stays listed
-    ///   until the next phone capture replaces it, and is then removed from this list. Prompt
-    ///   311's compositor must also draw exactly one tile there.
-    /// The sticker frame (black boxes, prompt 308) and `ref-text-f015.png` (turned the wrong way,
-    /// prompt 321) were wrong in the first capture; the phone capture of 2026-11-29 (prompt 319),
-    /// with both fixes, replaced them.
-    static let knownWrongFrames: Set<String> = ["ref-hr-tile-transition-f021.png"]
+    /// None today. Earlier captures had three: the sticker frame (black boxes, fixed by prompt 308),
+    /// `ref-text-f015.png` (turned the wrong way, fixed by prompt 321) and
+    /// `ref-hr-tile-transition-f021.png` (two tiles on the handover frame, fixed by prompt 325's
+    /// half-open opacity windows, `StudioOverlays.gateKeyframes`). The phone captures of 2026-11-29
+    /// (prompt 319) replaced them; the last one shows one tile at frame 21. Prompt 311's
+    /// compositor must also draw exactly one tile there.
+    static let knownWrongFrames: Set<String> = []
 
     /// The fixed scenes. Each is one or two clips of `StudioGoldenSource.overlayBase` (540×960,
     /// four strong colours and a moving white block), so every overlay sits over an edge
