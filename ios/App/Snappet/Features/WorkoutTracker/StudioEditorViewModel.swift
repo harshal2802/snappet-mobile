@@ -110,6 +110,24 @@ final class StudioEditorViewModel {
     /// The preview's player. Set and cleared only by `rebuildPreview` / `teardownPlayer`, together
     /// with `state.hasPlayer`.
     private(set) var previewPlayer: AVPlayer?
+    /// The preview's text, stickers and climb tags (prompt 310): the compositor draws them from
+    /// this feed, which an overlay edit updates in place (no rebuild). Set with the player.
+    @ObservationIgnored private var previewOverlayFeed: StudioOverlayFeed?
+    /// The video composition the preview's item plays, set again to ask for one new frame.
+    @ObservationIgnored private var previewVideoComposition: AVVideoComposition?
+    /// Whether the preview's video draws the text, stickers and climb tags. When it does not (no
+    /// preview, or a player that refused the composition) the editing canvas draws them all.
+    private(set) var compositorDrawsOverlays = false
+    /// The preview's canvas in pixels (the composition's render size). The editing canvas scales
+    /// an overlay's picture by it.
+    private(set) var previewCanvasSize: CGSize?
+    /// The overlay the editing canvas draws itself while it is dragged or pinched; the compositor
+    /// leaves it out meanwhile.
+    private(set) var liveOverlayID: UUID?
+    @ObservationIgnored private var liveOverlayRelease: Task<Void, Never>?
+    @ObservationIgnored private var overlayRedrawPending = false
+    /// How many times the paused preview was asked for a new frame after an overlay edit. Tests.
+    @ObservationIgnored private(set) var overlayRedrawCount = 0
     var isBuildingPreview: Bool { state.isBuildingPreview }
     /// Set when the player rejects the composition (see `rebuildPreview`) or its item fails — the
     /// studio stays open (no crash) and the canvas shows this instead of a silent black frame;
@@ -302,6 +320,7 @@ final class StudioEditorViewModel {
         previewPlayer?.pause()
         previewPlayer?.replaceCurrentItem(with: nil)
         previewPlayer = nil
+        setPreviewOverlays(nil, videoComposition: nil)
         seekGate.reset()
         playerGaps = StudioPreviewGaps()
         currentTime = StudioTransport.resumePosition(positionNow: currentTime, total: totalDuration)
@@ -468,10 +487,8 @@ final class StudioEditorViewModel {
     /// canvas chip and the export (the model keeps the base, so a manual edit is never wiped).
     func renderedContent(for overlay: OverlayItem) -> String {
         guard overlay.kind == .climbName else { return overlay.content }
-        let setter = (overlay.showsSetter ? resolvedSetter(for: overlay) : nil)
-        return KilterClimbCaption.composeClimbTag(
-            base: overlay.content, setter: setter, showSetter: overlay.showsSetter,
-            attempt: overlay.attemptNumber, showAttempt: overlay.showsAttempt)
+        // The one composition the golden and reference scenes use too (prompt 310).
+        return StudioRenderPlan.renderedContent(overlay, setter: overlay.showsSetter ? resolvedSetter(for: overlay) : nil)
     }
 
     /// Resolve the setter name for a climb tag from its owning clip's Kilter assignment (read-only
@@ -737,7 +754,8 @@ final class StudioEditorViewModel {
         let playable = gaps.playable(scopedSnapshot, unavailable: unavailable)
         do {
             // `forPlayback` drops the Core Animation overlay tool, which AVPlayerItem rejects
-            // (export-only). Overlays therefore don't show in the live preview — they DO in export.
+            // (export-only): the HR tile is drawn by SwiftUI in the preview. Text, stickers and
+            // climb tags are drawn by the compositor in both (prompt 310).
             let (comp, vc, audioMix) = try await composer.makeComposition(
                 for: playable, sourceDurations: sourceDurations, hrSamples: hrSeries, forPlayback: true)
             // A newer edit already kicked off a rebuild while we awaited — drop this stale result.
@@ -775,6 +793,10 @@ final class StudioEditorViewModel {
                 attachTransport(to: player)
             }
             playerGaps = gaps
+            // The compositor draws the text, stickers and climb tags (prompt 310), unless the
+            // item refused the composition (then the canvas draws them).
+            setPreviewOverlays(item.videoComposition == nil ? nil : StudioComposer.overlayFeed(of: vc),
+                               videoComposition: item.videoComposition)
             send(.previewBuilt(warning: warning))
             seek(to: resumeAt)
             // keep playing across a live edit instead of pausing; either way end on the real status.
@@ -797,24 +819,109 @@ final class StudioEditorViewModel {
         persist()
         scheduleRebuild()
     }
-    /// An edit that only touches **overlays** — they're not in the playback composition (overlays are
-    /// the WYSIWYG SwiftUI layer on top of the preview), so skip the player rebuild to avoid a flicker
-    /// / playback restart on every drag. Still commits to undo + persists.
+    /// An edit that only touches **text, stickers or climb tags** (or a picture-in-picture value
+    /// during a slider drag). They are drawn by the compositor from the preview's live overlay feed
+    /// (prompt 310), so the feed is updated in place and the paused player asked for one new frame:
+    /// no player rebuild, no flicker or playback restart on every drag. Still commits to undo +
+    /// persists.
     ///
     /// `live` marks a value that arrives many times during one continuous gesture (a slider tick).
     /// While a gesture is open (`beginGesture`) a live edit only replaces the current snapshot — the
-    /// canvas follows the finger, but there is no undo step and no save until `endGesture`
-    /// (prompt 299). With no gesture open, or for any other edit, it is a plain commit as before.
+    /// preview follows, but there is no undo step and no save until `endGesture` (prompt 299). With
+    /// no gesture open, or for any other edit, it is a plain commit as before.
     private func editOverlaysOnly(live: Bool = false,
                                   _ transform: (StudioProjectSnapshot) -> StudioProjectSnapshot) {
         guard canEdit else { return }
         if live, undo.isInTransaction {
             undo.replaceCurrent(transform(undo.current))
+            refreshPreviewOverlays()
             return
         }
         endGesture()
         undo.commit(transform(undo.current))
         persist()
+        refreshPreviewOverlays()
+    }
+
+    // MARK: Overlays in the preview (prompt 310)
+
+    /// Keep the preview's overlay feed and composition (a new player item, or none).
+    private func setPreviewOverlays(_ feed: StudioOverlayFeed?, videoComposition: AVVideoComposition?) {
+        previewOverlayFeed = feed
+        previewVideoComposition = feed == nil ? nil : videoComposition
+        compositorDrawsOverlays = feed != nil
+        previewCanvasSize = feed?.canvas
+        guard let feed else { return }
+        // An edit made while the build ran, and an overlay the canvas is drawing right now.
+        feed.update(overlays: previewOverlayItems)
+        feed.setHidden(liveOverlayID.map { [$0] } ?? [])
+    }
+
+    /// The feed the preview's compositor draws from, and a way to give the view model one without
+    /// a player (the tests' Studio has no Photos videos to play).
+    var previewOverlayFeedForTests: StudioOverlayFeed? { previewOverlayFeed }
+    func useOverlayFeedForTests(_ feed: StudioOverlayFeed) {
+        setPreviewOverlays(feed, videoComposition: nil)
+    }
+
+    /// The overlays as the preview's composer gets them: scoped, climb tags composed, windows cut
+    /// to the timeline, and moved across a left-out clip ("Preview without it").
+    private var previewOverlayItems: [OverlayItem] {
+        playerGaps.playable(scopedSnapshot, unavailable: state.media.unavailableIdentifiers).overlays
+    }
+
+    /// Put the project's overlays into the preview's feed; ask for a new frame if anything changed.
+    private func refreshPreviewOverlays() {
+        guard let feed = previewOverlayFeed, feed.update(overlays: previewOverlayItems) else { return }
+        requestOverlayRedraw()
+    }
+
+    /// The canvas started (`id`) or stopped (`nil`) drawing an overlay itself, for a drag or a
+    /// pinch. While it does, the compositor leaves that overlay out, so it is not drawn twice.
+    /// After the gesture the canvas keeps drawing it a moment longer, until the compositor's new
+    /// frame (with the overlay where it was dropped) is up, so it does not blink.
+    func overlayGestureChanged(_ id: UUID?) {
+        liveOverlayRelease?.cancel()
+        if let id {
+            liveOverlayID = id
+            if previewOverlayFeed?.setHidden([id]) == true { requestOverlayRedraw() }
+            return
+        }
+        guard liveOverlayID != nil else { return }
+        if previewOverlayFeed?.setHidden([]) == true { requestOverlayRedraw() }
+        liveOverlayRelease = Task { [weak self] in
+            try? await Task.sleep(for: Self.overlayHandoverDelay)
+            guard !Task.isCancelled else { return }
+            self?.liveOverlayID = nil
+        }
+    }
+
+    /// How often at most an overlay edit asks the paused preview for a new frame.
+    static let overlayRedrawInterval = Duration.milliseconds(50)
+    /// How long the canvas keeps drawing a dropped overlay: a redraw interval and a frame or two.
+    static let overlayHandoverDelay = Duration.milliseconds(250)
+
+    /// Ask the preview for a new frame, at most once per `overlayRedrawInterval`. A playing
+    /// player draws new frames anyway (the compositor reads the feed on every frame); a paused one
+    /// is given its video composition again, which makes it draw the current frame again.
+    private func requestOverlayRedraw() {
+        guard !overlayRedrawPending else { return }
+        overlayRedrawPending = true
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.overlayRedrawInterval)
+            self?.redrawPreviewFrame()
+        }
+    }
+
+    private func redrawPreviewFrame() {
+        overlayRedrawPending = false
+        guard let item = previewPlayer?.currentItem, let composition = previewVideoComposition,
+              previewPlayer?.timeControlStatus != .playing else { return }
+        overlayRedrawCount += 1
+        let copy = (composition.mutableCopy() as? AVVideoComposition) ?? composition
+        if let ex = ObjCException.catching({ item.videoComposition = copy }) {
+            Self.log.error("overlay redraw refused: \(ex.reason ?? ex.name.rawValue, privacy: .public)")
+        }
     }
 
     /// A slider drag begins (`Slider(onEditingChanged:)` → true). Until `endGesture`, the slider's

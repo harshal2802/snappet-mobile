@@ -382,24 +382,26 @@ final class StudioCompositorRenderTests: XCTestCase {
     // MARK: Export (a real file)
 
     /// A transition + a filter + a picture-in-picture + music + a text overlay, exported. The file
-    /// has the plan's length, the blended midpoint, the text drawn by the Core Animation tool over
-    /// the custom compositor's frames, and an audio track that is not silent.
+    /// has the plan's length, the blended midpoint, the text drawn by the compositor on top of the
+    /// frame (prompt 310), and an audio track that is not silent.
     func testExportedFileHasTheBlendTheTextAndTheMusic() async throws {
         let red = try video(.red), blue = try video(.blue)
         let green = try video(.green, size: CGSize(width: 160, height: 90), seconds: 3)
         let music = try musicTrack(seconds: 5)
         let a = clip(0, filter: .vivid), b = clip(1)
         let pip = cornerPiP(end: 3)
-        // A text with a green highlight chip behind it. The chip is what is checked: the
-        // simulator's offline Core Animation renderer does not draw layers that need a bitmap
-        // (the glyphs), only solid ones, so the glyphs are a device check.
+        // A text with a green highlight chip behind it. The chip is what is checked here (the
+        // glyphs are checked by `StudioOverlayCompositorTests` and the golden frames).
         let text = OverlayItem(kind: .text, content: "SNAPPET", startSec: 0, endSec: 3,
                                position: CGPoint(x: 0.5, y: 0.6), colorHex: "#FFFFFF", highlightHex: "#00FF00")
         let (comp, vc, mix) = try await StudioComposer().assemble(
             resolved: [(a, red), (b, blue)], aspect: .portrait9x16,
             transitions: [StudioTransition(afterClipID: a.id, kind: .dissolve, durationSec: 1)],
             overlays: [pip, text], audioTracks: [music], videoOverlays: [(pip, green)])
-        XCTAssertNotNil(vc?.animationTool, "the export composition keeps the overlay tool")
+        // Prompt 310: the text is drawn by the compositor; with no HR tile there is no Core
+        // Animation tool at all.
+        XCTAssertNil(vc?.animationTool, "no overlay tool for text alone")
+        XCTAssertEqual(StudioComposer.overlayFeed(of: vc)?.layers.map(\.overlayID), [text.id])
 
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("studio300-\(UUID().uuidString).mp4")
         scratch.append(out)
@@ -423,7 +425,7 @@ final class StudioCompositorRenderTests: XCTestCase {
         for x in stride(from: 0.3, through: 0.7, by: 0.02) {
             for y in stride(from: 0.55, through: 0.65, by: 0.01) { brightest = max(brightest, pixel(early, x, y, radius: 0).g) }
         }
-        XCTAssertGreaterThan(brightest, 100, "the overlay tool drew the text's chip over the compositor's frames")
+        XCTAssertGreaterThan(brightest, 100, "the compositor drew the text's chip over the frame")
         XCTAssertLessThan(pixel(early, 0.5, 0.9).g, 60)
 
         let audio = try await file.loadTracks(withMediaType: .audio)

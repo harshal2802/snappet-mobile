@@ -13,8 +13,9 @@ import UIKit
 /// One path since prompt 300: the pure `StudioRenderPlan` says what is on screen when, this class
 /// resolves the Photos assets and puts them on composition tracks, and `StudioCompositor` (a custom
 /// `AVVideoCompositing`) draws every frame with Core Image — crop, base frame, filter, adjust,
-/// transitions, picture-in-picture and background together. Text, climb tags and the HR tile are
-/// drawn over that by the Core Animation tool (`StudioOverlays`), in the export only.
+/// transitions, picture-in-picture and background together, and since prompt 310 the text lines,
+/// stickers and climb tags on top. The HR tile is drawn over that by the Core Animation tool
+/// (`StudioOverlays`), in the export only, until prompt 311.
 ///
 /// Photos-bound (`PHAsset → AVAsset`), so `makeComposition`/`export` need a device; `assemble`
 /// takes already-resolved assets and is rendered on the simulator by `StudioCompositorRenderTests`.
@@ -70,6 +71,12 @@ final class StudioComposer: Sendable {
         }
     }
 
+    /// The text, stickers and climb tags a Studio video composition draws (prompt 310): the feed
+    /// its instructions share. The editor updates the preview's in place.
+    static func overlayFeed(of videoComposition: AVVideoComposition?) -> StudioOverlayFeed? {
+        (videoComposition?.instructions.first as? StudioCompositionInstruction)?.overlays
+    }
+
     enum ComposerError: LocalizedError {
         case noRenderableClips, exportFailed(String)
         var errorDescription: String? {
@@ -88,9 +95,10 @@ final class StudioComposer: Sendable {
     /// `forPlayback`: when **true**, the returned videoComposition omits the Core Animation overlay
     /// tool (`AVVideoCompositionCoreAnimationTool`), which is **offline-render-only** —
     /// `AVPlayerItem.setVideoComposition` raises an NSException for any composition that uses it. So
-    /// the live preview gets a tool-free composition (text, tags and the HR tile are drawn by the
-    /// SwiftUI canvas there; everything the compositor draws shows), while **export** (default
-    /// `false`) keeps the tool so they render into the file.
+    /// the live preview gets a tool-free composition (the HR tile is drawn by SwiftUI there), while
+    /// **export** (default `false`) keeps the tool so the tile renders into the file. Text,
+    /// stickers and climb tags are drawn by the compositor on both (prompt 310); the preview's
+    /// are in a live `StudioOverlayFeed` (`overlayFeed(of:)`).
     func makeComposition(for snapshot: StudioProjectSnapshot,
                          sourceDurations: [UUID: Double] = [:],
                          hrSamples: [HRPoint] = [],
@@ -266,7 +274,14 @@ final class StudioComposer: Sendable {
             pipTrackSources[pip.overlay.id] = .init(trackID: track.trackID, orient: input.orient)
         }
 
-        // 5. One instruction per plan segment, back to back from zero to the end.
+        // 5. One instruction per plan segment, back to back from zero to the end. Text, stickers
+        // and climb tags are drawn by the compositor too (prompt 310), from one feed every
+        // instruction shares. The preview's feed is live (the editor moves an overlay in it
+        // without a rebuild), so the preview always has one; an export has one only when there
+        // is something to draw.
+        let overlayFeed = StudioOverlayFeed(overlays: overlays, canvas: canvas,
+                                            totalDuration: composition.duration.seconds, isLive: forPlayback)
+        let feed: StudioOverlayFeed? = forPlayback || !overlayFeed.isEmpty ? overlayFeed : nil
         var instructions: [StudioCompositionInstruction] = []
         let finalEnd = max(time(plan.totalDuration), composition.duration)
         for (i, segment) in plan.segments.enumerated() {
@@ -276,7 +291,8 @@ final class StudioComposer: Sendable {
             instructions.append(StudioCompositionInstruction(
                 timeRange: CMTimeRange(start: start, end: end), canvas: canvas, background: plan.background,
                 main: segment.main.compactMap { layer in mainSources[layer.clipID].map { (layer, $0) } },
-                pips: segment.pips.compactMap { layer in pipTrackSources[layer.overlayID].map { (layer, $0) } }))
+                pips: segment.pips.compactMap { layer in pipTrackSources[layer.overlayID].map { (layer, $0) } },
+                overlays: feed))
         }
 
         // Start from the composition's own properties (a bare video composition was rejected by
@@ -289,15 +305,16 @@ final class StudioComposer: Sendable {
         videoComposition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
         videoComposition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         videoComposition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-        // Text, climb tags and the HR tile: the Core Animation tool draws them over the
-        // compositor's frames. Export only — `AVPlayerItem` rejects a composition that has it.
+        // The HR tile: the Core Animation tool draws it over the compositor's frames, until
+        // prompt 311 moves it. Export only — `AVPlayerItem` rejects a composition that has it.
+        // Text, stickers and climb tags are not handed to it any more: the compositor drew them.
         if !forPlayback {
             let placedHR = Self.placedHR(clips: plan.clips, clipHRByID: clipHRByID)
             #if DEBUG
             StudioHRTimingDebug.shared.exportPlaced(placedHR)   // read by the UI test of prompt 306
             #endif
             videoComposition.animationTool = StudioOverlays.makeAnimationTool(
-                overlays: overlays, canvas: canvas, totalDuration: composition.duration.seconds,
+                overlays: [], canvas: canvas, totalDuration: composition.duration.seconds,
                 hrSamples: hrSamples, hrTile: hrTile, clipHR: placedHR)
         }
 

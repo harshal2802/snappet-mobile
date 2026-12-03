@@ -244,11 +244,17 @@ enum StudioGoldenRenderer {
     /// overlay tool, `StudioComposer.export` to a file, frames read from the file. Preview: the
     /// same `assemble` call with `forPlayback`, frames drawn straight from its video composition
     /// (the one the editor hands to its `AVPlayerItem`).
+    ///
+    /// `composesClimbTags` (prompt 310): a climb tag's text is composed with its "Attempt N" line,
+    /// as the editor hands it to the composer. `false` passes the raw text, as the overlay
+    /// reference capture of prompt 307 did (to compare with those frames like for like).
     static func frames(of scene: StudioGoldenScene, fixture: Fixture,
-                       path: StudioSelfCheck.RenderPath) async throws -> [StudioGoldenImage] {
+                       path: StudioSelfCheck.RenderPath,
+                       composesClimbTags: Bool = true) async throws -> [StudioGoldenImage] {
         let composer = StudioComposer()
         let (composition, videoComposition, audioMix) = try await assemble(
-            scene, fixture: fixture, composer: composer, forPlayback: path == .preview)
+            scene, fixture: fixture, composer: composer, forPlayback: path == .preview,
+            composesClimbTags: composesClimbTags)
         return try await frames(scene.frames, composition: composition, videoComposition: videoComposition,
                                 audioMix: audioMix, path: path, composer: composer)
     }
@@ -319,7 +325,8 @@ enum StudioGoldenRenderer {
     /// `StudioComposer.assemble` for a scene. `loopPictureInPicture` repeats each
     /// picture-in-picture source that many times (the timed export needs one longer than 5 s).
     static func assemble(_ scene: StudioGoldenScene, fixture: Fixture, composer: StudioComposer,
-                         forPlayback: Bool, loopPictureInPicture: Int = 1) async throws
+                         forPlayback: Bool, loopPictureInPicture: Int = 1,
+                         composesClimbTags: Bool = true) async throws
         -> sending (AVMutableComposition, AVVideoComposition?, AVAudioMix?) {
         var resolved: [(clip: TimelineClip, asset: AVAsset)] = []
         var durations: [UUID: Double] = [:]
@@ -344,7 +351,8 @@ enum StudioGoldenRenderer {
         }
         return try await composer.assemble(
             resolved: resolved, aspect: scene.aspect, sourceDurations: durations,
-            transitions: scene.transitions, overlays: scene.overlays, videoOverlays: videoOverlays,
+            transitions: scene.transitions, overlays: scene.renderedOverlays(composesClimbTags),
+            videoOverlays: videoOverlays,
             clipHRByID: clipHR,
             baseFrame: scene.baseFrame, background: scene.background, forPlayback: forPlayback)
     }
@@ -467,10 +475,10 @@ enum StudioGoldenRenderer {
 
     // MARK: The overlay reference
 
-    /// Render `StudioOverlayReference.scenes` through today's export (the Core Animation tool
-    /// draws the text, stickers, climb tags and heart-rate tile) and save every frame as a PNG
-    /// in `directory`, with a manifest. `directory` is emptied first. Returns the files written,
-    /// the manifest last.
+    /// Render `StudioOverlayReference.scenes` through today's export (since prompt 310 the
+    /// compositor draws the text, stickers and climb tags; the Core Animation tool the heart-rate
+    /// tile) and save every frame as a PNG in `directory`, with a manifest. `directory` is
+    /// emptied first. Returns the files written, the manifest last.
     static func captureOverlayReference(into directory: URL, machine: StudioSelfCheck.Machine,
                                         device: String, capturedAt: String) async throws -> [URL] {
         try? FileManager.default.removeItem(at: directory)
@@ -483,7 +491,9 @@ enum StudioGoldenRenderer {
         var files: [URL] = []
         var sizes: [String: (width: Int, height: Int)] = [:]
         for scene in StudioOverlayReference.scenes {
-            let images = try await frames(of: scene, fixture: fixture, path: .export)
+            // The tag's raw text, as the committed capture had it, so a new capture compares
+            // with it like for like (prompt 310).
+            let images = try await frames(of: scene, fixture: fixture, path: .export, composesClimbTags: false)
             for (frame, image) in zip(scene.frames, images) {
                 guard let data = pngData(image) else { throw Failure.frame("frame \(frame) of \(scene.id)") }
                 let url = directory.appendingPathComponent(scene.fileName(frame: frame))

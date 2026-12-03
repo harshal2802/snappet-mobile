@@ -2,13 +2,16 @@
 import Foundation
 import CoreGraphics
 
-/// The "before" pictures for what the compositor does not draw yet (prompt 304): text, stickers,
-/// climb tags and the heart-rate tile. Today the Core Animation tool draws them, on export only.
-/// Prompts 310 and 311 move them into the compositor, and the golden frames cannot guard that
-/// move, because nothing draws them the old way once it is done. So the debug "Studio render
-/// check" screen can render these fixed scenes on a phone through today's export and save the
-/// frames; committed, they are what the compositor's own drawing is compared with (loosely: the
-/// two renderers will not agree pixel for pixel).
+/// The "before" pictures of text, stickers, climb tags and the heart-rate tile as the Core
+/// Animation tool drew them (prompt 304). Prompts 310 and 311 move them into the compositor, and
+/// the golden frames cannot guard that move, because nothing draws them the old way once it is
+/// done. So the debug "Studio render check" screen renders these fixed scenes on a phone through
+/// the export and saves the frames; the phone capture committed in prompt 307 (and replaced in
+/// 319) is what the compositor's own drawing is compared with, loosely
+/// (`StudioOverlayReferenceComparisonTests`: the two renderers do not agree pixel for pixel).
+///
+/// Since prompt 310 a new capture draws text, stickers and climb tags with the compositor and the
+/// heart-rate tile with the Core Animation tool (`renderer`).
 ///
 /// This file only describes the scenes and the list of saved files. Foundation only.
 enum StudioOverlayReference {
@@ -16,8 +19,10 @@ enum StudioOverlayReference {
     /// The folder the frames are saved to, inside the temporary directory.
     static let folderName = "studio-overlay-reference"
     static let manifestName = "manifest.json"
-    /// What drew the overlays in a capture made by this code.
-    static let renderer = "AVVideoCompositionCoreAnimationTool (before prompt 305)"
+    /// What drew the overlays in a capture made by this code. (The committed capture says
+    /// "AVVideoCompositionCoreAnimationTool (before prompt 305)": everything by the tool.)
+    static let renderer = "StudioCompositor for text, stickers and climb tags (prompt 310); "
+        + "AVVideoCompositionCoreAnimationTool for the heart-rate tile"
 
     /// Committed frames that show a bug in the export they were captured from, not the look the
     /// compositor is to match (prompt 307). A comparison against the reference skips them.
@@ -136,11 +141,11 @@ enum StudioOverlayReference {
     static func note(for machine: StudioSelfCheck.Machine) -> String {
         switch machine {
         case .device:
-            return "Rendered on a phone through the Studio export. Text, stickers, climb tags and the "
-                + "heart-rate tile were drawn by the Core Animation tool."
+            return "Rendered on a phone through the Studio export. Text, stickers and climb tags were "
+                + "drawn by the Studio compositor, the heart-rate tile by the Core Animation tool."
         case .simulator:
             return "Rendered on the simulator: NOT a reference. The simulator draws the Core Animation "
-                + "tool's boxes but not its letters or symbols. Capture on a phone."
+                + "tool's boxes but not its letters (the heart-rate tile). Capture on a phone."
         }
     }
 

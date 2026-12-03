@@ -152,7 +152,9 @@ final class StudioComposerProfilingTests: XCTestCase {
             (TimelineClip(sessionMediaID: nil, localIdentifier: "b", isPhoto: false, order: 1, filter: .fade), asset)]
         let (_, exportVC, _) = try await composer.assemble(resolved: exportClips, aspect: .portrait9x16,
                                                         overlays: overlays, forPlayback: false)
-        XCTAssertNotNil(exportVC?.animationTool, "export composition should keep the overlay tool")
+        // Since prompt 310 the compositor draws text; the tool is only there for an HR tile.
+        XCTAssertNil(exportVC?.animationTool, "text alone needs no overlay tool")
+        XCTAssertEqual(StudioComposer.overlayFeed(of: exportVC)?.layers.count, 1, "the compositor draws the text")
 
         // Playback composition OMITS it, and AVPlayerItem must accept it without raising.
         var playClips: [(clip: TimelineClip, asset: AVAsset)] = [
