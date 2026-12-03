@@ -16,6 +16,13 @@ final class StudioOverlayExportTimingTests: XCTestCase {
     static let markerURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("GoldenFrames/.timing")
 
+    /// The full measurement is asked for: the marker file (on the Mac), or, on a phone, the
+    /// `SnappetDeviceUnit` scheme's `SNAPPET_DEVICE_TIMING` (the repo's files are not on the phone).
+    static var timingRequested: Bool {
+        FileManager.default.fileExists(atPath: markerURL.path)
+            || ProcessInfo.processInfo.environment["SNAPPET_DEVICE_TIMING"] == "1"
+    }
+
     /// Four clips of `source` back to back, cut, with the overlays.
     static func overlayScene(source: StudioGoldenSource) -> StudioGoldenScene {
         let clips = (0 ..< 4).map { StudioGoldenScene.clip(source, $0) }
@@ -51,7 +58,7 @@ final class StudioOverlayExportTimingTests: XCTestCase {
 
     /// The 20 s, 1080×1920 export. Prints its time.
     func testExportTimeWithOverlays() async throws {
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: Self.markerURL.path),
+        try XCTSkipUnless(Self.timingRequested,
                           "touch SnappetTests/GoldenFrames/.timing to measure")
         let timing = try await export(.large)
         XCTAssertEqual(timing.width, 1080)

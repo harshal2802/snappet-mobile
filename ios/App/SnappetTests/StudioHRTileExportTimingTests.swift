@@ -80,7 +80,7 @@ final class StudioHRTileExportTimingTests: XCTestCase {
 
     /// The 20 s, 1080×1920 export, both ways. Prints the times.
     func testExportTimeWithATile() async throws {
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: StudioOverlayExportTimingTests.markerURL.path),
+        try XCTSkipUnless(StudioOverlayExportTimingTests.timingRequested,
                           "touch SnappetTests/GoldenFrames/.timing to measure")
         let compositor = try await export(.large, coreAnimation: false)
         let tool = try await export(.large, coreAnimation: true)
