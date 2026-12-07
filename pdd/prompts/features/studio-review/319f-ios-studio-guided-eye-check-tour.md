@@ -22,12 +22,14 @@ the test owns, deleted at the end) and prompt 320's test store.
    never run unattended).
 2. Stops: (1) the tile on the paused preview, (2) playing with the tile, (3) a text and the tile to drag and
    pinch, (4) the live text and tile at 0 s before "Save to original", (5) the baked text and tile after it.
-3. **The hold**: at each stop the test prints `EYETOUR STOP <n>` and waits (up to 20 minutes) for
+3. **The hold**: at each stop the test prints `EYETOUR STOP <n>` and waits (up to 20 minutes; no answer fails
+   the test there, before anything else is done) for
    `tmp/eyetour-go-<n>` in the UI test runner's own container, which the Mac pushes with
    `xcrun devicectl device copy to --domain-type appDataContainer --domain-identifier
    com.snappet.uitests.xctrunner`. A file in the runner's container is the only channel from the Mac to a running
    device UI test; the app's container is not readable by the runner. The person may touch the phone during a
-   stop; the test checks Snappet is in front before it goes on.
+   stop; the test checks Snappet is in front before it acts. Go files from an earlier tour are removed first;
+   `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=<n>` passes the stops before n at once (a rerun after answers).
 4. Nothing is asserted about what the person sees; their answers go into the phone report.
 
 ## Not in scope

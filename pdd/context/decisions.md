@@ -14395,5 +14395,8 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
     runner's own container is the one place both the Mac (devicectl) and the test (`NSTemporaryDirectory()`) can
     reach. Ending a held test by killing xcodebuild is not an option: a kill mid-test once left the person's
     settings cleared until a restore launch (fifth pass).
-  - **Safety:** the tour runs only on the Photos seed's test-owned clips and the test store, and it holds for at
-    most 20 minutes per stop, so a forgotten run still ends through its own clean-up.
+  - **Safety:** the tour runs only on the Photos seed's test-owned clips and the test store. It skips before the
+    seed's launch unless opted in, removes go files left by an earlier tour before it starts (each go file is
+    consumed when seen), and a stop with no answer in 20 minutes fails the test there, so a forgotten run never
+    goes on to "Save to original" unwatched; the clean-up runs on every path. `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=<n>`
+    passes the stops before n at once, for a rerun after the person answered them.

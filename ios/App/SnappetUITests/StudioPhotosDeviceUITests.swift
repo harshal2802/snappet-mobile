@@ -418,10 +418,12 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     /// into this runner's container (`xcrun devicectl device copy to … --domain-identifier
     /// com.snappet.uitests.xctrunner`). Nothing is asserted about what the person sees: they answer
     /// on the Mac. Opt-in on top of the Photos seed's own opt-in: `TEST_RUNNER_SNAPPET_EYE_TOUR=1`.
+    /// `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=<n>` lets stops before n pass at once (a rerun after the person
+    /// answered them). Go files left by an earlier tour are removed first, so none releases a stop.
     func testGuidedEyeCheckTour() throws {
-        guard ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR"] == "1" else {
-            throw XCTSkip("opt-in: TEST_RUNNER_SNAPPET_EYE_TOUR=1; holds for a person at each stop")
-        }
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+        for n in 1 ... 9 { try? FileManager.default.removeItem(at: tmp.appendingPathComponent("eyetour-go-\(n)")) }
+        tourFrom = Int(ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR_FROM"] ?? "") ?? 1
         openSession(named: sessionName)
         try openStudio(offset: 60)
         seekToStart()
@@ -443,7 +445,9 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
             let b = bar.frame, t = addText.frame
             let dx: CGFloat = t.maxX > b.maxX - 8 ? -(t.maxX - b.maxX + 40)
                 : t.minX < b.minX + 8 ? (b.minX - t.minX + 40) : 0
-            let clamped = max(-250, min(250, dx))
+            guard dx != 0 else { break }   // in the bar's width but not its height: dragging will not help
+            // From the bar's middle, 150 points either way stays on a 375-point screen.
+            let clamped = max(-150, min(150, dx))
             step("Drag the action bar \(Int(clamped)) points towards Text", screen: "Studio editor") {
                 let from = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: clamped, dy: 0)),
@@ -476,18 +480,36 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         try saveToOriginal()
         seekToStart()
         hold(5, "after Save to original: the baked text and tile at the start")
-        closeStudio()
+        // The person may have left for another app (Photos, to compare) after the last answer: the
+        // checks are done, so the tour ends without acting, and the clean-up runs as always.
+        if app.state == .runningForeground { closeStudio() }
     }
 
-    /// Holds on the current screen until the Mac says go (or 20 minutes pass).
+    private var tourFrom = 1
+
+    /// The tour holds for a person, so it must never start its seed unasked: skip before the launch.
+    override func setUpWithError() throws {
+        if name.contains("testGuidedEyeCheckTour"), ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR"] != "1" {
+            throw XCTSkip("opt-in: TEST_RUNNER_SNAPPET_EYE_TOUR=1; holds for a person at each stop")
+        }
+        try super.setUpWithError()
+    }
+
+    /// Holds on the current screen until the Mac says go. No answer in 20 minutes stops the tour (a
+    /// forgotten run must not go on to Save to original with nobody watching); the clean-up still runs.
     private func hold(_ stop: Int, _ what: String) {
         observed("Stop \(stop) — \(what)", screen: currentScreen)
         print("EYETOUR STOP \(stop) \(what)")
+        guard stop >= tourFrom else { print("EYETOUR GO \(stop) (answered before)"); return }
         let go = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("eyetour-go-\(stop)")
         let deadline = Date().addingTimeInterval(20 * 60)
         while Date() < deadline, !FileManager.default.fileExists(atPath: go.path) { usleep(500_000) }
+        guard FileManager.default.fileExists(atPath: go.path) else {
+            XCTFail("no answer at stop \(stop) within 20 minutes; the tour stops here")
+            return
+        }
+        try? FileManager.default.removeItem(at: go)
         print("EYETOUR GO \(stop)")
-        guard guardFront(before: "go on after stop \(stop)") else { return }
     }
 
     // MARK: Steps
