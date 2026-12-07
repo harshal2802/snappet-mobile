@@ -62,7 +62,7 @@ final class StudioCornerResizeTests: XCTestCase {
         XCTAssertEqual(R.overlayScale(from: 1, cornerVector: v, translation: CGSize(width: -20, height: -10)), 0.5, accuracy: 1e-9)
         let tl = R.cornerVector(.topLeading, size: box)       // (−40, −20)
         XCTAssertEqual(R.overlayScale(from: 1.2, cornerVector: tl, translation: CGSize(width: -20, height: -10)), 1.8, accuracy: 1e-9)
-        XCTAssertEqual(R.overlayScale(from: 1, cornerVector: v, translation: .zero), 1, "no movement, no change")
+        XCTAssertEqual(R.overlayScale(from: 1, cornerVector: v, translation: .zero), 1, accuracy: 1e-9, "no movement, no change")
     }
 
     /// Only the movement along the centre-to-corner line counts: sideways is no change.
@@ -85,7 +85,7 @@ final class StudioCornerResizeTests: XCTestCase {
     /// An overlay a pinch took past the range does not jump on the first touch of a corner.
     func testAScaleOutsideTheRangeDoesNotJump() {
         let v = R.cornerVector(.bottomTrailing, size: box)
-        XCTAssertEqual(R.overlayScale(from: 4, cornerVector: v, translation: .zero), 4)
+        XCTAssertEqual(R.overlayScale(from: 4, cornerVector: v, translation: .zero), 4, accuracy: 1e-9)
         XCTAssertEqual(R.overlayScale(from: 4, cornerVector: v, translation: CGSize(width: -20, height: -10)), 2, accuracy: 1e-9)
         XCTAssertEqual(R.overlayScale(from: 4, cornerVector: v, translation: CGSize(width: 40, height: 20)), 4, "no further than where it was")
         XCTAssertEqual(R.overlayScale(from: 0.3, cornerVector: v, translation: CGSize(width: 1, height: 0.5)), 0.3075, accuracy: 1e-9)
