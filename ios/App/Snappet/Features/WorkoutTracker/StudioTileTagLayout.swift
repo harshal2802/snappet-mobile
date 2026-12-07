@@ -33,16 +33,16 @@ enum StudioTileTagLayout {
     }
 
     /// The climb tag's height as the render draws it, estimated: each line is the tag's font
-    /// (`StudioOverlayPlan.climbTagFontFraction` of the canvas height × `scale`) at 1.25 line height, plus
+    /// (`StudioRenderPlan.climbTagFontFraction` of the canvas height × `scale`) at 1.25 line height, plus
     /// the box's padding (about 1 % of the height). `lines` should count a line that can be switched on
     /// later (the attempt), so the tile stays clear when it is.
     static func tagHeight(lines: Int, scale: Double) -> Double {
-        Double(max(1, lines)) * StudioOverlayPlan.climbTagFontFraction * max(0.1, scale) * 1.25 + 0.012
+        Double(max(1, lines)) * StudioRenderPlan.climbTagFontFraction * max(0.1, scale) * 1.25 + 0.012
     }
 
     /// The lines a climb tag can show: its rendered text's lines, plus the attempt line while it is off.
     static func tagLines(_ overlay: OverlayItem) -> Int {
-        let rendered = StudioOverlayPlan.renderedContent(overlay)
+        let rendered = StudioRenderPlan.renderedContent(overlay)
         let lines = rendered.split(separator: "\n", omittingEmptySubsequences: false).count
         return max(1, lines) + (overlay.attemptNumber != nil && !overlay.showsAttempt ? 1 : 0)
     }
