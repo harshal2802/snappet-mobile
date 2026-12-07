@@ -185,7 +185,11 @@ final class ClipOverlayStyleTests: XCTestCase {
         XCTAssertEqual(isOn(t, .hrr), false, "no resting HR: HRR off, as the feed draws it")
         XCTAssertEqual(isOn(s.studioStartTile(canvasAspect: 1, restHR: 55), .hrr), true)
         XCTAssertNotEqual(t.id, s.hrTile.id)
-        let f = ClipOverlayStyle.studioFrame(.chartBanner, edge: .top, canvasAspect: 1)
+        // The chart is on: the tile starts at least as tall as the editor makes a tile with a chart.
+        let f = ClipOverlayStyle.studioFrame(.chartBanner, edge: .top, canvasAspect: 1,
+                                             minHeight: HRTileTemplate.chartBanner.minHeightWithChart)
+        XCTAssertGreaterThanOrEqual(t.height, HRTileTemplate.chartBanner.minHeightWithChart - 1e-9)
+        XCTAssertEqual(t.centerY - t.height / 2, 12.0 / 402, accuracy: 1e-9, "still against the top")
         XCTAssertEqual(t.centerX, f.center.x, accuracy: 1e-9)
         XCTAssertEqual(t.centerY, f.center.y, accuracy: 1e-9)
         XCTAssertEqual(t.width, f.size.width, accuracy: 1e-9)

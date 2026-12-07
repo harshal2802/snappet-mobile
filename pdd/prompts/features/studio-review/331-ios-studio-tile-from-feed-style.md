@@ -63,6 +63,20 @@ the existing precedence.
   the UI test sees the tile start from the feed default; hero is also the tile the timing and
   drag/resize tests were written for, so they keep it.
 
+### Review of #519 (2026-12-07)
+
+- **Important: the climb tag landed inside the default band.** With no feed default the tile is the
+  Broadcast band against the bottom edge, and `addClimbNameOverlay` put the tag at y 0.85, inside it, in
+  the preview and the export. Fixed with the pure `StudioTileTagLayout`, which both add paths call: the
+  one being added moves clear of the other, vertically (a tag above a lower tile or below an upper one;
+  a tile above the tags in the lower half or below them in the upper half). The tag's height is
+  estimated from its font share, scale and lines, and the attempt line is counted while it is off.
+  Tested on 9:16, 1:1 and 16:9 in both orders (`StudioTileTagLayoutTests`).
+- A tile whose chart is on starts at least `minHeightWithChart` tall (no jump on the first chart toggle).
+- `testAProjectsOwnTileIsUntouched` now reopens the editor after the default changes, then checks that
+  off and on takes the newest default.
+- Recorded: HRR off is frozen into the tile when there is no resting HR at switch-on.
+
 ## Output
 
 - `ClipOverlayStyle.studioFrame`, `studioStartTile`.
@@ -91,6 +105,7 @@ the existing precedence.
 2. `StudioTileFromFeedStyleTests` (view model, in-memory store): no row → Broadcast band; a saved
    hudPill-at-top default on a square project → its design, opacity, zone colouring, stats and
    frame, and again after off/on; HRR follows the loaded resting HR; a project's own tile stays.
+   `StudioTileTagLayoutTests`: the pure rule, and the editor in both orders on 9:16, 1:1, 16:9.
 3. `StudioHRTimingSeedTests.testTheSeedsFeedDefaultIsAHeroCardAtTheTop`.
 4. `StudioHRTimingUITests` (simulator): `unbakedClipReadsOffsetPlusTime` asserts
    `studioDebug.tile` is hero with a centre in the top half; the drag/resize test runs on that tile.

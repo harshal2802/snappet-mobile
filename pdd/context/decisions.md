@@ -14420,3 +14420,18 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
   Studio tile first; baked clips and reels get no live tile (in the pixels). **Highlight reels do not**: they
   always use the feed default (`ReelViewModel.styleTile` passes `sessionTile: nil`). Not changed in this
   prompt; open for the lead.
+- **Review of #519: the tile and a climb tag keep clear of each other** (`StudioTileTagLayout`, pure). The
+  default tile is now the Broadcast band against the bottom edge, and a climb tag is added at y 0.85, inside
+  it, in the preview and the export. The Studio had no rule like the feed's `titleOrigin`. The rule: **the
+  one being ADDED moves, vertically, and nothing moves later.** A tag goes above a tile in the lower half
+  (the feed's order: title over tile) or below one in the upper half; a tile goes above the tags it would
+  cover in the lower half, below them in the upper half. The other item is never moved, so a drag the user
+  made is kept. The tag's height is estimated (font share × scale × 1.25 line height + padding) and
+  counts the attempt line while it is off, so switching it on later stays clear. A long caption that
+  wraps is not counted. Overlap is checked vertically only.
+- **A tile that starts with its chart on starts at least `minHeightWithChart` tall** (Broadcast: 0.24, not
+  the band's 0.126), still against its edge, so the first chart toggle does not make it jump. It is taller
+  than the feed's band. The editor's chart floor wins over matching the feed pixel for pixel.
+- **HRR off is frozen into the Studio tile when the session has no resting HR at switch-on** (the feed's
+  rule, applied once). A resting HR that arrives later does not switch HRR on in that tile; the user can
+  switch it on in the tile sheet.

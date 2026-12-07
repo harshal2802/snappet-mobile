@@ -224,7 +224,10 @@ struct ClipOverlayStyle: Codable, Equatable, Sendable {
     func studioStartTile(canvasAspect: CGFloat, restHR: Double?) -> HRTile {
         var t = tile(sessionTile: nil, restHR: restHR)
         t.id = UUID()   // the project's own tile, not the default's
-        let frame = Self.studioFrame(t.template, edge: hrEdge, canvasAspect: canvasAspect)
+        // With the chart on, at least the height the editor gives a chart (`minHeightWithChart`), so the
+        // first chart toggle does not make the tile jump (prompt 331 review).
+        let floor = t.showChart ? max(HRTile.minHeight, t.template.minHeightWithChart) : HRTile.minHeight
+        let frame = Self.studioFrame(t.template, edge: hrEdge, canvasAspect: canvasAspect, minHeight: floor)
         t.size = frame.size
         t.center = frame.center
         return t
@@ -233,14 +236,15 @@ struct ClipOverlayStyle: Codable, Equatable, Sendable {
     /// Where a post draws `template` (`posterSize` / `hAlign`, hugging `edge` with the poster's inset), as
     /// the Studio tile's normalized centre + size on a canvas of `canvasAspect` (width / height). The same
     /// placement as `placed`, with the size held to the Studio tile's legibility floor
-    /// (`HRTile.minWidth` / `minHeight`) BEFORE positioning, so a floored tile still hugs its edge.
-    static func studioFrame(_ template: HRTileTemplate, edge: Edge,
-                            canvasAspect: CGFloat) -> (center: CGPoint, size: CGSize) {
+    /// (`HRTile.minWidth` / `minHeight`, or a higher `minHeight`) and the 0.6 cap BEFORE positioning, so a
+    /// floored or capped tile still hugs its edge.
+    static func studioFrame(_ template: HRTileTemplate, edge: Edge, canvasAspect: CGFloat,
+                            minHeight: Double = HRTile.minHeight) -> (center: CGPoint, size: CGSize) {
         let aspect = canvasAspect > 0 ? canvasAspect : 9.0 / 16.0
         let canvas = CGSize(width: referenceWidth, height: referenceWidth / aspect)
         let poster = posterSize(template, width: canvas.width)
         let w = min(1, max(HRTile.minWidth, poster.width / canvas.width))
-        let h = min(0.6, max(HRTile.minHeight, poster.height / canvas.height))
+        let h = min(0.6, max(minHeight, HRTile.minHeight, poster.height / canvas.height))
         let insetX = insetFraction
         let insetY = canvas.width * insetFraction / canvas.height
         let left = hAlign(template) == .trailing ? 1 - insetX - w : insetX

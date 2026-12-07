@@ -35,7 +35,8 @@ final class StudioTileFromFeedStyleTests: XCTestCase {
 
     private func assertFrame(_ tile: HRTile, _ template: HRTileTemplate, _ edge: ClipOverlayStyle.Edge,
                              aspect: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
-        let f = ClipOverlayStyle.studioFrame(template, edge: edge, canvasAspect: aspect)
+        let floor = tile.showChart ? template.minHeightWithChart : HRTile.minHeight
+        let f = ClipOverlayStyle.studioFrame(template, edge: edge, canvasAspect: aspect, minHeight: floor)
         XCTAssertEqual(tile.centerX, f.center.x, accuracy: 1e-9, file: file, line: line)
         XCTAssertEqual(tile.centerY, f.center.y, accuracy: 1e-9, file: file, line: line)
         XCTAssertEqual(tile.width, f.size.width, accuracy: 1e-9, file: file, line: line)
@@ -101,9 +102,14 @@ final class StudioTileFromFeedStyleTests: XCTestCase {
         try saveDefault(ClipOverlayStyle.builtIn.switching(to: .list))
         let vm = editor(project)
         XCTAssertEqual(vm.hrTile, own)
+        // The default changes while the project is closed: reopening shows the project's own tile.
         try saveDefault(ClipOverlayStyle.builtIn.switching(to: .bento))
-        vm.rename("Still styled")
-        XCTAssertEqual(vm.hrTile, own)
+        let reopened = StudioEditorViewModel(project: project, context: context)
+        XCTAssertEqual(reopened.hrTile, own)
         XCTAssertEqual(project.hrOverlay?.tile, own)
+        // Only switching the tile off and on again takes the (newest) default.
+        reopened.toggleHROverlay()
+        reopened.toggleHROverlay()
+        XCTAssertEqual(reopened.hrTile?.template, .bento)
     }
 }
