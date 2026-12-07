@@ -411,6 +411,107 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         closeStudio()
     }
 
+    // MARK: The guided eye-check tour (prompt 319f)
+
+    /// The person's checks by eye, on the seed's test-owned clip: the test sets up each screen and
+    /// then holds there (the person may touch the phone) until the Mac pushes `tmp/eyetour-go-<n>`
+    /// into this runner's container (`xcrun devicectl device copy to … --domain-identifier
+    /// com.snappet.uitests.xctrunner`). Nothing is asserted about what the person sees: they answer
+    /// on the Mac. Opt-in on top of the Photos seed's own opt-in: `TEST_RUNNER_SNAPPET_EYE_TOUR=1`.
+    /// `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=<n>` lets stops before n pass at once (a rerun after the person
+    /// answered them). Go files left by an earlier tour are removed first, so none releases a stop.
+    func testGuidedEyeCheckTour() throws {
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+        for n in 1 ... 9 { try? FileManager.default.removeItem(at: tmp.appendingPathComponent("eyetour-go-\(n)")) }
+        tourFrom = Int(ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR_FROM"] ?? "") ?? 1
+        openSession(named: sessionName)
+        try openStudio(offset: 60)
+        seekToStart()
+        addHeartRateTile()
+        hold(1, "the heart-rate tile on the paused preview: drag it and let go")
+
+        let play = app.buttons["studioPlayPause"]
+        step("Tap Play", screen: "Studio editor — playing") { play.tap(); usleep(500_000) }
+        hold(2, "playing with the tile: the bpm counts along")
+
+        // The bar was left at its far end by the HR tool: Text is off to the left. Its frame, not
+        // `isHittable` (which throws for an element scrolled off screen), says when it is in view.
+        let addText = app.buttons["studioAddText"]
+        let bar = app.scrollViews["studioActionBar"]
+        let inView = { addText.exists && bar.frame.insetBy(dx: 8, dy: 0).contains(addText.frame) }
+        // A swipe flings past it (the phone, first tour): drag the bar by just what is missing.
+        for _ in 0 ..< 6 where !inView() {
+            guard guardFront(before: "drag the action bar"), addText.exists else { break }
+            let b = bar.frame, t = addText.frame
+            let dx: CGFloat = t.maxX > b.maxX - 8 ? -(t.maxX - b.maxX + 40)
+                : t.minX < b.minX + 8 ? (b.minX - t.minX + 40) : 0
+            guard dx != 0 else { break }   // in the bar's width but not its height: dragging will not help
+            // From the bar's middle, 150 points either way stays on a 375-point screen.
+            let clamped = max(-150, min(150, dx))
+            step("Drag the action bar \(Int(clamped)) points towards Text", screen: "Studio editor") {
+                let from = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: clamped, dy: 0)),
+                           withVelocity: .slow, thenHoldForDuration: 0.3)
+                usleep(500_000)
+            }
+        }
+        XCTAssertTrue(inView(), "Text is in view on the action bar")
+        let alert = app.alerts["Add text"]
+        step("Tap Text", screen: "Add text alert", until: alert) { addText.tap() }
+        step("Type \"SNAPPET\" and tap Add", screen: "Studio editor") {
+            alert.textFields.firstMatch.tap()
+            alert.textFields.firstMatch.typeText("SNAPPET")
+            alert.buttons["Add"].tap()
+        }
+        hold(3, "a text and the tile: drag and pinch them")
+
+        let preview = any("studioPreview")
+        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
+            preview.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.08)).tap()
+            usleep(800_000)
+        }
+        // The person may have paused it at a stop; the symbol's label says which ("Pause" while playing).
+        if play.label.localizedCaseInsensitiveContains("pause") {
+            step("Tap Pause", screen: "Studio editor") { play.tap(); usleep(500_000) }
+        }
+        seekToStart()
+        hold(4, "before Save to original: the live text and tile at the start")
+
+        try saveToOriginal()
+        seekToStart()
+        hold(5, "after Save to original: the baked text and tile at the start")
+        // The person may have left for another app (Photos, to compare) after the last answer: the
+        // checks are done, so the tour ends without acting, and the clean-up runs as always.
+        if app.state == .runningForeground { closeStudio() }
+    }
+
+    private var tourFrom = 1
+
+    /// The tour holds for a person, so it must never start its seed unasked: skip before the launch.
+    override func setUpWithError() throws {
+        if name.contains("testGuidedEyeCheckTour"), ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR"] != "1" {
+            throw XCTSkip("opt-in: TEST_RUNNER_SNAPPET_EYE_TOUR=1; holds for a person at each stop")
+        }
+        try super.setUpWithError()
+    }
+
+    /// Holds on the current screen until the Mac says go. No answer in 20 minutes stops the tour (a
+    /// forgotten run must not go on to Save to original with nobody watching); the clean-up still runs.
+    private func hold(_ stop: Int, _ what: String) {
+        observed("Stop \(stop) — \(what)", screen: currentScreen)
+        print("EYETOUR STOP \(stop) \(what)")
+        guard stop >= tourFrom else { print("EYETOUR GO \(stop) (answered before)"); return }
+        let go = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("eyetour-go-\(stop)")
+        let deadline = Date().addingTimeInterval(20 * 60)
+        while Date() < deadline, !FileManager.default.fileExists(atPath: go.path) { usleep(500_000) }
+        guard FileManager.default.fileExists(atPath: go.path) else {
+            XCTFail("no answer at stop \(stop) within 20 minutes; the tour stops here")
+            return
+        }
+        try? FileManager.default.removeItem(at: go)
+        print("EYETOUR GO \(stop)")
+    }
+
     // MARK: Steps
 
     private func assertTileStarts(atCapture capture: Double) throws {

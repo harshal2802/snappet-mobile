@@ -14384,3 +14384,19 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
     too.
   - **Not done:** the handle's touch area was not enlarged. That would change the editor, and the phone run is
     owed first.
+
+## 2026-12-07 — A device UI test can hold for a person; the Mac says go through the runner's container (prompt 319f)
+
+- **Decision:** the person's eye checks are set up by an opt-in device UI test
+  (`StudioPhotosDeviceUITests.testGuidedEyeCheckTour`, `TEST_RUNNER_SNAPPET_EYE_TOUR=1`) that holds on each screen
+  until `tmp/eyetour-go-<n>` appears in the UI test runner's container (`com.snappet.uitests.xctrunner`), pushed
+  from the Mac with `xcrun devicectl device copy to`.
+  - **Why:** a running device UI test cannot read the Mac, and the runner cannot read the app's container. The
+    runner's own container is the one place both the Mac (devicectl) and the test (`NSTemporaryDirectory()`) can
+    reach. Ending a held test by killing xcodebuild is not an option: a kill mid-test once left the person's
+    settings cleared until a restore launch (fifth pass).
+  - **Safety:** the tour runs only on the Photos seed's test-owned clips and the test store. It skips before the
+    seed's launch unless opted in, removes go files left by an earlier tour before it starts (each go file is
+    consumed when seen), and a stop with no answer in 20 minutes fails the test there, so a forgotten run never
+    goes on to "Save to original" unwatched; the clean-up runs on every path. `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=<n>`
+    passes the stops before n at once, for a rerun after the person answered them.
