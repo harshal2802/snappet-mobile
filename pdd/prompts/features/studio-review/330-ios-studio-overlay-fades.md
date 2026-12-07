@@ -69,3 +69,12 @@ Make a fade one tap, make keyframes visible, and keep manual keyframes for advan
 Add a text, tap Fade in and Fade out, play: it fades in and out in the preview and in the saved
 video. The wedges and a keyframe diamond show on the bar; the notice and haptic appear; the
 transport diamond with nothing selected explains itself.
+
+## Review of #518 (2026-12-07)
+
+- The timeline's fade wedges and keyframe marks use the window the overlay is drawn in (cut to the
+  timeline's end, a climb tag's clip slot), not the stored one.
+- The fade notice says the fitted length (0.3 s on a short overlay with both fades).
+- A keyframe with the playhead outside the overlay's time is refused with the reason (no edit, no
+  haptic); unit-tested (`testAKeyframeOutsideTheOverlaysTimeIsRefusedWithTheReason`).
+- The UI test taps the diamond with nothing selected and checks it made no edit.

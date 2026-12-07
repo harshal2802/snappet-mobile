@@ -1980,6 +1980,16 @@ final class StudioEditorViewModel {
         }
         guard canEdit else { return }
         let time = currentTime, value = ov.opacity
+        // A keyframe outside the overlay's time changes nothing you see happen at that moment (the
+        // overlay is not drawn there), which read as "the diamond does nothing" (prompt 330
+        // review): refused, with the reason. The window is the drawn one (a climb tag's clip slot,
+        // cut to the end of the timeline).
+        guard let window = drawnWindow(for: ov),
+              time >= window.start - Self.keyframeWindowSlack,
+              time <= window.end + Self.keyframeWindowSlack else {
+            showNotice("Move the playhead inside the \(Self.noticeName(ov.kind))'s time to add a keyframe")
+            return
+        }
         let t: (StudioProjectSnapshot) -> StudioProjectSnapshot = {
             StudioProjectEditor.addOverlayOpacityKeyframe($0, id: ov.id, timeSec: time, value: value)
         }
@@ -2010,9 +2020,37 @@ final class StudioEditorViewModel {
     func toggleSelectedOverlayFade(_ edge: StudioOverlayFade.Edge) {
         guard let ov = selectedOverlay, StudioOverlayFade.supports(ov.kind), canEdit else { return }
         editOverlaysOnly { StudioProjectEditor.toggleOverlayFade($0, id: ov.id, edge: edge) }
-        let on = selectedOverlayFade(edge)
-        showNotice(on ? "\(edge.title): \(Self.noticeSeconds(StudioOverlayFade.defaultSec))" : "\(edge.title) off",
-                   haptic: true)
+        guard let now = selectedOverlay, StudioOverlayFade.isOn(now, edge) else {
+            showNotice("\(edge.title) off", haptic: true)
+            return
+        }
+        // The length as drawn: a short overlay's fades are fitted to its window.
+        let window = drawnWindow(for: now)
+        let fitted = StudioOverlayFade.lengths(fadeIn: now.fadeInSec, fadeOut: now.fadeOutSec,
+                                               windowSec: window.map { $0.end - $0.start } ?? 0)
+        let length = window == nil ? StudioOverlayFade.defaultSec
+            : (edge == .fadeIn ? fitted.fadeIn : fitted.fadeOut)
+        showNotice("\(edge.title): \(Self.noticeSeconds(length))", haptic: true)
+    }
+
+    /// The window an overlay is drawn over: a climb tag's clip slot, cut to the end of the
+    /// timeline (`renderedOverlays`). `nil` when it is not drawn at all (past the end, or a climb
+    /// tag with no text). The timeline bar's fade wedges and keyframe marks use it too.
+    func drawnWindow(for overlay: OverlayItem) -> (start: Double, end: Double)? {
+        renderedOverlays([overlay]).first.map { ($0.startSec, $0.endSec) }
+    }
+
+    /// A keyframe within a frame of the window's edges still counts (the playhead parks on whole
+    /// frames, and at a window's end the overlay is already gone).
+    static let keyframeWindowSlack = 1.0 / 30
+
+    static func noticeName(_ kind: OverlayItem.Kind) -> String {
+        switch kind {
+        case .text: return "text"
+        case .sticker: return "sticker"
+        case .climbName: return "tag"
+        case .video: return "picture-in-picture"
+        }
     }
 
     // MARK: Notices (prompt 330)

@@ -235,6 +235,44 @@ final class StudioOverlayFadeTests: XCTestCase {
         XCTAssertTrue(vm.selectedOverlayFade(.fadeIn))
     }
 
+    /// Review of #518: a keyframe with the playhead outside the overlay's time is refused with the
+    /// reason (no edit, no undo step, no haptic); at the window's start it is added.
+    @MainActor
+    func testAKeyframeOutsideTheOverlaysTimeIsRefusedWithTheReason() throws {
+        let (vm, _, container) = try makeViewModel()
+        defer { withExtendedLifetime(container) {} }
+        vm.addText("Hello")
+        let id = try XCTUnwrap(vm.selectedOverlay?.id)
+        vm.setOverlayTimeRange(id, start: 1, end: 3)   // the playhead stays at 0
+        XCTAssertEqual(vm.currentTime, 0)
+        let before = vm.snapshot
+        let steps = vm.canUndo
+        vm.addOverlayKeyframeAtPlayhead()
+        XCTAssertEqual(vm.snapshot, before, "nothing is added")
+        XCTAssertEqual(vm.canUndo, steps)
+        XCTAssertEqual(vm.notice?.text, "Move the playhead inside the text's time to add a keyframe")
+        XCTAssertEqual(vm.notice?.haptic, false, "no success haptic for a refusal")
+
+        vm.setOverlayTimeRange(id, start: 0, end: 3)
+        vm.addOverlayKeyframeAtPlayhead()
+        XCTAssertEqual(vm.selectedOverlay?.opacityKeyframes.count, 1, "inside its time it is added")
+        XCTAssertEqual(vm.notice?.haptic, true)
+    }
+
+    /// Review of #518: the notice says the fade length that is drawn, fitted to a short window.
+    @MainActor
+    func testTheFadeNoticeSaysTheLengthThatIsDrawn() throws {
+        let (vm, _, container) = try makeViewModel()
+        defer { withExtendedLifetime(container) {} }
+        vm.addText("Hello")
+        let id = try XCTUnwrap(vm.selectedOverlay?.id)
+        vm.setOverlayTimeRange(id, start: 0, end: 0.6)
+        vm.toggleSelectedOverlayFade(.fadeIn)
+        XCTAssertEqual(vm.notice?.text, "Fade in: 0.5 s", "alone it fits")
+        vm.toggleSelectedOverlayFade(.fadeOut)
+        XCTAssertEqual(vm.notice?.text, "Fade out: 0.3 s", "both on 0.6 s meet in the middle")
+    }
+
     @MainActor
     func testTheDiamondWithNothingSelectedSaysWhyAndChangesNothing() throws {
         let (vm, _, container) = try makeViewModel()

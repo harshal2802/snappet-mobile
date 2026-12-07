@@ -67,12 +67,17 @@ final class StudioOverlayFadeUITests: XCTestCase {
         XCTAssertEqual(overlay["fadeInSec"] as? Double, 0.5, "the keyframe's undo leaves the fades")
         XCTAssertEqual(overlay["fadeOutSec"] as? Double, 0.5)
 
-        // With nothing selected the transport's diamond is still there, and changes nothing.
+        // With nothing selected the transport's diamond reads as unavailable; a tap selects nothing
+        // and adds nothing (the undone keyframe stays redoable: an edit would clear the redo).
         app.buttons["Done"].tap()
         XCTAssertTrue(waitFor("studioDebug.selectedOverlay", label: "none"))
         let diamond = app.buttons["studioKeyframe"]
         XCTAssertTrue(diamond.exists)
         XCTAssertEqual(diamond.value as? String, "Unavailable")
+        XCTAssertTrue(app.buttons["studioRedo"].isEnabled, "the undone keyframe can be redone")
+        diamond.tap()
+        XCTAssertEqual(any("studioDebug.selectedOverlay").label, "none", "the tap selects nothing")
+        XCTAssertTrue(app.buttons["studioRedo"].isEnabled, "and makes no edit (an edit would clear the redo)")
         closeStudio()
     }
 

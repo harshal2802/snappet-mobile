@@ -115,6 +115,7 @@ struct StudioTimelineView: View {
                 OverlayBar(overlay: ov, pps: pps, height: overlayLaneHeight,
                            selected: ov.id == vm.selectedOverlayID,
                            total: timedByClip ? nil : vm.totalDuration,
+                           drawn: vm.drawnWindow(for: ov),
                            onSelect: { vm.selectOverlay(ov.id) },
                            onCommit: { start, end in vm.setOverlayTimeRange(ov.id, start: start, end: end) })
                     .offset(x: CGFloat(ov.startSec) * pps, y: rulerHeight + trackHeight + 12)
@@ -310,6 +311,8 @@ private struct OverlayBar: View {
     let height: CGFloat
     let selected: Bool
     let total: Double?
+    /// The window the overlay is drawn in (`StudioEditorViewModel.drawnWindow`); `nil` = not drawn.
+    let drawn: (start: Double, end: Double)?
     let onSelect: () -> Void
     let onCommit: (_ start: Double, _ end: Double) -> Void
 
@@ -358,38 +361,48 @@ private struct OverlayBar: View {
 
     /// The Fade in / Fade out (prompt 330) as dark wedges over the bar's ends: the part above the
     /// ramp is the part not yet (or no longer) shown. Fitted to the window as the render fits them.
+    ///
+    /// Placed over the window the overlay is DRAWN in (`drawn`: cut to the end of the timeline, a
+    /// climb tag's clip slot), in the bar's own coordinates (its origin is the stored start), so
+    /// the fade out's wedge ends where the video's fade ends.
     private func fadeRamps(width: CGFloat) -> some View {
+        let window = drawn ?? (overlay.startSec, overlay.startSec)
         let fades = StudioOverlayFade.lengths(fadeIn: overlay.fadeInSec, fadeOut: overlay.fadeOutSec,
-                                              windowSec: length)
+                                              windowSec: window.end - window.start)
+        let x0 = CGFloat(window.start - overlay.startSec) * pps
+        let x1 = CGFloat(window.end - overlay.startSec) * pps
         let fadeIn = CGFloat(fades.fadeIn) * pps, fadeOut = CGFloat(fades.fadeOut) * pps
         return Path { p in
             if fadeIn > 0 {
-                p.move(to: .zero)
-                p.addLine(to: CGPoint(x: min(fadeIn, width), y: 0))
-                p.addLine(to: CGPoint(x: 0, y: height))
+                p.move(to: CGPoint(x: x0, y: 0))
+                p.addLine(to: CGPoint(x: x0 + fadeIn, y: 0))
+                p.addLine(to: CGPoint(x: x0, y: height))
                 p.closeSubpath()
             }
             if fadeOut > 0 {
-                p.move(to: CGPoint(x: width, y: 0))
-                p.addLine(to: CGPoint(x: max(0, width - fadeOut), y: 0))
-                p.addLine(to: CGPoint(x: width, y: height))
+                p.move(to: CGPoint(x: x1, y: 0))
+                p.addLine(to: CGPoint(x: x1 - fadeOut, y: 0))
+                p.addLine(to: CGPoint(x: x1, y: height))
                 p.closeSubpath()
             }
         }
         .fill(Color.black.opacity(0.45))
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .frame(width: width, height: height, alignment: .topLeading)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
     /// The selected overlay's opacity keyframes as diamonds at their times (prompt 330), so the
-    /// diamond button's effect is visible where it landed.
+    /// diamond button's effect is visible where it landed. Keyframes are absolute output times: a
+    /// mark is at its time on the timeline, shown when it is inside the window the overlay is
+    /// drawn in (`drawn`, a climb tag's clip slot included), whatever the stored window.
     private func keyframeMarks(width: CGFloat) -> some View {
-        ZStack(alignment: .topLeading) {
+        let window = drawn
+        return ZStack(alignment: .topLeading) {
             ForEach(overlay.opacityKeyframes) { key in
                 let x = CGFloat(key.timeSec - overlay.startSec) * pps
-                if x >= -4, x <= width + 4 {
+                let slack = StudioEditorViewModel.keyframeWindowSlack
+                if let window, key.timeSec >= window.start - slack, key.timeSec <= window.end + slack {
                     Image(systemName: "diamond.fill")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(.white)

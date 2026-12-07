@@ -14440,3 +14440,16 @@ opacity, "1 kf" as the only trace, six steps for a fade).
 - **Each tap is one undo step** (`editOverlaysOnly` commits once; no gesture transaction).
 - **UI tests read `studioDebug.selectedOverlay`** (the selected overlay's fades, keyframes and the
   compositor's opacity at the playhead) on the heart-rate timing seed, the existing debug read-out.
+
+## 2026-12-07 — Prompt 330 review: a keyframe outside the overlay's time is refused; the timeline reads the drawn window
+
+- **Refuse, not clamp.** With the playhead outside the selected overlay's drawn window (a climb tag's clip
+  slot, cut to the end of the timeline; one frame of slack at each edge) the diamond adds nothing and says
+  "Move the playhead inside the text's time to add a keyframe" (no haptic, no undo step). Clamping to the
+  window's edge would store a keyframe at a time the user did not pick and still look like nothing happened
+  where they were looking.
+- **The fade notice says the length that is drawn** (both fades on a 0.6 s text: "Fade out: 0.3 s").
+- **The timeline bar draws the fades and keyframe marks over the drawn window**
+  (`StudioEditorViewModel.drawnWindow`, the render's `renderedOverlays`), in the bar's own coordinates: the
+  fade out's wedge ends where the video's fade ends when the timeline cuts the window, and a climb tag's marks
+  and wedges sit on its clip's slot. The bar itself still shows the stored window (unchanged, prompt 297).
