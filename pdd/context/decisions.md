@@ -14400,3 +14400,23 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
     consumed when seen), and a stop with no answer in 20 minutes fails the test there, so a forgotten run never
     goes on to "Save to original" unwatched; the clean-up runs on every path. `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=<n>`
     passes the stops before n at once, for a rerun after the person answered them.
+
+## 2026-12-07 — The Studio's heart-rate tile starts as the Clips feed draws it (prompt 331)
+
+- **User's rule: the feed's look by default, overwritable by Studio edits.** Switching the Studio's tile on for
+  a project with no tile starts from the user's Clips feed default (`ClipOverlayStyle.studioStartTile`: the
+  ✎ sheet's design, stats, chart, zone colouring, transparency; HRR off with no resting HR, as the feed draws
+  it), placed where a post draws that design on the project's aspect (`studioFrame`). From then on the tile is
+  the project's: changing the feed default never rewrites it, and it wins in the feed, fullscreen and share.
+- **No defaults row → the built-in Broadcast scorebug, not the old hero card.** With no row the feed shows
+  Broadcast, so starting the Studio from hero would keep the mismatch the user reported for everyone who never
+  opened the ✎ sheet. Hero is now only what the UI-test seeds save as the feed default.
+- **The floor comes before the placement.** A design smaller than the Studio tile's legibility floor
+  (`HRTile.minWidth` / `minHeight`; the HUD pill on 9:16) is enlarged first and then placed, so it still hugs
+  its edge and side instead of hanging over the inset. Everywhere else the frame equals `placed`.
+- **The default is read through the editor's own `ModelContext`** (`ClipOverlayDefaults.style(in:)` at the
+  moment of the toggle), the dependency the editor already has; tests insert a row in their in-memory store.
+- **Precedence checked:** feed posts, the fullscreen viewer and "Share with heart rate" take the session's
+  Studio tile first; baked clips and reels get no live tile (in the pixels). **Highlight reels do not**: they
+  always use the feed default (`ReelViewModel.styleTile` passes `sessionTile: nil`). Not changed in this
+  prompt; open for the lead.

@@ -57,7 +57,12 @@ struct ClipHRStudioHarness {
         vm.sourceDurationLoader = { _ in durationSec }
         await vm.onAppear()
         vm.loadOverlayContext(profile: UserHRProfile.empty)
-        vm.toggleHROverlay()
+        // The tile the Studio switched on before prompt 331 (the hero card at its default frame): the
+        // characterization values hash the resolved tile, and the heart rate, not the design, is
+        // what they freeze. The switch itself now starts from the feed default (prompt 331).
+        var cfg = HROverlayConfig.default
+        cfg.tile = HRTile.make(template: .hero)
+        vm.updateHROverlay(cfg)
         return ClipHRStudioHarness(vm: vm, clipID: clip.id, media: media, container: container)
     }
 

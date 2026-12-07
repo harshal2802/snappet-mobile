@@ -1488,11 +1488,14 @@ final class StudioEditorViewModel {
 
     func toggleHROverlay() {
         if hrOverlay == nil {
-            // Enabling the overlay spawns the unified stat tile (the redesign, issue #163), defaulting to
-            // the premium **Glass Hero Card with the sparkline ON** — the most legible + general-purpose
-            // design, safest over any footage.
+            // Enabling the overlay spawns the unified stat tile (the redesign, issue #163) as the Clips
+            // feed draws it (prompt 331): the user's feed default (the ✎ sheet's `ClipOverlayDefaults`
+            // row, read from this editor's own model context; the built-in Broadcast scorebug when there
+            // is no row, as the feed shows), placed where a post places it on this canvas. Later edits
+            // here are the session's tile and win over the default in the feed, share and fullscreen.
             var cfg = HROverlayConfig.default
-            cfg.tile = HRTile.make(template: .hero)
+            cfg.tile = ClipOverlayDefaults.style(in: context)
+                .studioStartTile(canvasAspect: previewRatio, restHR: hrRestHR)
             editOverlaysOnly { var s = $0; s.hrOverlay = cfg; return s }
         } else {
             editOverlaysOnly { var s = $0; s.hrOverlay = nil; return s }

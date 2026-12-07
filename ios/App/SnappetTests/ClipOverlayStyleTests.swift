@@ -108,6 +108,90 @@ final class ClipOverlayStyleTests: XCTestCase {
         XCTAssertEqual(s.titleOrigin(blockSize: block, canvas: canvas, tileHeight: 240).y, inset + 240 + inset * 0.8, accuracy: 0.5)
     }
 
+    // MARK: Studio start (prompt 331)
+
+    /// The Studio tile starts where a post draws the design: on a canvas of the same aspect, the
+    /// normalized frame is `placed`'s for every design, edge and aspect the floor and the 0.6 height
+    /// cap do not touch. (`placed` caps the height after positioning, so a capped tile there leaves
+    /// its edge; the Studio's is capped first and still hugs it: `testAFlooredDesignStillHugsItsEdge`.)
+    func testStudioFrameIsWhereThePostDrawsItForEveryDesign() {
+        for aspect in [CGFloat(9.0 / 16.0), 1, 16.0 / 9.0] {
+            let canvas = CGSize(width: 1080, height: 1080 / aspect)
+            for template in HRTileTemplate.allCases {
+                for edge in ClipOverlayStyle.Edge.allCases {
+                    let f = ClipOverlayStyle.studioFrame(template, edge: edge, canvasAspect: aspect)
+                    let probe = ResolvedHRTile(templateRaw: template.rawValue, centerX: 0, centerY: 0,
+                                               width: 0, height: 0, showChart: false, zoneColored: true, metrics: [])
+                    let p = ClipOverlayStyle.placed(probe, edge: edge, canvas: canvas)
+                    let name = "\(template) \(edge) at \(aspect)"
+                    let raw = ClipOverlayStyle.posterSize(template, width: canvas.width)
+                    guard p.width >= HRTile.minWidth, p.height >= HRTile.minHeight,
+                          raw.height / canvas.height <= 0.6 else { continue }
+                    XCTAssertEqual(f.size.width, p.width, accuracy: 1e-9, name)
+                    XCTAssertEqual(f.size.height, p.height, accuracy: 1e-9, name)
+                    XCTAssertEqual(f.center.x, p.centerX, accuracy: 1e-9, name)
+                    XCTAssertEqual(f.center.y, p.centerY, accuracy: 1e-9, name)
+                }
+            }
+        }
+    }
+
+    /// The built-in Broadcast band on a 9:16 canvas: the card's width less the insets, 4.2:1, at the bottom.
+    func testStudioFrameOfTheBuiltInBandOnAPortraitCanvas() {
+        let f = ClipOverlayStyle.studioFrame(.scorebug, edge: .bottom, canvasAspect: 9.0 / 16.0)
+        let height = 402.0 * 16 / 9
+        XCTAssertEqual(f.size.width, 378.0 / 402, accuracy: 1e-9)
+        XCTAssertEqual(f.size.height, (378.0 / 4.2) / height, accuracy: 1e-9)
+        XCTAssertEqual(f.center.x, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(f.center.y, 1 - 12 / height - f.size.height / 2, accuracy: 1e-9)
+    }
+
+    /// A design smaller than the Studio's legibility floor is floored first, then placed, so it still
+    /// hugs its edge and its side (HUD pill: trailing; 44 pt high is under the 0.09 floor on 9:16).
+    func testAFlooredDesignStillHugsItsEdge() {
+        let f = ClipOverlayStyle.studioFrame(.hudPill, edge: .bottom, canvasAspect: 9.0 / 16.0)
+        let height = 402.0 * 16 / 9
+        XCTAssertEqual(f.size.height, HRTile.minHeight, accuracy: 1e-9)
+        XCTAssertEqual(f.size.width, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(f.center.x + f.size.width / 2, 1 - 12.0 / 402, accuracy: 1e-9, "trailing inset")
+        XCTAssertEqual(f.center.y + f.size.height / 2, 1 - 12 / height, accuracy: 1e-9, "bottom inset")
+        let top = ClipOverlayStyle.studioFrame(.hero, edge: .top, canvasAspect: 9.0 / 16.0)
+        XCTAssertEqual(top.center.x - top.size.width / 2, 12.0 / 402, accuracy: 1e-9, "leading inset")
+        XCTAssertEqual(top.center.y - top.size.height / 2, 12 / height, accuracy: 1e-9, "top inset")
+        // On 16:9 the list card is taller than the 0.6 cap: capped first, it still hugs the bottom.
+        let wide = ClipOverlayStyle.studioFrame(.list, edge: .bottom, canvasAspect: 16.0 / 9)
+        XCTAssertEqual(wide.size.height, 0.6, accuracy: 1e-9)
+        XCTAssertEqual(wide.center.y + wide.size.height / 2, 1 - 12 / (402.0 * 9 / 16), accuracy: 1e-9)
+        // A canvas with no aspect is treated as 9:16, not divided by zero.
+        let none = ClipOverlayStyle.studioFrame(.hero, edge: .top, canvasAspect: 0)
+        XCTAssertEqual(none.center.y, top.center.y, accuracy: 1e-9)
+    }
+
+    /// The start tile carries the default's design, stats, chart, zone colouring and transparency, HRR
+    /// off with no resting HR as the feed draws it, a new id, and the post's place.
+    func testStudioStartTileIsTheFeedsTileAtThePostsPlace() {
+        var s = ClipOverlayStyle.builtIn.switching(to: .chartBanner)
+        s.hrTile.opacity = 0.55
+        s.hrTile.zoneColored = false
+        s.hrTile.showChart = true
+        s.hrTile.entries = s.hrTile.entries.map { var e = $0; if e.metric == .calories { e.on = false }; return e }
+        s.hrEdge = .top
+        let t = s.studioStartTile(canvasAspect: 1, restHR: nil)
+        XCTAssertEqual(t.template, .chartBanner)
+        XCTAssertEqual(t.opacity, 0.55, accuracy: 1e-9)
+        XCTAssertFalse(t.zoneColored)
+        XCTAssertTrue(t.showChart)
+        XCTAssertEqual(isOn(t, .calories), false)
+        XCTAssertEqual(isOn(t, .hrr), false, "no resting HR: HRR off, as the feed draws it")
+        XCTAssertEqual(isOn(s.studioStartTile(canvasAspect: 1, restHR: 55), .hrr), true)
+        XCTAssertNotEqual(t.id, s.hrTile.id)
+        let f = ClipOverlayStyle.studioFrame(.chartBanner, edge: .top, canvasAspect: 1)
+        XCTAssertEqual(t.centerX, f.center.x, accuracy: 1e-9)
+        XCTAssertEqual(t.centerY, f.center.y, accuracy: 1e-9)
+        XCTAssertEqual(t.width, f.size.width, accuracy: 1e-9)
+        XCTAssertEqual(t.height, f.size.height, accuracy: 1e-9)
+    }
+
     // MARK: codable
 
     /// An older blob missing fields decodes with defaults; a part added later is appended OFF.

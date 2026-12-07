@@ -203,6 +203,8 @@ enum StudioDevicePhotosSeed {
                                         offsetSec: clip.offsetSec, durationSec: clip.seconds,
                                         addedManually: false))
         }
+        // The feed default the simulator seed saves (prompt 331): the Studio's tile starts as a hero card.
+        StudioHRTimingSeed.insertFeedOverlayStyle(into: context)
         try? context.save()
     }
 
