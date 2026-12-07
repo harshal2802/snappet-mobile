@@ -188,6 +188,27 @@ enum StudioProjectEditor {
         return s
     }
 
+    /// Remove every opacity keyframe of an overlay (its fixed opacity and its fades stay).
+    static func clearOverlayOpacityKeyframes(_ s: StudioProjectSnapshot, id: UUID) -> StudioProjectSnapshot {
+        var s = s
+        guard let i = s.overlays.firstIndex(where: { $0.id == id }) else { return s }
+        s.overlays[i].opacityKeyframes = []
+        return s
+    }
+
+    /// The one-tap **Fade in** / **Fade out** (prompt 330): turn that edge's fade off when it is on,
+    /// else on at `seconds`. Opacity keyframes are not touched (the fade multiplies them). A
+    /// picture-in-picture, or an unknown id, is left as it is.
+    static func toggleOverlayFade(_ s: StudioProjectSnapshot, id: UUID, edge: StudioOverlayFade.Edge,
+                                  seconds: Double = StudioOverlayFade.defaultSec) -> StudioProjectSnapshot {
+        var s = s
+        guard let i = s.overlays.firstIndex(where: { $0.id == id }),
+              StudioOverlayFade.supports(s.overlays[i].kind) else { return s }
+        let on = StudioOverlayFade.isOn(s.overlays[i], edge)
+        s.overlays[i] = StudioOverlayFade.setting(s.overlays[i], edge, seconds: on ? nil : seconds)
+        return s
+    }
+
     /// Split a video clip at an **output** offset into two adjacent clips (the `ClipEditGeometry.split`
     /// idea, on the timeline). The offset is converted to source seconds via the clip's speed; a
     /// degenerate split (≤0 or ≥ the trimmed span) is a no-op. Photos aren't split.

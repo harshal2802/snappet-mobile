@@ -331,11 +331,13 @@ private struct OverlayBar: View {
             RoundedRectangle(cornerRadius: 5)
                 .fill(barColor.opacity(selected ? 0.9 : 0.6))
                 .frame(width: width * played)
+            fadeRamps(width: width)
             HStack(spacing: 3) {
                 Image(systemName: icon).font(.caption)
                 Text(label).font(.caption.weight(.medium)).lineLimit(1)
             }
             .foregroundStyle(.white).padding(.horizontal, 6)
+            if selected { keyframeMarks(width: width) }
         }
         .frame(width: width, height: height)
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(.white, lineWidth: selected ? 1.5 : 0))
@@ -352,6 +354,55 @@ private struct OverlayBar: View {
         .overlay(alignment: .leading) { if selected { edge(.leading, width: width) } }
         .overlay(alignment: .trailing) { if selected { edge(.trailing, width: width) } }
         .accessibilityIdentifier("timelineOverlayBar")
+    }
+
+    /// The Fade in / Fade out (prompt 330) as dark wedges over the bar's ends: the part above the
+    /// ramp is the part not yet (or no longer) shown. Fitted to the window as the render fits them.
+    private func fadeRamps(width: CGFloat) -> some View {
+        let fades = StudioOverlayFade.lengths(fadeIn: overlay.fadeInSec, fadeOut: overlay.fadeOutSec,
+                                              windowSec: length)
+        let fadeIn = CGFloat(fades.fadeIn) * pps, fadeOut = CGFloat(fades.fadeOut) * pps
+        return Path { p in
+            if fadeIn > 0 {
+                p.move(to: .zero)
+                p.addLine(to: CGPoint(x: min(fadeIn, width), y: 0))
+                p.addLine(to: CGPoint(x: 0, y: height))
+                p.closeSubpath()
+            }
+            if fadeOut > 0 {
+                p.move(to: CGPoint(x: width, y: 0))
+                p.addLine(to: CGPoint(x: max(0, width - fadeOut), y: 0))
+                p.addLine(to: CGPoint(x: width, y: height))
+                p.closeSubpath()
+            }
+        }
+        .fill(Color.black.opacity(0.45))
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// The selected overlay's opacity keyframes as diamonds at their times (prompt 330), so the
+    /// diamond button's effect is visible where it landed.
+    private func keyframeMarks(width: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(overlay.opacityKeyframes) { key in
+                let x = CGFloat(key.timeSec - overlay.startSec) * pps
+                if x >= -4, x <= width + 4 {
+                    Image(systemName: "diamond.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.6), radius: 1)
+                        .position(x: x, y: height - 5)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .animation(.spring(duration: 0.25), value: overlay.opacityKeyframes)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func edge(_ side: HorizontalEdge, width: CGFloat) -> some View {
