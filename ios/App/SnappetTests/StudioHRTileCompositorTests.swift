@@ -56,11 +56,6 @@ final class StudioHRTileCompositorTests: StudioFixtureTestCase {
 
     // MARK: Acceptance 3: the same base brightness with and without a tile
 
-    /// An export with a heart-rate tile has the same video under it as one without: away from the
-    /// tile the pixels are the same. (The Core Animation tool's export drew the base 4–11 levels
-    /// darker on the phone, prompt 319's fourth pass.) On the preview path (no encoder) they are
-    /// equal; through the export's encoder they may differ by a level where a block is coded
-    /// differently, never by a shift of the whole picture.
     /// The 99th percentile of the base's difference through the export's encoder. The phone's encoder codes the
     /// blocks next to the tile a little differently: 3 at frame 3 on an iPhone 13 Pro Max (prompt 319's fifth pass;
     /// mean 0.064, brightness 119.55 / 119.54, preview identical), 2 on the simulator.
@@ -72,6 +67,11 @@ final class StudioHRTileCompositorTests: StudioFixtureTestCase {
         #endif
     }
 
+    /// An export with a heart-rate tile has the same video under it as one without: away from the
+    /// tile the pixels are the same. (The Core Animation tool's export drew the base 4–11 levels
+    /// darker on the phone, prompt 319's fourth pass.) On the preview path (no encoder) they are
+    /// equal; through the export's encoder they may differ by a level where a block is coded
+    /// differently, never by a shift of the whole picture.
     func testTheBaseIsTheSameWithAndWithoutTheTile() async throws {
         let fixture = try fixture()
         let with = try scene(ref: "ref-hr-tile")

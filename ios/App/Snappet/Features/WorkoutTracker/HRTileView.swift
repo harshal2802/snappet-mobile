@@ -462,7 +462,7 @@ struct HRTileEditorView: View {
     /// A gesture was reported started and not yet ended.
     @State private var gestureReported = false
 
-    private struct CornerDrag: Equatable { var corner: HRTileCorner; var translation: CGSize }
+    private struct CornerDrag: Equatable { var corner: StudioCornerResize.Corner; var translation: CGSize }
 
     var body: some View {
         GeometryReader { geo in
@@ -475,12 +475,14 @@ struct HRTileEditorView: View {
             ZStack {
                 tileFace
                     .frame(width: outline.size.width, height: outline.size.height)
+                    // The tile's touch area is its face. Not the whole ZStack: that shape would cut
+                    // the corner handles' touch targets off at the tile's edge (prompt 329).
+                    .contentShape(Rectangle())
                     .overlay(RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(SnappetColor.workout, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
                     .offset(x: outline.center.x - committedCenter.x, y: outline.center.y - committedCenter.y)
                 cornerHandles(committedSize: committedSize, rect: rect)
             }
-            .contentShape(Rectangle())
             .position(x: committedCenter.x + dragTranslation.width,
                       y: committedCenter.y + dragTranslation.height)
             .gesture(moveGesture(committedCenter: committedCenter, rect: rect))
@@ -537,18 +539,22 @@ struct HRTileEditorView: View {
 
     private func cornerHandles(committedSize s: CGSize, rect: CGRect) -> some View {
         ZStack {
-            ForEach(HRTileCorner.allCases, id: \.self) { corner in
-                Circle().fill(SnappetColor.workout).frame(width: 14, height: 14)
-                    .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                    // A corner handle is its own element ("Resize, top-right corner"), with the handle's own
-                    // 14-point frame (set before `position`, which fills the tile): VoiceOver can find it, and the
-                    // device UI test drags from inside it (prompt 319's fifth pass: a drag aimed at the tile's raw
-                    // corner was not taken on the phone).
-                    .accessibilityElement()
-                    .accessibilityLabel("Resize, \(corner.name) corner")
-                    .accessibilityIdentifier("studioHRTileCorner")
-                    .position(x: (s.width / 2) * corner.x + s.width / 2,
-                              y: (s.height / 2) * corner.y + s.height / 2)
+            ForEach(StudioCornerResize.Corner.allCases, id: \.self) { corner in
+                // The shared handle (prompt 329): a 14-point dot on the corner in a 44-point touch
+                // target that reaches out past the tile, its own adjustable accessibility element
+                // ("Resize, top-right corner", swipe up / down to grow / shrink). Its modifiers sit
+                // before `position`, which fills the tile, so the element's frame is the target.
+                StudioCornerHandle(corner: corner,
+                                   accessibilityLabel: "Resize, \(corner.name) corner",
+                                   accessibilityIdentifier: "studioHRTileCorner",
+                                   onAdjust: { grow in
+                                       onFrame(tile.center, StudioCornerResize.steppedTileSize(
+                                           tile.size, grow: grow,
+                                           minimum: CGSize(width: HRTile.minWidth, height: HRTile.minHeight)))
+                                   })
+                    .position(StudioCornerResize.touchCenter(
+                        cornerAt: CGPoint(x: (s.width / 2) * corner.x + s.width / 2,
+                                          y: (s.height / 2) * corner.y + s.height / 2), corner))
                     .offset(cornerDrag?.corner == corner ? cornerDrag!.translation : .zero)
                     .highPriorityGesture(
                         DragGesture(minimumDistance: 1)
@@ -567,7 +573,7 @@ struct HRTileEditorView: View {
 
     /// Resize from a corner with the opposite corner fixed (free aspect), clamped to the tile's min
     /// sizes. Returns normalized centre+size (commit) and points (live outline).
-    private func resized(corner: HRTileCorner, translation: CGSize, in rect: CGRect)
+    private func resized(corner: StudioCornerResize.Corner, translation: CGSize, in rect: CGRect)
         -> (centerNorm: CGPoint, sizeNorm: CGSize, pts: (center: CGPoint, size: CGSize)) {
         let baseCenter = ClipEditGeometry.previewPoint(normalized: tile.center, in: rect)
         let halfW = rect.width * tile.width / 2, halfH = rect.height * tile.height / 2
@@ -583,20 +589,5 @@ struct HRTileEditorView: View {
         let signY: CGFloat = dragged.y >= fixed.y ? 1 : -1
         let centerPts = CGPoint(x: fixed.x + signX * sizePts.width / 2, y: fixed.y + signY * sizePts.height / 2)
         return (ClipEditGeometry.normalizedPoint(fromPreview: centerPts, in: rect), sizeNorm, (centerPts, sizePts))
-    }
-}
-
-/// The four corners of the tile frame, relative to its centre (x: −1 leading/+1 trailing, y: −1 top/+1 bottom).
-private enum HRTileCorner: CaseIterable {
-    case topLeading, topTrailing, bottomLeading, bottomTrailing
-    var x: CGFloat { (self == .topTrailing || self == .bottomTrailing) ? 1 : -1 }
-    var y: CGFloat { (self == .bottomLeading || self == .bottomTrailing) ? 1 : -1 }
-    var name: String {
-        switch self {
-        case .topLeading: "top-left"
-        case .topTrailing: "top-right"
-        case .bottomLeading: "bottom-left"
-        case .bottomTrailing: "bottom-right"
-        }
     }
 }

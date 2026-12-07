@@ -14350,14 +14350,15 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
 
 ## 2026-12-03 — The fifth phone pass (prompt 311) and its follow-ups (prompt 319e)
 
-- **A settings restore writes through to the file** (`TestLaunchPrefs.Domain.flush`: `UserDefaults.synchronize`
-  and `CFPreferencesAppSynchronize` after each domain is put back). On MrRobot the unit host's restore had
-  worked, but the settings file still showed 8 cleared keys 2 s after the run. The values were in cfprefsd: the
-  next test launch's snapshot held them. A check that reads the file could not tell that apart from data loss.
-  The restore-only launch and the unit host both end right after restoring, so the write-through is in the
-  restore itself. The device runs' settings checks also poll the file for up to 60 s, before and after every
-  test class. A test launch must never start while the settings are cleared, because its snapshot would then
-  save the cleared state.
+- **A settings restore asks for a write-through to the file** (`TestLaunchPrefs.Domain.flush`:
+  `UserDefaults.synchronize` and `CFPreferencesAppSynchronize` after each domain is put back). On MrRobot the
+  unit host's restore had worked, but the settings file still showed 8 cleared keys 2 s after the run. The
+  values were in cfprefsd: the next test launch's snapshot held them. A check that reads the file could not tell
+  that apart from data loss. The restore-only launch and the unit host both end right after restoring, so the
+  flush is in the restore itself. **Corrected 2026-12-07 (prompt 329, below):** the flush does not make the
+  file current at once; on the phone cfprefsd wrote it about 10 s later. The lead's device-run scripts (not
+  this repo) poll the file for up to 60 s, before and after every test class. A test launch must never start
+  while the settings are cleared, because its snapshot would then save the cleared state.
 - **`hr-tile` and `hr-tile-transition` are gated on a phone with the existing device limits.** They had 0 of 8
   frames over them in two render-check runs. The worst values measured:
   - `hr-tile`: export brightness 31, colour 11, at an edge 7.7, region brightness 1.5; preview brightness 33,
@@ -14400,3 +14401,34 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
     consumed when seen), and a stop with no answer in 20 minutes fails the test there, so a forgotten run never
     goes on to "Save to original" unwatched; the clean-up runs on every path. `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=<n>`
     passes the stops before n at once, for a rerun after the person answered them.
+
+## 2026-12-07 — Text, stickers and climb tags resize from their corners; one handle for them and the tile (prompt 329)
+
+- **The corner handle is shared** (`StudioCornerHandle`, geometry in the pure `StudioCornerResize`): the heart-rate
+  tile and a selected text / sticker / climb tag show the same four handles. Each is a 14-point dot on the corner
+  in a **44-point touch target whose centre is 14 points out from the corner on each axis**: it reaches 36 points
+  out and 8 in. Out, because a small text (the chip's minimum is 24 points) has no room inside for four 44-point
+  targets; the middle of a 24-point box stays free for moving it.
+- **The touch targets are not inside the box's content shape.** A `.contentShape` on a container bounds the hit
+  test of everything in it, so the tile's handles were cut off at its edge (319e: a drag from the handle's
+  centre was not taken). The tile's shape moved from its ZStack to its face; the overlay handles are siblings of
+  the chip. The selected overlay is drawn above the others (`zIndex`) so a later overlay does not cover its
+  handles.
+- **An overlay's corner drag is a uniform scale about its centre**, measured along the centre-to-corner line
+  (sideways does nothing), not the tile's free-aspect, opposite-corner-fixed resize: a text's `scale` is one
+  number, as for pinch and the Size slider. The range is the slider's 0.5…3, widened to the scale the drag
+  starts from, so an overlay a pinch took to 4 does not jump to 3 on the first touch.
+- **Live like a pinch, one undo step like the slider.** The chip scales with `scaleEffect` while dragging (no new
+  picture until the drop) and is handed to the canvas (`onLive`), then the drop writes `setOverlayScale` inside
+  `beginGesture` / `endGesture`. The drag reads global coordinates: the handle moves with the scale it drives,
+  and a local translation would feed back into itself (the ResizableFrame flicker).
+- **The handles are adjustable VoiceOver elements**: increment / decrement = ×1.1 / ÷1.1 of the overlay's scale
+  (same range rule), or of the tile's size about its centre (each side in its minimum…1). Overlay labels name the
+  kind ("Resize text, top-right corner"); the tile keeps "Resize, top-right corner", so tests can tell them apart
+  inside the preview (whose identifier replaces its elements' own).
+- **The UI test is in `StudioTimelineTouchUITests`**, not a new class: a new class needs a line in
+  `scripts/ci-ui-shard.py`, and a change to that script runs the full UI suite (~8 h) on the PR.
+- **Correction to 319e (2026-12-03):** the settings restore's `synchronize` / `CFPreferencesAppSynchronize` was
+  described as writing the file immediately. On the phone (2026-12-04) cfprefsd wrote the file about 10 s after
+  the restore. The restore itself is right: the next launch reads the restored values. The 60 s poll of the file
+  is in the lead's device-run scripts, not in this repo. The 319e entry above and its prompt now say so.

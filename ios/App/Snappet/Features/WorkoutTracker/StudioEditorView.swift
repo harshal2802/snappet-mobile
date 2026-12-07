@@ -524,6 +524,8 @@ struct StudioEditorView: View {
                             onMove: { vm.setOverlayPosition($0, normalized: $1) },
                             onScale: { vm.setOverlayScale($0, $1) },
                             onLiveEdit: { vm.overlayGestureChanged($0) },
+                            // A corner drag is one undo step, as a Size-slider drag is (prompt 329).
+                            onResizeGesture: { $0 ? vm.beginGesture() : vm.endGesture() },
                             onFrame: { vm.setOverlayFrame($0, center: $1, size: $2) },
                             onBaseFrame: { vm.setBaseFrame(center: $0, size: $1) })
     }

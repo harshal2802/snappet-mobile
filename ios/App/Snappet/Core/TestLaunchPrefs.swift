@@ -91,9 +91,10 @@ enum TestLaunchPrefs {
         let name: String
         let read: () -> [String: Any]?
         let write: ([String: Any]?) -> Void
-        /// Writes what `write` put back to the settings file now (prompt 319's fifth pass: a restore made just before
-        /// the process ended was still only in cfprefsd a couple of seconds later, so a check that read the file saw
-        /// the cleared settings).
+        /// Asks cfprefsd to write what `write` put back to the settings file (prompt 319's fifth pass: a restore made
+        /// just before the process ended was still only in cfprefsd a couple of seconds later, so a check that read
+        /// the file saw the cleared settings). The file is not current at once: on the phone cfprefsd wrote it about
+        /// 10 s later (2026-12-04, prompt 329). The restore is right either way; the next launch reads its values.
         var flush: () -> Void = {}
 
         /// A `UserDefaults` persistent domain by name (the app's bundle id, or an App Group suite).
