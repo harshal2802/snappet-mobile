@@ -14350,14 +14350,15 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
 
 ## 2026-12-03 — The fifth phone pass (prompt 311) and its follow-ups (prompt 319e)
 
-- **A settings restore writes through to the file** (`TestLaunchPrefs.Domain.flush`: `UserDefaults.synchronize`
-  and `CFPreferencesAppSynchronize` after each domain is put back). On MrRobot the unit host's restore had
-  worked, but the settings file still showed 8 cleared keys 2 s after the run. The values were in cfprefsd: the
-  next test launch's snapshot held them. A check that reads the file could not tell that apart from data loss.
-  The restore-only launch and the unit host both end right after restoring, so the write-through is in the
-  restore itself. The device runs' settings checks also poll the file for up to 60 s, before and after every
-  test class. A test launch must never start while the settings are cleared, because its snapshot would then
-  save the cleared state.
+- **A settings restore asks for a write-through to the file** (`TestLaunchPrefs.Domain.flush`:
+  `UserDefaults.synchronize` and `CFPreferencesAppSynchronize` after each domain is put back). On MrRobot the
+  unit host's restore had worked, but the settings file still showed 8 cleared keys 2 s after the run. The
+  values were in cfprefsd: the next test launch's snapshot held them. A check that reads the file could not tell
+  that apart from data loss. The restore-only launch and the unit host both end right after restoring, so the
+  flush is in the restore itself. **Corrected 2026-12-07 (prompt 329, below):** the flush does not make the
+  file current at once; on the phone cfprefsd wrote it about 10 s later. The lead's device-run scripts (not
+  this repo) poll the file for up to 60 s, before and after every test class. A test launch must never start
+  while the settings are cleared, because its snapshot would then save the cleared state.
 - **`hr-tile` and `hr-tile-transition` are gated on a phone with the existing device limits.** They had 0 of 8
   frames over them in two render-check runs. The worst values measured:
   - `hr-tile`: export brightness 31, colour 11, at an edge 7.7, region brightness 1.5; preview brightness 33,
@@ -14453,50 +14454,6 @@ opacity, "1 kf" as the only trace, six steps for a fade).
   (`StudioEditorViewModel.drawnWindow`, the render's `renderedOverlays`), in the bar's own coordinates: the
   fade out's wedge ends where the video's fade ends when the timeline cuts the window, and a climb tag's marks
   and wedges sit on its clip's slot. The bar itself still shows the stored window (unchanged, prompt 297).
-
-## 2026-12-07 — The Studio's heart-rate tile starts as the Clips feed draws it (prompt 331)
-
-- **User's rule: the feed's look by default, overwritable by Studio edits.** Switching the Studio's tile on for
-  a project with no tile starts from the user's Clips feed default (`ClipOverlayStyle.studioStartTile`: the
-  ✎ sheet's design, stats, chart, zone colouring, transparency; HRR off with no resting HR, as the feed draws
-  it), placed where a post draws that design on the project's aspect (`studioFrame`). From then on the tile is
-  the project's: changing the feed default never rewrites it, and it wins in the feed, fullscreen and share.
-- **No defaults row → the built-in Broadcast scorebug, not the old hero card.** With no row the feed shows
-  Broadcast, so starting the Studio from hero would keep the mismatch the user reported for everyone who never
-  opened the ✎ sheet. Hero is now only what the UI-test seeds save as the feed default.
-- **The floor comes before the placement.** A design smaller than the Studio tile's legibility floor
-  (`HRTile.minWidth` / `minHeight`; the HUD pill on 9:16) is enlarged first and then placed, so it still hugs
-  its edge and side instead of hanging over the inset. Everywhere else the frame equals `placed`.
-- **The default is read through the editor's own `ModelContext`** (`ClipOverlayDefaults.style(in:)` at the
-  moment of the toggle), the dependency the editor already has; tests insert a row in their in-memory store.
-- **Precedence checked:** feed posts, the fullscreen viewer and "Share with heart rate" take the session's
-  Studio tile first; baked clips and reels get no live tile (in the pixels). **Highlight reels do not**: they
-  always use the feed default (`ReelViewModel.styleTile` passes `sessionTile: nil`). Not changed in this
-  prompt; open for the lead.
-- **Review of #519: the tile and a climb tag keep clear of each other** (`StudioTileTagLayout`, pure). The
-  default tile is now the Broadcast band against the bottom edge, and a climb tag is added at y 0.85, inside
-  it, in the preview and the export. The Studio had no rule like the feed's `titleOrigin`. The rule: **the
-  one being ADDED moves, vertically, and nothing moves later.** A tag goes above a tile in the lower half
-  (the feed's order: title over tile) or below one in the upper half; a tile goes above the tags it would
-  cover in the lower half, below them in the upper half. The other item is never moved, so a drag the user
-  made is kept. The tag's height is estimated (font share × scale × 1.25 line height + padding) and
-  counts the attempt line while it is off, so switching it on later stays clear. A long caption that
-  wraps is not counted. Overlap is checked vertically only.
-- **A tile that starts with its chart on starts at least `minHeightWithChart` tall** (Broadcast: 0.24, not
-  the band's 0.126), still against its edge, so the first chart toggle does not make it jump. It is taller
-  than the feed's band. The editor's chart floor wins over matching the feed pixel for pixel.
-- **HRR off is frozen into the Studio tile when the session has no resting HR at switch-on** (the feed's
-  rule, applied once). A resting HR that arrives later does not switch HRR on in that tile; the user can
-  switch it on in the tile sheet.
-- **A settings restore asks for a write-through to the file** (`TestLaunchPrefs.Domain.flush`:
-  `UserDefaults.synchronize` and `CFPreferencesAppSynchronize` after each domain is put back). On MrRobot the
-  unit host's restore had worked, but the settings file still showed 8 cleared keys 2 s after the run. The
-  values were in cfprefsd: the next test launch's snapshot held them. A check that reads the file could not tell
-  that apart from data loss. The restore-only launch and the unit host both end right after restoring, so the
-  flush is in the restore itself. **Corrected 2026-12-07 (prompt 329, below):** the flush does not make the
-  file current at once; on the phone cfprefsd wrote it about 10 s later. The lead's device-run scripts (not
-  this repo) poll the file for up to 60 s, before and after every test class. A test launch must never start
-  while the settings are cleared, because its snapshot would then save the cleared state.
 
 ## 2026-12-07 — The Studio's heart-rate tile starts as the Clips feed draws it (prompt 331)
 
