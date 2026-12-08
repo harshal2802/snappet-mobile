@@ -111,7 +111,26 @@ enum StudioHRTimingSeed {
             hrSeries: rampSeries())
         context.insert(session)
         for row in mediaRows(sessionID: session.id) { context.insert(row) }
+        insertFeedOverlayStyle(into: context)
         try? context.save()
+    }
+
+    /// The Clips feed default the seed saves (prompt 331): the Glass Hero Card at the TOP, both unlike
+    /// the built-in (Broadcast at the bottom), so the UI test sees the Studio's tile start from the
+    /// feed's default. Hero is also the design the Studio started with before prompt 331, so the
+    /// tests that read the tile's "BPM" and drag its corners keep the tile they were written for.
+    static var feedOverlayStyle: ClipOverlayStyle {
+        var style = ClipOverlayStyle.builtIn
+        style.hrTile = HRTile.make(template: .hero)
+        style.hrEdge = .top
+        return style
+    }
+
+    /// Save `feedOverlayStyle` as the ✎ sheet does (one `ClipOverlayDefaults` row). Also used by the
+    /// device seed (prompt 319). Callers save the context.
+    static func insertFeedOverlayStyle(into context: ModelContext) {
+        guard let data = try? JSONEncoder().encode(feedOverlayStyle) else { return }
+        context.insert(ClipOverlayDefaults(styleData: data))
     }
 
     /// One sample a second over the whole session.
@@ -298,6 +317,10 @@ struct StudioHRTimingDebugView: View {
                 element("studioDebug.clips", Self.json(vm.debugClipSummaries))
                 // Prompt 330: the selected overlay's fades and keyframes ("none" with no selection).
                 element("studioDebug.selectedOverlay", vm.debugSelectedOverlay.map { Self.json($0) } ?? "none")
+                // Prompt 331: the tile's design and centre ("hero 0.29,0.12"), or "none".
+                element("studioDebug.tile", vm.hrTile.map {
+                    String(format: "%@ %.2f,%.2f", $0.template.rawValue, $0.centerX, $0.centerY)
+                } ?? "none")
             }
             .allowsHitTesting(false)
         }

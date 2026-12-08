@@ -91,6 +91,15 @@ final class StudioHRTimingSeedTests: XCTestCase {
         XCTAssertEqual(seconds ?? 0, StudioHRTimingSeed.videoSeconds, accuracy: 0.05)
     }
 
+    /// Prompt 331: the seed saves a feed default unlike the built-in (hero at the top), so the UI test
+    /// sees the Studio's tile start from it; hero keeps the tile the timing tests were written for.
+    func testTheSeedsFeedDefaultIsAHeroCardAtTheTop() {
+        let style = StudioHRTimingSeed.feedOverlayStyle
+        XCTAssertEqual(style.hrTile.template, .hero)
+        XCTAssertEqual(style.hrEdge, .top)
+        XCTAssertNotEqual(style.hrTile.template, ClipOverlayStyle.builtIn.hrTile.template)
+    }
+
     func testNothingIsRecordedOnALaunchWithoutTheSeedArgument() {
         XCTAssertFalse(StudioHRTimingSeed.isActive)
         let before = StudioHRTimingDebug.shared.current
