@@ -828,21 +828,23 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         }
     }
 
-    /// Back to 0 s by dragging the clip strip to the right, from just right of the playhead line (prompt
-    /// 319g). Not from the lane under the clip: that is the overlays' lane, where a drag on a text's bar
-    /// moves the text's time window instead of the playhead. Not from left of the line either: near the
-    /// clip's start that is the selected clip's leading trim handle. Reads the playhead after each drag.
+    /// Back to 0 s by dragging the ruler to the right, from just right of the playhead line (prompt 319g).
+    /// Not the lane under the clip: that is the overlays' lane, where a drag on a text's bar moves the
+    /// text's time window instead of the playhead. Not the clip strip: a start within 22 points of the
+    /// selected clip's edge is a trim (`StudioTimelineTouch.target`), and just after the clip's start
+    /// that is right of the playhead. A drag that starts above the strip always scrubs (prompt 324; the
+    /// ruler scrub is checked in `testExportCancelAndScrubbing`). Reads the playhead after each drag.
     private func seekToStart() {
         let playhead = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Playhead'")).firstMatch
         for _ in 0 ..< 15 {
             guard let t = Double(debug("playhead")), t > 0.001 else { break }
             guard playhead.waitForExistence(timeout: 5) else { XCTFail("no playhead"); return }
             let line = playhead.frame
-            let start = CGPoint(x: line.midX + 12, y: line.midY - 16)   // −16: the clip strip
+            let start = CGPoint(x: line.midX + 12, y: line.midY - 57)   // −57: the ruler, above the strip
             // The drag ends on screen (about 3.5 s of timeline on a 390-point screen); the loop does the rest.
             let room = app.frame.maxX - start.x - 8
             let distance = min(room, CGFloat(t) * 50 + 20)
-            step("Drag the clip strip \(Int(distance)) points right (back towards the start)", screen: "Studio editor") {
+            step("Drag the ruler \(Int(distance)) points right (back towards the start)", screen: "Studio editor") {
                 let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: start.x, dy: start.y))
                 from.press(forDuration: 0.15, thenDragTo: from.withOffset(CGVector(dx: distance, dy: 0)),
                            withVelocity: .slow, thenHoldForDuration: 0.4)

@@ -14556,7 +14556,8 @@ opacity, "1 kf" as the only trace, six steps for a fade).
   - **Deselect by frames, not a fixed spot:** 319f's deselect tap at (0.12, 0.08) of the preview now hits the tile
     (since 331 it starts as the seed's hero card at the top left). `deselectOnThePreview()` taps the preview point
     farthest from the tile's, overlays', handles' and debug buttons' frames; every deselect in the class uses it.
-  - **Seek on the clip strip, never the lane under it:** that lane holds the overlays' bars, so a seek there with a
-    text on the timeline moved the text's window. `seekToStart()` drags the strip from just right of the playhead
-    and checks the playhead read-out is back at 0. Before the action bar is used, whatever is selected is
+  - **Seek on the ruler, never the strip or the lane under it:** the lane holds the overlays' bars, so a seek there
+    with a text on the timeline moved the text's window; on the strip, a start within 22 points of the selected
+    clip's edge is a trim (`StudioTimelineTouch.target`). `seekToStart()` drags the ruler from just right of the
+    playhead and checks the playhead read-out is back at 0. Before the action bar is used, whatever is selected is
     deselected (a selected overlay's panel replaces the bar).

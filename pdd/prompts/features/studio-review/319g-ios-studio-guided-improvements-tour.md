@@ -59,9 +59,11 @@ test owns, deleted at the end) and prompt 320's test store.
    stops select by tapping and never deselect.
 5. **From the review of #520:** (a) a selected text replaces the action bar with its panel, so before the HR tool
    or Text the test deselects (`showTheActionBar()`: the panel's Done, else an empty spot), whatever the person left
-   selected; without it stop 6 never found the bar. (b) `seekToStart()` drags the clip strip from just right of the
-   playhead, not the lane under the clip (the overlays' lane, where it moved the text's 0–3 s window instead of
-   the playhead; this also hit 319f's stop 4), and checks `studioDebug.playhead` is back at 0. (c) Stop 7 drags the
+   selected; without it stop 6 never found the bar. (b) `seekToStart()` drags the ruler from just right of the playhead,
+   not the lane under the clip (the overlays' lane, where it moved the text's 0–3 s window instead of the playhead;
+   this also hit 319f's stop 4) and not the clip strip (a start within 22 points of the selected clip's edge is a
+   trim in `StudioTimelineTouch.target`, so just after the clip's start a seek would cut the clip), and checks
+   `studioDebug.playhead` is back at 0. (c) Stop 7 drags the
    carousel back to its first clip (the "1/3" counter) and finds the post by whichever page is on screen.
 6. A whole-class run with `TEST_RUNNER_SNAPPET_EYE_TOUR=1` runs both tours (319f, then this one, each with its own
    seed launch) back to back; use `-only-testing:…/testGuidedImprovementsTour` for this one alone.
