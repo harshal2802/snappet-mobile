@@ -454,6 +454,31 @@ final class StudioEditorViewModel {
         var rowOffsetSec: Double?
     }
 
+    /// The selected text, sticker or tag as the fade UI test of prompt 330 reads it: its fades, its
+    /// opacity keyframes, and the opacity the compositor draws it with at the playhead.
+    struct DebugSelectedOverlay: Encodable {
+        struct Key: Encodable { var t: Double; var v: Double }
+        var kind: String
+        var startSec: Double
+        var endSec: Double
+        var fadeInSec: Double?
+        var fadeOutSec: Double?
+        var keyframes: [Key]
+        var opacityAtPlayhead: Double?
+    }
+
+    var debugSelectedOverlay: DebugSelectedOverlay? {
+        guard let ov = selectedOverlay else { return nil }
+        let drawn = canvasOverlays.first { $0.id == ov.id }.flatMap {
+            StudioRenderPlan.overlayLayer($0, canvas: CGSize(width: 1080, height: 1920), totalDuration: totalDuration)
+        }
+        return DebugSelectedOverlay(
+            kind: ov.kindRaw, startSec: ov.startSec, endSec: ov.endSec,
+            fadeInSec: ov.fadeInSec, fadeOutSec: ov.fadeOutSec,
+            keyframes: ov.opacityKeyframes.map { .init(t: $0.timeSec, v: $0.value) },
+            opacityAtPlayhead: drawn.map { StudioRenderPlan.overlayOpacity($0, at: currentTime) })
+    }
+
     /// Every clip of the session's project (not only this view's), with its row (prompt 319).
     var debugClipSummaries: [DebugClipSummary] {
         let sid = project.sessionID
@@ -1944,16 +1969,115 @@ final class StudioEditorViewModel {
         if !isBaking { gestureChangedComposition = true }
         editOverlaysOnly(live: true, change)
     }
-    /// Capture the selected overlay's current opacity as a keyframe at the playhead (the marker
-    /// button). Two keyframes of differing opacity → the overlay fades over output time.
+    /// Capture the selected overlay's opacity (the slider's value) as a keyframe at the playhead
+    /// (the diamond). Two keyframes of differing opacity → the overlay's opacity changes between
+    /// them over output time. One undo step; the mark appears on the overlay's timeline bar and a
+    /// notice says what was added (prompt 330). With nothing selected it says how to use it.
     func addOverlayKeyframeAtPlayhead() {
-        guard let ov = selectedOverlay else { return }
+        guard let ov = selectedOverlay else {
+            showNotice("Select a text, sticker or tag first, then tap the diamond to keyframe its opacity")
+            return
+        }
+        guard canEdit else { return }
+        let time = currentTime, value = ov.opacity
+        // A keyframe outside the overlay's time changes nothing you see happen at that moment (the
+        // overlay is not drawn there), which read as "the diamond does nothing" (prompt 330
+        // review): refused, with the reason. The window is the drawn one (a climb tag's clip slot,
+        // cut to the end of the timeline).
+        guard let window = drawnWindow(for: ov),
+              time >= window.start - Self.keyframeWindowSlack,
+              time <= window.end + Self.keyframeWindowSlack else {
+            showNotice("Move the playhead inside the \(Self.noticeName(ov.kind))'s time to add a keyframe")
+            return
+        }
         let t: (StudioProjectSnapshot) -> StudioProjectSnapshot = {
-            StudioProjectEditor.addOverlayOpacityKeyframe($0, id: ov.id, timeSec: self.currentTime, value: ov.opacity)
+            StudioProjectEditor.addOverlayOpacityKeyframe($0, id: ov.id, timeSec: time, value: value)
         }
         // A picture-in-picture is drawn by the compositor, which now renders its opacity keyframes
         // (prompt 300), so its preview must be rebuilt; other overlays are drawn by the canvas.
         ov.kind == .video ? edit(t) : editOverlaysOnly(t)
+        showNotice("Keyframe at \(Self.noticeTime(time)): \(Int((value * 100).rounded())) % opacity", haptic: true)
+    }
+
+    /// Remove the selected overlay's opacity keyframes (one undo step).
+    func clearSelectedOverlayKeyframes() {
+        guard let ov = selectedOverlay, !ov.opacityKeyframes.isEmpty, canEdit else { return }
+        let t: (StudioProjectSnapshot) -> StudioProjectSnapshot = {
+            StudioProjectEditor.clearOverlayOpacityKeyframes($0, id: ov.id)
+        }
+        ov.kind == .video ? edit(t) : editOverlaysOnly(t)
+        showNotice("Keyframes removed", haptic: true)
+    }
+
+    /// Whether the selected overlay has that fade on (the panel's Fade in / Fade out state).
+    func selectedOverlayFade(_ edge: StudioOverlayFade.Edge) -> Bool {
+        selectedOverlay.map { StudioOverlayFade.isOn($0, edge) } ?? false
+    }
+
+    /// The one-tap Fade in / Fade out (prompt 330): on at `StudioOverlayFade.defaultSec`, or off when
+    /// it is on. Text, stickers and climb tags only (drawn from the live overlay feed, no rebuild).
+    /// One undo step.
+    func toggleSelectedOverlayFade(_ edge: StudioOverlayFade.Edge) {
+        guard let ov = selectedOverlay, StudioOverlayFade.supports(ov.kind), canEdit else { return }
+        editOverlaysOnly { StudioProjectEditor.toggleOverlayFade($0, id: ov.id, edge: edge) }
+        guard let now = selectedOverlay, StudioOverlayFade.isOn(now, edge) else {
+            showNotice("\(edge.title) off", haptic: true)
+            return
+        }
+        // The length as drawn: a short overlay's fades are fitted to its window.
+        let window = drawnWindow(for: now)
+        let fitted = StudioOverlayFade.lengths(fadeIn: now.fadeInSec, fadeOut: now.fadeOutSec,
+                                               windowSec: window.map { $0.end - $0.start } ?? 0)
+        let length = window == nil ? StudioOverlayFade.defaultSec
+            : (edge == .fadeIn ? fitted.fadeIn : fitted.fadeOut)
+        showNotice("\(edge.title): \(Self.noticeSeconds(length))", haptic: true)
+    }
+
+    /// The window an overlay is drawn over: a climb tag's clip slot, cut to the end of the
+    /// timeline (`renderedOverlays`). `nil` when it is not drawn at all (past the end, or a climb
+    /// tag with no text). The timeline bar's fade wedges and keyframe marks use it too.
+    func drawnWindow(for overlay: OverlayItem) -> (start: Double, end: Double)? {
+        renderedOverlays([overlay]).first.map { ($0.startSec, $0.endSec) }
+    }
+
+    /// A keyframe within a frame of the window's edges still counts (the playhead parks on whole
+    /// frames, and at a window's end the overlay is already gone).
+    static let keyframeWindowSlack = 1.0 / 30
+
+    static func noticeName(_ kind: OverlayItem.Kind) -> String {
+        switch kind {
+        case .text: return "text"
+        case .sticker: return "sticker"
+        case .climbName: return "tag"
+        case .video: return "picture-in-picture"
+        }
+    }
+
+    // MARK: Notices (prompt 330)
+
+    /// A short message over the preview that confirms an edit you cannot otherwise see at once (a
+    /// keyframe, a fade). `id` changes with every notice, so the same text twice shows twice.
+    struct Notice: Equatable {
+        let id = UUID()
+        let text: String
+        let haptic: Bool
+    }
+    private(set) var notice: Notice?
+
+    func showNotice(_ text: String, haptic: Bool = false) {
+        notice = Notice(text: text, haptic: haptic)
+    }
+    /// The view clears a notice after showing it; a newer one stays.
+    func clearNotice(_ id: UUID) {
+        if notice?.id == id { notice = nil }
+    }
+
+    static func noticeTime(_ t: Double) -> String {
+        let tenths = Int((max(0, t) * 10).rounded())
+        return String(format: "%d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10)
+    }
+    static func noticeSeconds(_ s: Double) -> String {
+        String(format: "%.1f s", s)
     }
 
     // MARK: Audio tracks (added music)

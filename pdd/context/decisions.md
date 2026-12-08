@@ -14400,3 +14400,56 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
     consumed when seen), and a stop with no answer in 20 minutes fails the test there, so a forgotten run never
     goes on to "Save to original" unwatched; the clean-up runs on every path. `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=<n>`
     passes the stops before n at once, for a rerun after the person answered them.
+
+## 2026-12-07 — Studio overlays fade with one tap; a fade is a stored length that multiplies the opacity (prompt 330)
+
+The user's phone check: "fade doesn't work / the diamond icon doesn't seem to be working". The
+keyframes rendered; the UI hid them (a silent disabled diamond, a silent capture of the current
+opacity, "1 kf" as the only trace, six steps for a fade).
+
+- **A fade is `OverlayItem.fadeInSec` / `fadeOutSec`, not two keyframes.** Opacity keyframes are
+  absolute output times. A lane drag, a trim, or a climb tag's clip slot (resolved at render time)
+  moves the window and leaves the keyframes behind, so a fade written as keyframes would stop
+  fading at the window's edge after the next edit. The lengths are relative to the window the
+  overlay is drawn in (resolved, cut to the timeline), so they follow it. Optional fields: old
+  projects decode with no fades and draw as before (every golden image is unchanged).
+- **Coexistence: the fade multiplies the overlay's own opacity.** `StudioRenderPlan.overlayOpacity`
+  = (its keyframes, else its fixed opacity) × `StudioOverlayFade.envelope`. Fade in / Fade out never
+  add, change or remove keyframes; Keyframe and Clear keyframes never touch a fade. A user who has
+  keyframes and taps Fade in gets their curve, starting from nothing. Chosen over "a fade replaces
+  the keyframes" (loses work) and "a fade writes keyframes" (does not follow the window).
+- **One tap = 0.5 s, linear**, and a second tap turns it off (no length control yet; a manual
+  keyframe pair is the custom fade). Both fades on a window shorter than their sum are shortened
+  in proportion so they meet (a short sticker rises and falls, never jumps). A window cut by the
+  end of the timeline fades out at the cut. Linear so the button reproduces the golden "text"
+  scene's linear keyframed fade exactly, which lets the golden test compare the button's render
+  with the stored images.
+- **Picture-in-picture is not given the switches.** Its opacity path is the video track's
+  (`StudioRenderPlan.pipOpacity`), and its keyframes work; fades there are a follow-up.
+- **The Core Animation overlay path (`StudioOverlays.applyVisibility`) ignores the fade fields.**
+  It draws Studio overlays only for callers outside the Studio (shared rally captions, Share with
+  heart rate), which never set them. The Studio's preview and export are the compositor's.
+- **Feedback is a notice, not a modal**: a 2 s capsule over the preview (plus a success haptic and a
+  VoiceOver announcement) for a keyframe added (time and opacity), a fade on/off, keyframes cleared.
+  The transport diamond stays tappable with nothing selected but looks disabled; the tap explains
+  ("Select a text, sticker or tag first…"). A disabled control with no reason is what read as
+  broken.
+- **Keyframes are visible on the timeline**: the selected overlay's opacity keyframes as diamonds on
+  its bar, at `timeSec − startSec` of the stored window (the bar's own frame), and both fades as dark
+  wedges over the bar's ends. Clear keyframes is new (there was no way to remove one).
+- **Each tap is one undo step** (`editOverlaysOnly` commits once; no gesture transaction).
+- **UI tests read `studioDebug.selectedOverlay`** (the selected overlay's fades, keyframes and the
+  compositor's opacity at the playhead) on the heart-rate timing seed, the existing debug read-out.
+
+## 2026-12-07 — Prompt 330 review: a keyframe outside the overlay's time is refused; the timeline reads the drawn window
+
+- **Refuse, not clamp.** With the playhead outside the selected overlay's drawn window (a climb tag's clip
+  slot, cut to the end of the timeline; one frame of slack at each edge) the diamond adds nothing and says
+  "Move the playhead inside the text's time to add a keyframe" (no haptic, no undo step). Clamping to the
+  window's edge would store a keyframe at a time the user did not pick and still look like nothing happened
+  where they were looking.
+- **The fade notice says the length that is drawn** (both fades on a 0.6 s text: "Fade out: 0.3 s").
+- **The timeline bar draws the fades and keyframe marks over the drawn window**
+  (`StudioEditorViewModel.drawnWindow`, the render's `renderedOverlays`), in the bar's own coordinates: the
+  fade out's wedge ends where the video's fade ends when the timeline cuts the window, and a climb tag's marks
+  and wedges sit on its clip's slot. The bar itself still shows the stored window (unchanged, prompt 297).

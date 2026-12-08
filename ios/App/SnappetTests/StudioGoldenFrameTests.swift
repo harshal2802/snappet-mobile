@@ -24,8 +24,16 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
     // MARK: The check
 
     private func assertScene(_ id: String, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let scene = try scene(id, file: file, line: line)
+        try await assertScene(try scene(id, file: file, line: line), file: file, line: line)
+    }
+
+    /// `records: false` for a variant of a stored scene (prompt 330), which must never overwrite
+    /// that scene's images: in a recording run it fails like every golden test.
+    private func assertScene(_ scene: StudioGoldenScene, records: Bool = true,
+                             file: StaticString = #filePath, line: UInt = #line) async throws {
+        let id = scene.id
         let fixture = try fixture()
+        if Self.isRecording, !records { return XCTFail(Self.recordingMessage, file: file, line: line) }
         if Self.isRecording {
             let images = try await StudioGoldenRenderer.frames(of: scene, fixture: fixture, path: .export)
             try FileManager.default.createDirectory(at: Self.goldenDirectory, withIntermediateDirectories: true)
@@ -72,6 +80,68 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
     func testFilterTransitionAndPictureInPictureTogether() async throws { try await assertScene("combined") }
     // Prompt 310: text, stickers and climb tags, drawn by the compositor on both paths.
     func testText() async throws { try await assertScene("text") }
+
+    /// Prompt 330: the Fade in button draws what the "text" scene's keyframed fade draws. Its
+    /// "Fade in" line is given as the button makes it — a window from 0.2 s with a 0.4 s Fade in,
+    /// no keyframes — and the export and the preview are compared with the scene's stored images
+    /// (no new image: the same opacity on every frame, `StudioOverlayFadeTests`). Frame 3 shows
+    /// the line not drawn yet, frame 9 at a quarter, 15 to 24 in full.
+    func testTheFadeInButtonDrawsTheKeyframedFade() async throws {
+        var scene = try scene("text")
+        let index = try XCTUnwrap(scene.overlays.firstIndex { $0.content == "Fade in" })
+        scene.overlays[index] = Self.fadeButtonVersion(of: scene.overlays[index])
+        XCTAssertTrue(scene.overlays[index].opacityKeyframes.isEmpty)
+        try await assertScene(scene, records: false)
+    }
+
+    /// Prompt 330: a Fade out draws what the same fade made with two keyframes draws, through the
+    /// export and the preview (the two renders are compared with each other, at the golden
+    /// tolerance; no stored image).
+    func testTheFadeOutButtonDrawsWhatTwoKeyframesDraw() async throws {
+        if Self.isRecording { return XCTFail(Self.recordingMessage) }
+        var keyed = try scene("text")
+        keyed.frames = [12, 18, 21, 23]
+        let index = try XCTUnwrap(keyed.overlays.firstIndex { $0.content == "Fade in" })
+        // Shown 0–0.8 s, fading out over its last 0.4 s.
+        keyed.overlays[index].endSec = 0.8
+        keyed.overlays[index].opacityKeyframes = [StudioKeyframe(timeSec: 0.4, value: 1, easing: .linear),
+                                                  StudioKeyframe(timeSec: 0.8, value: 0, easing: .linear)]
+        var button = keyed
+        button.overlays[index].opacityKeyframes = []
+        button.overlays[index].fadeOutSec = 0.4
+        for path in StudioSelfCheck.RenderPath.allCases {
+            let a = try await StudioGoldenRenderer.frames(of: keyed, fixture: try fixture(), path: path)
+            let b = try await StudioGoldenRenderer.frames(of: button, fixture: try fixture(), path: path)
+            for (frame, (x, y)) in zip(keyed.frames, zip(a, b)) {
+                let result = StudioGoldenCompare.compare(actual: y, golden: x,
+                                                         tolerance: StudioSelfCheck.tolerance(for: path, on: .simulator))
+                XCTAssertTrue(result.passed, "\(path.rawValue) frame \(frame): " + result.summary)
+            }
+        }
+        // And the fade is there: at 0.7 s (frame 21) the line is not the one at 0.3 s (frame 9).
+        var plain = keyed
+        plain.overlays[index].opacityKeyframes = []
+        plain.frames = [21]
+        var fading = button
+        fading.frames = [21]
+        let faded = try await StudioGoldenRenderer.frames(of: fading, fixture: try fixture(), path: .export)
+        let full = try await StudioGoldenRenderer.frames(of: plain, fixture: try fixture(), path: .export)
+        XCTAssertFalse(StudioGoldenCompare.compare(actual: faded[0], golden: full[0],
+                                                   tolerance: StudioSelfCheck.tolerance(for: .export, on: .simulator)).passed,
+                       "a fading line is not drawn at full strength")
+    }
+
+    /// The golden "Fade in" line as the Fade in button makes it: its window starts where the
+    /// keyframed fade starts, with a Fade in as long as the keyframes' ramp.
+    static func fadeButtonVersion(of keyed: OverlayItem) -> OverlayItem {
+        var ov = keyed
+        let keys = keyed.opacityKeyframes.sorted { $0.timeSec < $1.timeSec }
+        guard let first = keys.first, let last = keys.last else { return ov }
+        ov.startSec = first.timeSec
+        ov.fadeInSec = last.timeSec - first.timeSec
+        ov.opacityKeyframes = []
+        return ov
+    }
     func testStickers() async throws { try await assertScene("stickers") }
     func testClimbTags() async throws { try await assertScene("climb-tags") }
     // Prompt 311: the heart-rate tile, drawn by the compositor on both paths.
