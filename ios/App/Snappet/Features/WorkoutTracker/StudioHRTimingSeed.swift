@@ -296,6 +296,8 @@ struct StudioHRTimingDebugView: View {
                 element("studioDebug.report", Self.json(StudioHRTimingDebug.shared.current))
                 // Prompt 319: each clip on the timeline, with its row's baked state.
                 element("studioDebug.clips", Self.json(vm.debugClipSummaries))
+                // Prompt 330: the selected overlay's fades and keyframes ("none" with no selection).
+                element("studioDebug.selectedOverlay", vm.debugSelectedOverlay.map { Self.json($0) } ?? "none")
             }
             .allowsHitTesting(false)
         }

@@ -105,6 +105,10 @@ extension StudioRenderPlan {
         let opacity: Double
         /// Absolute output seconds, as the editor stores them.
         let opacityKeyframes: [StudioKeyframe]
+        /// The Fade in / Fade out lengths (prompt 330), fitted to `[startSec, endSec]`
+        /// (`StudioOverlayFade.lengths`); `0` = none.
+        var fadeInSec: Double = 0
+        var fadeOutSec: Double = 0
     }
 
     // MARK: Building the layers
@@ -128,6 +132,8 @@ extension StudioRenderPlan {
         let start = max(0, overlay.startSec)
         let end = total > 0 ? min(overlay.endSec, total) : overlay.endSec
         guard end - start > 1e-6 else { return nil }
+        let fades = StudioOverlayFade.lengths(fadeIn: overlay.fadeInSec, fadeOut: overlay.fadeOutSec,
+                                              windowSec: end - start)
         let look: OverlayLook
         switch kind {
         case .sticker:
@@ -144,7 +150,8 @@ extension StudioRenderPlan {
             startSec: start, endSec: end,
             reachesEnd: total > 0 && end >= total - epsilon,
             opacity: min(1, max(0, overlay.opacity)),
-            opacityKeyframes: overlay.opacityKeyframes)
+            opacityKeyframes: overlay.opacityKeyframes,
+            fadeInSec: fades.fadeIn, fadeOutSec: fades.fadeOut)
     }
 
     /// Every text, sticker and climb tag, in overlay order (the later one on top).
@@ -174,7 +181,8 @@ extension StudioRenderPlan {
     // MARK: Time
 
     /// An overlay's opacity at output time `t`: `0` outside its window, else its keyframes read
-    /// the editor's way (`StudioGeometry.value`, easing included), else its fixed opacity.
+    /// the editor's way (`StudioGeometry.value`, easing included), else its fixed opacity, times
+    /// its Fade in / Fade out envelope (prompt 330, `fadeEnvelope`).
     ///
     /// The window is half open (prompt 325's rule): at `endSec` the overlay is already gone, so
     /// where one overlay ends and the next begins, one of them is drawn on that frame. A window
@@ -183,7 +191,14 @@ extension StudioRenderPlan {
         guard t >= layer.startSec, t < layer.endSec || (layer.reachesEnd && t <= layer.endSec + epsilon)
         else { return 0 }
         let value = StudioGeometry.value(of: layer.opacityKeyframes, at: t, default: layer.opacity)
+            * fadeEnvelope(layer, at: t)
         return value.isFinite ? min(1, max(0, value)) : 0
+    }
+
+    /// The layer's Fade in / Fade out at `t` (`1` with neither), over the window it is drawn in.
+    static func fadeEnvelope(_ layer: OverlayLayer, at t: Double) -> Double {
+        StudioOverlayFade.envelope(at: t, start: layer.startSec, end: layer.endSec,
+                                   fadeIn: layer.fadeInSec, fadeOut: layer.fadeOutSec)
     }
 
     /// The layers drawn at `t`, bottom first, with their opacity. `hidden` are left out (the

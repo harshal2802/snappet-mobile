@@ -597,6 +597,7 @@ private struct TextOverlayChip: View {
     /// What the canvas draws the overlay with (0 = not drawn).
     private var canvasOpacity: Double {
         let own = StudioGeometry.value(of: overlay.opacityKeyframes, at: currentTime, default: overlay.opacity)
+            * (layer.map { StudioRenderPlan.fadeEnvelope($0, at: currentTime) } ?? 1)   // prompt 330
         if ownsDrawing {
             return selected ? max(StudioRenderPlan.selectedMinimumOpacity, own) : own
         }
