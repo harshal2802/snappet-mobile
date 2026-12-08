@@ -14537,3 +14537,27 @@ opacity, "1 kf" as the only trace, six steps for a fade).
   described as writing the file immediately. On the phone (2026-12-04) cfprefsd wrote the file about 10 s after
   the restore. The restore itself is right: the next launch reads the restored values. The 60 s poll of the file
   is in the lead's device-run scripts, not in this repo. The 319e entry above and its prompt now say so.
+
+## 2026-12-07 — The second guided tour covers 329–331 without a sticker or a climb tag (prompt 319g)
+
+- **Decision:** `StudioPhotosDeviceUITests.testGuidedImprovementsTour` holds at seven stops on the Photos seed's
+  `save` clip (feed look, Studio tile start, a small text's corner handles, the selected tile's handles, one-tap
+  fades, the Studio's Ring tile in the feed, the same after "Save to original"), with 319f's opt-ins, go files and
+  hold. It is in the existing class: a new class needs a `scripts/ci-ui-shard.py` line, which runs the full UI
+  suite on the PR.
+  - **Why the design changes before the feed stop:** the Studio's tile now starts as the feed's look (331), so
+    "the Studio tile wins in the feed" is only visible after a Studio edit; Ring differs from the seed's hero card
+    at a glance.
+  - **Not covered:** a sticker (the Studio cannot add one) and a climb tag with the tile (the seed is a gym
+    session, so Climb is off). Both are left to the unit and simulator tests rather than adding climb info to the
+    Photos seed for one stop.
+  - **Safety as 319f:** the seed's own assets and the test store only; skipped unless both opt-ins are set (the
+    gate now matches every `testGuided…` test); the save reuses 319f's `saveToOriginal()`.
+  - **Deselect by frames, not a fixed spot:** 319f's deselect tap at (0.12, 0.08) of the preview now hits the tile
+    (since 331 it starts as the seed's hero card at the top left). `deselectOnThePreview()` taps the preview point
+    farthest from the tile's, overlays', handles' and debug buttons' frames; every deselect in the class uses it.
+  - **Seek on the ruler, never the strip or the lane under it:** the lane holds the overlays' bars, so a seek there
+    with a text on the timeline moved the text's window; on the strip, a start within 22 points of the selected
+    clip's edge is a trim (`StudioTimelineTouch.target`). `seekToStart()` drags the ruler from just right of the
+    playhead and checks the playhead read-out is back at 0. Before the action bar is used, whatever is selected is
+    deselected (a selected overlay's panel replaces the bar).

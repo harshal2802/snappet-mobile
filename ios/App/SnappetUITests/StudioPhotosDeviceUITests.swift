@@ -322,10 +322,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
             .matching(NSPredicate(format: "label == 'Text overlay' AND value == 'SNAPPET 310'")).firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 5), "the text is on the canvas")
         // Deselect (an empty spot of the canvas), so no selection ring is in the picture.
-        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
-            preview.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.08)).tap()
-            usleep(800_000)
-        }
+        deselectOnThePreview()
         XCTAssertFalse(chip.isSelected, "the text is not selected")
         XCTAssertEqual(try XCTUnwrap(Double(debug("playhead"))), 0, accuracy: 0.001, "still at the start")
         let box = chip.frame.insetBy(dx: -6, dy: -6)
@@ -373,10 +370,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         let tile = app.staticTexts.matching(NSPredicate(format: "identifier == 'studioPreview' AND label CONTAINS 'BPM'"))
             .firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 5), "the tile is on the preview")
-        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
-            preview.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.08)).tap()
-            usleep(800_000)
-        }
+        deselectOnThePreview()
         seekToStart()
         let liveReading = try reading()
         let box = tile.frame.insetBy(dx: -6, dy: -6)
@@ -421,9 +415,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     /// `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=<n>` lets stops before n pass at once (a rerun after the person
     /// answered them). Go files left by an earlier tour are removed first, so none releases a stop.
     func testGuidedEyeCheckTour() throws {
-        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
-        for n in 1 ... 9 { try? FileManager.default.removeItem(at: tmp.appendingPathComponent("eyetour-go-\(n)")) }
-        tourFrom = Int(ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR_FROM"] ?? "") ?? 1
+        startTour()
         openSession(named: sessionName)
         try openStudio(offset: 60)
         seekToStart()
@@ -434,7 +426,259 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         step("Tap Play", screen: "Studio editor — playing") { play.tap(); usleep(500_000) }
         hold(2, "playing with the tile: the bpm counts along")
 
-        // The bar was left at its far end by the HR tool: Text is off to the left. Its frame, not
+        addTextFromTheBar("SNAPPET")
+        hold(3, "a text and the tile: drag and pinch them")
+
+        deselectOnThePreview()
+        pauseIfPlaying()
+        seekToStart()
+        hold(4, "before Save to original: the live text and tile at the start")
+
+        try saveToOriginal()
+        seekToStart()
+        hold(5, "after Save to original: the baked text and tile at the start")
+        // The person may have left for another app (Photos, to compare) after the last answer: the
+        // checks are done, so the tour ends without acting, and the clean-up runs as always.
+        if app.state == .runningForeground { closeStudio() }
+    }
+
+    // MARK: The guided improvements tour (prompt 319g)
+
+    /// The person's checks by eye of what #517–#519 changed (prompts 329–331), held like the 319f tour
+    /// (same opt-ins, go files and `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM`), on the seed's `save` clip:
+    /// the feed's tile look, the Studio's tile starting in it, corner handles on a small text and on
+    /// the selected tile, one-tap fades, and the Studio's tile winning in the feed before and after
+    /// "Save to original". Not here: a sticker (the Studio has no way to add one) and a climb tag
+    /// (the seed is a gym session; Climb is off without climb info). Nothing is asserted about what
+    /// the person sees.
+    func testGuidedImprovementsTour() throws {
+        startTour()
+
+        // 1. The feed's look: the seed saves a feed default of a hero card at the top (prompt 331).
+        try showTheSeededPost()
+        hold(1, "the Clips feed, the seeded post's first clip: its heart-rate tile in the feed's look "
+             + "(the test's feed default, a hero card at the top) — is a hero-card tile drawn at the top of the clip?")
+
+        // 2. The Studio's tile starts from that look.
+        openSession(named: sessionName)
+        try openStudio(offset: 60)
+        seekToStart()
+        addHeartRateTile()
+        print("EYETOUR studio tile \(debug("tile"))")
+        hold(2, "the Studio on that clip, the heart-rate tile just switched on — does it start in the same look "
+             + "as the feed's tile at stop 1 (hero card, same stats and colours, at the top)?")
+
+        // 3. A small text, selected: four corner handles (prompt 329).
+        pauseIfPlaying()
+        addTextFromTheBar("Hi")
+        let chip = textChip("Hi")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the text is on the canvas")
+        let size = app.sliders["overlaySize"]
+        XCTAssertTrue(size.waitForExistence(timeout: 5), "the selected text's panel shows its Size slider")
+        step("Drag the Size slider to its smallest (50 %)", screen: "Studio editor") {
+            size.adjust(toNormalizedSliderPosition: 0)
+            usleep(600_000)
+        }
+        print("EYETOUR text \(debug("selectedOverlay"))")
+        hold(3, "a small text (\"Hi\", Size at its 50 % minimum), selected — does it show four corner handles, "
+             + "and the tile none? Drag a corner, also from just outside the box: does it grow and shrink about "
+             + "its centre, following your finger? (Its middle still moves it; Undo takes a resize back.)")
+
+        // 4. The tile is selectable: its handles show and the text's go.
+        pauseIfPlaying()
+        let tile = app.staticTexts.matching(NSPredicate(format: "identifier == 'studioPreview' AND label CONTAINS 'BPM'"))
+            .firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5), "the tile is on the preview")
+        step("Tap the heart-rate tile (select it)", screen: "Studio editor") {
+            tapMiddle(of: tile)
+            usleep(600_000)
+        }
+        hold(4, "the heart-rate tile, tapped — is the tile selected, with its four corner handles, and the text's "
+             + "handles gone? Does a corner drag resize the tile?")
+
+        // 5. One-tap fades on the text (prompt 330). Its window is 0–3 s, so a play from 0 shows both.
+        pauseIfPlaying()
+        seekToStart()
+        let fadeIn = app.buttons["overlayFadeIn"], fadeOut = app.buttons["overlayFadeOut"]
+        XCTAssertTrue(chip.exists, "the text is on the canvas at 0 s")
+        step("Tap the text (select it)", screen: "Studio editor", until: fadeIn) { tapMiddle(of: chip) }
+        for (button, title) in [(fadeIn, "Fade in"), (fadeOut, "Fade out")] where button.value as? String != "On" {
+            step("Tap \(title)", screen: "Studio editor") { button.tap(); usleep(600_000) }
+        }
+        print("EYETOUR text \(debug("selectedOverlay"))")
+        seekToStart()
+        step("Tap Play", screen: "Studio editor — playing") { app.buttons["studioPlayPause"].tap(); usleep(300_000) }
+        hold(5, "the text with Fade in and Fade out on, playing from 0 s — does it fade in over its first half "
+             + "second and out over its last (it shows 0–3 s; drag back to 0 and play to see it again)? Are there "
+             + "dark wedges at both ends of its bar on the timeline?")
+
+        // 6. A Studio edit of the tile wins in the feed (prompt 331): another design, then the feed.
+        // The text is still selected from stop 5, so the overlay panel stands where the action bar was.
+        pauseIfPlaying()
+        showTheActionBar()
+        setHeartRateTile(on: true, design: "ring")
+        print("EYETOUR studio tile \(debug("tile"))")
+        closeStudio()
+        try showTheSeededPost()
+        hold(6, "the Clips feed after the Studio, where the tile is now the Ring design — does the post draw the "
+             + "Studio's Ring tile on its clips (swipe the carousel), not the hero card of stop 1?")
+
+        // 7. After "Save to original" (319f's save, on the seed's own clip): the tile is in the video.
+        try reopenStudio(offset: 60)
+        pauseIfPlaying()
+        try saveToOriginal()
+        closeStudio()
+        try showTheSeededPost()
+        // The person may have swiped the carousel at stop 6: back to the first clip, the one just baked.
+        showTheFirstClip()
+        // The last stop is in the feed: nothing is left to close after it, so a person who went to
+        // another app (Photos, to compare) after answering does not fail the tour; the clean-up runs.
+        hold(7, "the Clips feed after Save to original on the first clip — does it show Baked ✓, with the Ring "
+             + "tile and the fading text in its video (play it), the tile drawn once (no second tile over it), "
+             + "and do the other two clips still draw the Ring tile?")
+    }
+
+    /// The Clips tab, scrolled until the seeded post's carousel is on screen (frames, not `isHittable`).
+    private func showTheSeededPost() throws {
+        let feed = app.scrollViews["clips.feed"]
+        step("Tap the Clips tab", screen: "Clips feed", until: feed, timeout: 15) { app.tabBars.buttons["Clips"].tap() }
+        // Whichever page of the carousel is showing (the person may have swiped it).
+        let onScreen = { self.visiblePage(in: feed) != nil }
+        for _ in 0 ..< 6 where !onScreen() {
+            guard guardFront(before: "scroll the Clips feed") else { return }
+            step("Swipe the feed up to the seeded post", screen: "Clips feed") { feed.swipeUp(); usleep(500_000) }
+        }
+        XCTAssertTrue(onScreen(), "the seeded post is on screen")
+    }
+
+    /// The page of the seeded post's carousel whose middle is on screen, judged by frames.
+    private func visiblePage(in feed: XCUIElement) -> XCUIElement? {
+        let screen = feed.frame
+        let pages = app.descendants(matching: .any).matching(identifier: "clips.post.page").allElementsBoundByIndex
+        return pages.first { page in
+            let f = page.frame
+            return page.exists && screen.contains(CGPoint(x: f.midX, y: f.midY))
+        }
+    }
+
+    /// Drags the carousel right until its counter reads "1/…" (the first clip). The counter shows on a
+    /// post with more than one clip, as the seed's has; a drag by most of the page's width moves one page.
+    private func showTheFirstClip() {
+        let feed = app.scrollViews["clips.feed"]
+        let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '1/'")).firstMatch
+        for _ in 0 ..< 4 where !first.exists {
+            guard guardFront(before: "swipe the carousel"), let page = visiblePage(in: feed) else { break }
+            let f = page.frame
+            step("Drag the carousel right (towards the first clip)", screen: "Clips feed") {
+                let from = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: f.minX + f.width * 0.15, dy: f.midY))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: f.width * 0.7, dy: 0)),
+                           withVelocity: .default, thenHoldForDuration: 0.1)
+                usleep(800_000)
+            }
+        }
+        XCTAssertTrue(first.exists, "the carousel shows the post's first clip")
+    }
+
+    /// With an overlay selected the overlay panel stands where the action bar was (`StudioEditorView`):
+    /// its Done deselects, or else an empty spot of the preview does, whatever the person left selected.
+    private func showTheActionBar() {
+        let bar = app.scrollViews["studioActionBar"]
+        guard !bar.exists else { return }
+        let done = app.buttons["Done"].firstMatch
+        if done.exists {
+            step("Tap Done on the overlay panel (deselect)", screen: "Studio editor", until: bar, timeout: 5) { done.tap() }
+        } else {
+            deselectOnThePreview()
+            XCTAssertTrue(bar.waitForExistence(timeout: 5), "the action bar is back")
+        }
+    }
+
+    /// Back to the session the Gym Tracker tab left open (or open it again), then the clip.
+    private func reopenStudio(offset: Int) throws {
+        let thumb = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'mediaThumb' AND label == %@", "Video at +\(offset)s")).firstMatch
+        step("Tap the Apps tab (back to the session)", screen: "Session detail") {
+            app.tabBars.buttons["Apps"].tap()
+            _ = thumb.waitForExistence(timeout: 5)
+        }
+        if !thumb.exists { openSession(named: sessionName) }
+        try openStudio(offset: offset)
+    }
+
+    private func textChip(_ text: String) -> XCUIElement {
+        // The canvas sits inside the preview, whose identifier replaces the chip's own.
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Text overlay' AND value == %@", text)).firstMatch
+    }
+
+    /// A tap at the middle of an element's frame, in screen coordinates (no hit-test of the element).
+    private func tapMiddle(of element: XCUIElement) {
+        let f = element.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY)).tap()
+    }
+
+    /// Deselect by tapping the preview where nothing is: the point of a 9 × 9 grid over the preview
+    /// that is farthest from the tile, every overlay, every resize handle and the seed's debug
+    /// buttons, read from their frames now. A fixed spot no longer works: since prompt 331 the tile
+    /// starts where the feed draws it (the seed's hero card at the top left), where the old tap was.
+    private func deselectOnThePreview() {
+        // The preview's identifier is on everything inside it too: the preview is the largest.
+        let inPreview = app.descendants(matching: .any).matching(identifier: "studioPreview").allElementsBoundByIndex
+        guard let preview = inPreview.map({ $0.frame }).max(by: { $0.width * $0.height < $1.width * $1.height }),
+              preview.width > 0 else { XCTFail("no preview to tap"); return }
+        let obstacles = app.descendants(matching: .any).matching(NSPredicate(format:
+            "label ENDSWITH ' overlay' OR label BEGINSWITH 'Resize' OR (identifier == 'studioPreview' AND label CONTAINS 'BPM') "
+            + "OR identifier IN {'studioHRTile', 'studioDebug.revertInPhotos', 'studioDevice.deleteTestAssets'}"))
+            .allElementsBoundByIndex.map({ $0.frame }).filter { !$0.isEmpty && $0 != preview }
+        func clearance(_ p: CGPoint) -> CGFloat {
+            var best = CGFloat.greatestFiniteMagnitude
+            for r in obstacles {
+                let dx: CGFloat = max(r.minX - p.x, 0, p.x - r.maxX)
+                let dy: CGFloat = max(r.minY - p.y, 0, p.y - r.maxY)
+                best = min(best, hypot(dx, dy))
+            }
+            return best
+        }
+        var grid: [CGPoint] = []
+        for i in 1 ... 9 {
+            for j in 1 ... 9 {
+                let x: CGFloat = preview.minX + preview.width * CGFloat(i) / 10
+                let y: CGFloat = preview.minY + preview.height * CGFloat(j) / 10
+                grid.append(CGPoint(x: x, y: y))
+            }
+        }
+        guard let spot = grid.max(by: { clearance($0) < clearance($1) }) else { return }
+        // The handles' frames are their touch targets, and an unselected item takes touches only in its
+        // own box (prompt 329), so a spot a finger's half-width clear of every frame selects nothing.
+        XCTAssertGreaterThan(clearance(spot), 12, "an empty spot on the preview \(preview) clear of \(obstacles)")
+        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: spot.x, dy: spot.y)).tap()
+            usleep(800_000)
+        }
+    }
+
+    // MARK: Tour plumbing (prompts 319f, 319g)
+
+    /// Go files left by an earlier tour are removed, so none releases a stop; `EYE_TOUR_FROM` is read.
+    private func startTour() {
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+        for n in 1 ... 9 { try? FileManager.default.removeItem(at: tmp.appendingPathComponent("eyetour-go-\(n)")) }
+        tourFrom = Int(ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR_FROM"] ?? "") ?? 1
+    }
+
+    /// The person may have played the preview at a stop; the button's label says which ("Pause" while playing).
+    private func pauseIfPlaying() {
+        let play = app.buttons["studioPlayPause"]
+        if play.exists, play.label.localizedCaseInsensitiveContains("pause") {
+            step("Tap Pause", screen: "Studio editor") { play.tap(); usleep(500_000) }
+        }
+    }
+
+    /// The action bar's Text → type → Add; the new text is selected.
+    private func addTextFromTheBar(_ text: String) {
+        showTheActionBar()
+        // The HR tool may have left the bar at its far end: Text is off to the left. Its frame, not
         // `isHittable` (which throws for an element scrolled off screen), says when it is in view.
         let addText = app.buttons["studioAddText"]
         let bar = app.scrollViews["studioActionBar"]
@@ -458,38 +702,18 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         XCTAssertTrue(inView(), "Text is in view on the action bar")
         let alert = app.alerts["Add text"]
         step("Tap Text", screen: "Add text alert", until: alert) { addText.tap() }
-        step("Type \"SNAPPET\" and tap Add", screen: "Studio editor") {
+        step("Type \"\(text)\" and tap Add", screen: "Studio editor") {
             alert.textFields.firstMatch.tap()
-            alert.textFields.firstMatch.typeText("SNAPPET")
+            alert.textFields.firstMatch.typeText(text)
             alert.buttons["Add"].tap()
         }
-        hold(3, "a text and the tile: drag and pinch them")
-
-        let preview = any("studioPreview")
-        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
-            preview.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.08)).tap()
-            usleep(800_000)
-        }
-        // The person may have paused it at a stop; the symbol's label says which ("Pause" while playing).
-        if play.label.localizedCaseInsensitiveContains("pause") {
-            step("Tap Pause", screen: "Studio editor") { play.tap(); usleep(500_000) }
-        }
-        seekToStart()
-        hold(4, "before Save to original: the live text and tile at the start")
-
-        try saveToOriginal()
-        seekToStart()
-        hold(5, "after Save to original: the baked text and tile at the start")
-        // The person may have left for another app (Photos, to compare) after the last answer: the
-        // checks are done, so the tour ends without acting, and the clean-up runs as always.
-        if app.state == .runningForeground { closeStudio() }
     }
 
     private var tourFrom = 1
 
-    /// The tour holds for a person, so it must never start its seed unasked: skip before the launch.
+    /// A tour holds for a person, so it must never start its seed unasked: skip before the launch.
     override func setUpWithError() throws {
-        if name.contains("testGuidedEyeCheckTour"), ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR"] != "1" {
+        if name.contains("testGuided"), ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR"] != "1" {
             throw XCTSkip("opt-in: TEST_RUNNER_SNAPPET_EYE_TOUR=1; holds for a person at each stop")
         }
         try super.setUpWithError()
@@ -604,13 +828,32 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         }
     }
 
+    /// Back to 0 s by dragging the ruler to the right, from just right of the playhead line (prompt 319g).
+    /// Not the lane under the clip: that is the overlays' lane, where a drag on a text's bar moves the
+    /// text's time window instead of the playhead. Not the clip strip: a start within 22 points of the
+    /// selected clip's edge is a trim (`StudioTimelineTouch.target`), and just after the clip's start
+    /// that is right of the playhead. A drag that starts above the strip always scrubs (prompt 324; the
+    /// ruler scrub is checked in `testExportCancelAndScrubbing`). Reads the playhead after each drag.
     private func seekToStart() {
-        for _ in 0 ..< 6 {
-            guard let t = Double(debug("playhead")), t > 0.001 else { return }
-            step("Drag the timeline back to the start", screen: "Studio editor") {
-                scrubForward(points: -min(380, CGFloat(t) * 50 + 20))
+        let playhead = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Playhead'")).firstMatch
+        for _ in 0 ..< 15 {
+            guard let t = Double(debug("playhead")), t > 0.001 else { break }
+            guard playhead.waitForExistence(timeout: 5) else { XCTFail("no playhead"); return }
+            let line = playhead.frame
+            let start = CGPoint(x: line.midX + 12, y: line.midY - 57)   // −57: the ruler, above the strip
+            // The drag ends on screen (about 3.5 s of timeline on a 390-point screen); the loop does the rest.
+            let room = app.frame.maxX - start.x - 8
+            let distance = min(room, CGFloat(t) * 50 + 20)
+            step("Drag the ruler \(Int(distance)) points right (back towards the start)", screen: "Studio editor") {
+                let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: start.x, dy: start.y))
+                from.press(forDuration: 0.15, thenDragTo: from.withOffset(CGVector(dx: distance, dy: 0)),
+                           withVelocity: .slow, thenHoldForDuration: 0.4)
+                usleep(400_000)
             }
         }
+        let now = Double(debug("playhead")) ?? -1
+        print("STUDIO-DEVICE seek to start: playhead \(now)")
+        XCTAssertEqual(now, 0, accuracy: 0.05, "the playhead is back at the start")
     }
 
     /// Drag the timeline to the left from the playhead's line, `dy` points below its middle:
@@ -627,7 +870,9 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
 
     private func addHeartRateTile() { setHeartRateTile(on: true) }
 
-    private func setHeartRateTile(on: Bool) {
+    /// `design`: a `HRTileTemplate` raw value to pick in the sheet once the tile is on (prompt 319g).
+    private func setHeartRateTile(on: Bool, design: String? = nil) {
+        showTheActionBar()
         let bar = app.scrollViews["studioActionBar"]
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         let tool = app.buttons["studioHRTool"]
@@ -643,6 +888,11 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
             }
         }
         XCTAssertEqual(enable.value as? String, want)
+        if on, let design {
+            let card = app.buttons["studioTileTemplate.\(design)"]
+            XCTAssertTrue(card.waitForExistence(timeout: 5), "the sheet offers the \(design) design")
+            step("Pick the \(design) tile design", screen: "Heart-rate tile sheet") { card.tap(); usleep(500_000) }
+        }
         let title = app.staticTexts["Heart-rate tile"]
         step("Close the sheet", screen: "Studio editor") {
             if title.exists {
