@@ -513,7 +513,9 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
              + "dark wedges at both ends of its bar on the timeline?")
 
         // 6. A Studio edit of the tile wins in the feed (prompt 331): another design, then the feed.
+        // The text is still selected from stop 5, so the overlay panel stands where the action bar was.
         pauseIfPlaying()
+        showTheActionBar()
         setHeartRateTile(on: true, design: "ring")
         print("EYETOUR studio tile \(debug("tile"))")
         closeStudio()
@@ -527,6 +529,8 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         try saveToOriginal()
         closeStudio()
         try showTheSeededPost()
+        // The person may have swiped the carousel at stop 6: back to the first clip, the one just baked.
+        showTheFirstClip()
         // The last stop is in the feed: nothing is left to close after it, so a person who went to
         // another app (Photos, to compare) after answering does not fail the tour; the clean-up runs.
         hold(7, "the Clips feed after Save to original on the first clip — does it show Baked ✓, with the Ring "
@@ -538,13 +542,56 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     private func showTheSeededPost() throws {
         let feed = app.scrollViews["clips.feed"]
         step("Tap the Clips tab", screen: "Clips feed", until: feed, timeout: 15) { app.tabBars.buttons["Clips"].tap() }
-        let page = app.descendants(matching: .any).matching(identifier: "clips.post.page").firstMatch
-        let onScreen = { page.exists && feed.frame.contains(CGPoint(x: page.frame.midX, y: page.frame.midY)) }
+        // Whichever page of the carousel is showing (the person may have swiped it).
+        let onScreen = { self.visiblePage(in: feed) != nil }
         for _ in 0 ..< 6 where !onScreen() {
             guard guardFront(before: "scroll the Clips feed") else { return }
             step("Swipe the feed up to the seeded post", screen: "Clips feed") { feed.swipeUp(); usleep(500_000) }
         }
         XCTAssertTrue(onScreen(), "the seeded post is on screen")
+    }
+
+    /// The page of the seeded post's carousel whose middle is on screen, judged by frames.
+    private func visiblePage(in feed: XCUIElement) -> XCUIElement? {
+        let screen = feed.frame
+        let pages = app.descendants(matching: .any).matching(identifier: "clips.post.page").allElementsBoundByIndex
+        return pages.first { page in
+            let f = page.frame
+            return page.exists && screen.contains(CGPoint(x: f.midX, y: f.midY))
+        }
+    }
+
+    /// Drags the carousel right until its counter reads "1/…" (the first clip). The counter shows on a
+    /// post with more than one clip, as the seed's has; a drag by most of the page's width moves one page.
+    private func showTheFirstClip() {
+        let feed = app.scrollViews["clips.feed"]
+        let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '1/'")).firstMatch
+        for _ in 0 ..< 4 where !first.exists {
+            guard guardFront(before: "swipe the carousel"), let page = visiblePage(in: feed) else { break }
+            let f = page.frame
+            step("Drag the carousel right (towards the first clip)", screen: "Clips feed") {
+                let from = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: f.minX + f.width * 0.15, dy: f.midY))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: f.width * 0.7, dy: 0)),
+                           withVelocity: .default, thenHoldForDuration: 0.1)
+                usleep(800_000)
+            }
+        }
+        XCTAssertTrue(first.exists, "the carousel shows the post's first clip")
+    }
+
+    /// With an overlay selected the overlay panel stands where the action bar was (`StudioEditorView`):
+    /// its Done deselects, or else an empty spot of the preview does, whatever the person left selected.
+    private func showTheActionBar() {
+        let bar = app.scrollViews["studioActionBar"]
+        guard !bar.exists else { return }
+        let done = app.buttons["Done"].firstMatch
+        if done.exists {
+            step("Tap Done on the overlay panel (deselect)", screen: "Studio editor", until: bar, timeout: 5) { done.tap() }
+        } else {
+            deselectOnThePreview()
+            XCTAssertTrue(bar.waitForExistence(timeout: 5), "the action bar is back")
+        }
     }
 
     /// Back to the session the Gym Tracker tab left open (or open it again), then the clip.
@@ -630,6 +677,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
 
     /// The action bar's Text → type → Add; the new text is selected.
     private func addTextFromTheBar(_ text: String) {
+        showTheActionBar()
         // The HR tool may have left the bar at its far end: Text is off to the left. Its frame, not
         // `isHittable` (which throws for an element scrolled off screen), says when it is in view.
         let addText = app.buttons["studioAddText"]
@@ -780,13 +828,30 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         }
     }
 
+    /// Back to 0 s by dragging the clip strip to the right, from just right of the playhead line (prompt
+    /// 319g). Not from the lane under the clip: that is the overlays' lane, where a drag on a text's bar
+    /// moves the text's time window instead of the playhead. Not from left of the line either: near the
+    /// clip's start that is the selected clip's leading trim handle. Reads the playhead after each drag.
     private func seekToStart() {
-        for _ in 0 ..< 6 {
-            guard let t = Double(debug("playhead")), t > 0.001 else { return }
-            step("Drag the timeline back to the start", screen: "Studio editor") {
-                scrubForward(points: -min(380, CGFloat(t) * 50 + 20))
+        let playhead = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Playhead'")).firstMatch
+        for _ in 0 ..< 15 {
+            guard let t = Double(debug("playhead")), t > 0.001 else { break }
+            guard playhead.waitForExistence(timeout: 5) else { XCTFail("no playhead"); return }
+            let line = playhead.frame
+            let start = CGPoint(x: line.midX + 12, y: line.midY - 16)   // −16: the clip strip
+            // The drag ends on screen (about 3.5 s of timeline on a 390-point screen); the loop does the rest.
+            let room = app.frame.maxX - start.x - 8
+            let distance = min(room, CGFloat(t) * 50 + 20)
+            step("Drag the clip strip \(Int(distance)) points right (back towards the start)", screen: "Studio editor") {
+                let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: start.x, dy: start.y))
+                from.press(forDuration: 0.15, thenDragTo: from.withOffset(CGVector(dx: distance, dy: 0)),
+                           withVelocity: .slow, thenHoldForDuration: 0.4)
+                usleep(400_000)
             }
         }
+        let now = Double(debug("playhead")) ?? -1
+        print("STUDIO-DEVICE seek to start: playhead \(now)")
+        XCTAssertEqual(now, 0, accuracy: 0.05, "the playhead is back at the start")
     }
 
     /// Drag the timeline to the left from the playhead's line, `dy` points below its middle:
@@ -805,6 +870,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
 
     /// `design`: a `HRTileTemplate` raw value to pick in the sheet once the tile is on (prompt 319g).
     private func setHeartRateTile(on: Bool, design: String? = nil) {
+        showTheActionBar()
         let bar = app.scrollViews["studioActionBar"]
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         let tool = app.buttons["studioHRTool"]

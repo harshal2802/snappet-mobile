@@ -57,7 +57,15 @@ test owns, deleted at the end) and prompt 320's test store.
    (319f's tour, the text and tile bake tests) now taps the grid point of the preview farthest from the frames of the
    tile, every overlay, every resize handle and the seed's debug buttons (`deselectOnThePreview()`). This tour's own
    stops select by tapping and never deselect.
-5. Nothing is asserted about what the person sees. The test prints `studioDebug.tile` and
+5. **From the review of #520:** (a) a selected text replaces the action bar with its panel, so before the HR tool
+   or Text the test deselects (`showTheActionBar()`: the panel's Done, else an empty spot), whatever the person left
+   selected; without it stop 6 never found the bar. (b) `seekToStart()` drags the clip strip from just right of the
+   playhead, not the lane under the clip (the overlays' lane, where it moved the text's 0–3 s window instead of
+   the playhead; this also hit 319f's stop 4), and checks `studioDebug.playhead` is back at 0. (c) Stop 7 drags the
+   carousel back to its first clip (the "1/3" counter) and finds the post by whichever page is on screen.
+6. A whole-class run with `TEST_RUNNER_SNAPPET_EYE_TOUR=1` runs both tours (319f, then this one, each with its own
+   seed launch) back to back; use `-only-testing:…/testGuidedImprovementsTour` for this one alone.
+7. Nothing is asserted about what the person sees. The test prints `studioDebug.tile` and
    `studioDebug.selectedOverlay` at stops 2, 3, 5 and 6 for the report.
 
 ## Not in scope
