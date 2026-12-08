@@ -359,6 +359,12 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
         try openStudio(for: clipA)
         XCTAssertEqual(debug("previewBPM"), "none", "a new project has no heart-rate tile")
         addHeartRateTile()
+        // Prompt 331: the tile starts as the feed's default the seed saved (hero, at the top), not the
+        // built-in Broadcast band at the bottom.
+        let tileInfo = debug("tile").split(separator: " ")
+        XCTAssertEqual(tileInfo.first, "hero", "the tile starts from the feed default: \(debug("tile"))")
+        let centerY = Double(tileInfo.last?.split(separator: ",").last ?? "") ?? 1
+        XCTAssertLessThan(centerY, 0.5, "at the top, where the feed draws it: \(debug("tile"))")
         let readings = try readAtStartMiddleAndLate(clipA)
         report(clipA, readings)
         closeStudio()

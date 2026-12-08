@@ -54,10 +54,10 @@ enum HRTileStyle {
 /// catalog (so persisted tiles + the studio walkthrough UITest's `studioTileTemplate.<raw>` ids keep
 /// working); only the visual language, default frames, and spawn sets changed.
 ///
-/// **Default = `hero` (Glass Hero Card), with the sparkline chart ON** — the most premium + legible +
-/// general-purpose design (see `HROverlayConfig.default` / the editor's `toggleHROverlay`).
+/// The Studio's tile starts as the user's Clips feed default (`ClipOverlayStyle.studioStartTile`, the
+/// editor's `toggleHROverlay`, prompt 331): the built-in Broadcast scorebug unless the ✎ sheet set another.
 enum HRTileTemplate: String, Codable, CaseIterable, Sendable, Identifiable {
-    /// **Glass Hero Card — the default.** Giant BPM hero + zone pill, a sparkline under it, then ≤3
+    /// **Glass Hero Card.** Giant BPM hero + zone pill, a sparkline under it, then ≤3
     /// value-only chips (AVG · PEAK · KCAL). Most legible the instant it's placed; safest over any footage.
     case hero
     /// **Zone Ring Cluster.** A %HRR effort arc coloured by zone with BPM centred; ≤2 chips below.

@@ -1304,12 +1304,18 @@ final class StudioEditorViewModel {
         // Anchor the tag to the selected clip's placed slot (whole-project fallback when none selected).
         let clipID = selectedClip?.id
         let slot = clipID.flatMap { id in placedClips.first { $0.clip.id == id } }
-        let overlay = OverlayItem(kind: .climbName, content: caption,
+        var overlay = OverlayItem(kind: .climbName, content: caption,
                                   startSec: slot?.startSec ?? 0,
                                   endSec: slot?.endSec ?? max(3, totalDuration),
                                   position: CGPoint(x: 0.5, y: 0.85),
                                   clipID: clipID,
                                   attemptNumber: effectiveAttemptNumber)
+        // Clear of the heart-rate tile (prompt 331 review): the tile now starts where the feed draws it,
+        // the Broadcast band against the bottom edge by default, which 0.85 lands inside.
+        overlay.position.y = StudioTileTagLayout.tagCenterY(
+            preferredY: overlay.position.y,
+            tagHeight: StudioTileTagLayout.tagHeight(lines: StudioTileTagLayout.tagLines(overlay), scale: overlay.scale),
+            tile: hrTile.map { StudioTileTagLayout.Span(center: $0.centerY, height: $0.height) })
         editOverlaysOnly { StudioProjectEditor.addOverlay($0, overlay) }
         selectedOverlayID = overlay.id
     }
@@ -1523,11 +1529,21 @@ final class StudioEditorViewModel {
 
     func toggleHROverlay() {
         if hrOverlay == nil {
-            // Enabling the overlay spawns the unified stat tile (the redesign, issue #163), defaulting to
-            // the premium **Glass Hero Card with the sparkline ON** — the most legible + general-purpose
-            // design, safest over any footage.
+            // Enabling the overlay spawns the unified stat tile (the redesign, issue #163) as the Clips
+            // feed draws it (prompt 331): the user's feed default (the ✎ sheet's `ClipOverlayDefaults`
+            // row, read from this editor's own model context; the built-in Broadcast scorebug when there
+            // is no row, as the feed shows), placed where a post places it on this canvas. Later edits
+            // here are the session's tile and win over the default in the feed, share and fullscreen.
             var cfg = HROverlayConfig.default
-            cfg.tile = HRTile.make(template: .hero)
+            var tile = ClipOverlayDefaults.style(in: context)
+                .studioStartTile(canvasAspect: previewRatio, restHR: hrRestHR)
+            // Clear of the climb tags already on the canvas (prompt 331 review, `StudioTileTagLayout`).
+            let tags = overlays.filter { $0.kind == .climbName }.map {
+                StudioTileTagLayout.Span(center: $0.position.y, height: StudioTileTagLayout.tagHeight(
+                    lines: StudioTileTagLayout.tagLines($0), scale: $0.scale))
+            }
+            tile.centerY = StudioTileTagLayout.tileCenterY(preferredY: tile.centerY, height: tile.height, tags: tags)
+            cfg.tile = tile
             editOverlaysOnly { var s = $0; s.hrOverlay = cfg; return s }
         } else {
             editOverlaysOnly { var s = $0; s.hrOverlay = nil; return s }
