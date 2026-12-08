@@ -315,6 +315,8 @@ struct StudioHRTimingDebugView: View {
                 element("studioDebug.report", Self.json(StudioHRTimingDebug.shared.current))
                 // Prompt 319: each clip on the timeline, with its row's baked state.
                 element("studioDebug.clips", Self.json(vm.debugClipSummaries))
+                // Prompt 330: the selected overlay's fades and keyframes ("none" with no selection).
+                element("studioDebug.selectedOverlay", vm.debugSelectedOverlay.map { Self.json($0) } ?? "none")
                 // Prompt 331: the tile's design and centre ("hero 0.29,0.12"), or "none".
                 element("studioDebug.tile", vm.hrTile.map {
                     String(format: "%@ %.2f,%.2f", $0.template.rawValue, $0.centerX, $0.centerY)

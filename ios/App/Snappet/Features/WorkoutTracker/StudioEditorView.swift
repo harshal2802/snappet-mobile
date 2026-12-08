@@ -49,6 +49,10 @@ struct StudioEditorView: View {
         VStack(spacing: 0) {
             topBar
             preview
+                // What a keyframe or a fade did, for a moment (prompt 330), with a tap on the phone.
+                .overlay(alignment: .bottom) { editNotice }
+                .animation(.easeInOut(duration: 0.2), value: vm.notice?.id)
+                .sensoryFeedback(.success, trigger: vm.notice?.id) { _, new in new != nil && vm.notice?.haptic == true }
             // While a render runs (an export or a bake) editing is locked (prompts 294, 301): the
             // controls are dimmed and off, and one line says why. The view model refuses edits as
             // well. The export's progress and Cancel in the preview stay usable.
@@ -553,6 +557,27 @@ struct StudioEditorView: View {
             .allowsHitTesting(vm.canEdit)
     }
 
+    // MARK: Edit notice (prompt 330)
+
+    @ViewBuilder private var editNotice: some View {
+        if let notice = vm.notice {
+            Text(notice.text)
+                .font(.caption.weight(.semibold)).multilineTextAlignment(.center)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Color.black.opacity(0.75), in: Capsule())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).padding(.bottom, 12)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+                .accessibilityIdentifier("studioNotice")
+                .task(id: notice.id) {
+                    AccessibilityNotification.Announcement(notice.text).post()
+                    try? await Task.sleep(for: .seconds(2))
+                    vm.clearNotice(notice.id)
+                }
+        }
+    }
+
     // MARK: Transport (play/pause + live timecode + undo/redo)
 
     private var transportBar: some View {
@@ -563,12 +588,18 @@ struct StudioEditorView: View {
             .accessibilityIdentifier("studioPlayPause")
             .accessibilityLabel(vm.isPlaying ? "Pause" : "Play")
             .disabled(!vm.state.canPlay)
+            // Looks disabled with nothing selected, but a tap still says why (prompt 330): a silent
+            // disabled diamond read as "keyframes don't work".
+            let canKeyframe = vm.selectedOverlay != nil
             Button { vm.addOverlayKeyframeAtPlayhead() } label: { Image(systemName: "diamond.fill").font(.caption) }
                 .accessibilityIdentifier("studioKeyframe")
                 // diamond.fill carries no default label — without this VoiceOver reads nothing (#79).
                 .accessibilityLabel("Add opacity keyframe")
-                .accessibilityHint("Keyframes the selected overlay's opacity at the playhead")
-                .disabled(vm.selectedOverlay == nil)
+                .accessibilityValue(canKeyframe ? "" : "Unavailable")
+                .accessibilityHint(canKeyframe
+                                   ? "Keyframes the selected overlay's opacity at the playhead"
+                                   : "Select a text, sticker or tag first")
+                .opacity(canKeyframe ? 1 : 0.35)
                 .help("Add an opacity keyframe for the selected overlay at the playhead")
             Spacer()
             Text("\(timecode(vm.currentTime)) / \(timecode(vm.totalDuration))")
@@ -656,9 +687,6 @@ struct StudioEditorView: View {
                         .foregroundStyle(SnappetColor.workout)
                     Text(ov.content).lineLimit(1).font(.subheadline)
                     Spacer()
-                    if !ov.opacityKeyframes.isEmpty {
-                        Text("\(ov.opacityKeyframes.count) kf").font(.caption2).foregroundStyle(.secondary)
-                    }
                     if ov.kind == .text || ov.kind == .climbName {
                         Button {
                             overlayTextTarget = ov.id; overlayTextDraft = ov.content
@@ -702,6 +730,13 @@ struct StudioEditorView: View {
                             .foregroundStyle(.secondary).frame(width: 40)
                     }
                 }
+                if StudioOverlayFade.supports(ov.kind) {
+                    HStack(spacing: 8) {
+                        fadeButton(.fadeIn, "arrow.up.right", id: "overlayFadeIn")
+                        fadeButton(.fadeOut, "arrow.down.right", id: "overlayFadeOut")
+                        Spacer()
+                    }
+                }
                 HStack {
                     Image(systemName: "circle.lefthalf.filled").font(.caption)
                     Slider(value: Binding(get: { ov.opacity },
@@ -712,8 +747,25 @@ struct StudioEditorView: View {
                     Button { vm.addOverlayKeyframeAtPlayhead() } label: {
                         Label("Keyframe", systemImage: "diamond").font(.caption2)
                     }
+                    .accessibilityIdentifier("overlayAddKeyframe")
+                    .accessibilityLabel("Add opacity keyframe here")
+                    .accessibilityHint("Saves this opacity at the playhead. Two keyframes with different opacity make a custom fade.")
                 }
-                Text("Drag the overlay on the preview to position it; pinch or use Size to scale it. Set opacity at two playhead times (Keyframe) to fade it.")
+                if !ov.opacityKeyframes.isEmpty {
+                    HStack {
+                        Image(systemName: "diamond.fill").font(.caption2).foregroundStyle(SnappetColor.workout)
+                        Text(ov.opacityKeyframes.count == 1 ? "1 keyframe (add another to animate)"
+                             : "\(ov.opacityKeyframes.count) keyframes")
+                            .font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Clear keyframes", role: .destructive) { vm.clearSelectedOverlayKeyframes() }
+                            .font(.caption2)
+                            .accessibilityIdentifier("overlayClearKeyframes")
+                    }
+                }
+                Text(StudioOverlayFade.supports(ov.kind)
+                     ? "Fade in / Fade out: one tap. For your own fade, move the playhead, set the opacity and tap Keyframe; do that at two times. Marks show on the overlay's timeline bar."
+                     : "Drag it on the preview to position it. To fade it, move the playhead, set the opacity and tap Keyframe; do that at two times.")
                     .font(.caption2).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -721,6 +773,24 @@ struct StudioEditorView: View {
             .foregroundStyle(.white)
             .background(Color(white: 0.05))
         }
+    }
+
+    /// A Fade in / Fade out switch for the selected overlay (prompt 330): filled when on.
+    private func fadeButton(_ edge: StudioOverlayFade.Edge, _ icon: String, id: String) -> some View {
+        let on = vm.selectedOverlayFade(edge)
+        return Button { vm.toggleSelectedOverlayFade(edge) } label: {
+            Label(edge.title, systemImage: on ? "checkmark" : icon)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Capsule().fill(on ? SnappetColor.workout : Color.white.opacity(0.12)))
+                .foregroundStyle(on ? Color.black : Color.white)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+        .accessibilityValue(on ? "On" : "Off")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityHint(on ? "Turns the \(edge.title.lowercased()) off"
+                           : "Fades the overlay \(edge == .fadeIn ? "in from its start" : "out at its end") over half a second")
     }
 
     private func overlayIcon(_ ov: OverlayItem) -> String {

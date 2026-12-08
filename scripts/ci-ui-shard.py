@@ -106,6 +106,7 @@ AREAS = {
         # The *Device* classes (prompt 319) skip themselves on the simulator and without opt-in.
         # PhotosAccessGrantUITests skips itself here too; CI runs it for real in the SnappetTests leg (prompt 322).
         "classes": ["StudioSelfCheckUITests", "StudioHRTimingUITests", "LiveWorkoutStudioWalkthroughTests", "StudioTimelineTouchUITests",
+                    "StudioOverlayFadeUITests",
                     "StudioSelfCheckDeviceUITests", "StudioPhotosDeviceUITests", "ReelHRDeviceUITests",
                     "StudioDeviceCleanUpUITests", "PhotosAccessGrantUITests"],
     },

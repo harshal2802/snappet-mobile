@@ -293,6 +293,13 @@ struct OverlayItem: Codable, Hashable, Sendable, Identifiable {
     var italicRaw: Bool? = nil
     /// Optional animated position/opacity over output time (value = the relevant scalar).
     var opacityKeyframes: [StudioKeyframe]
+    /// The one-tap **Fade in** / **Fade out** (prompt 330): seconds of a linear ramp from nothing at
+    /// the overlay's start, and to nothing at its end. `nil` = off. Relative to the overlay's window,
+    /// not absolute times like `opacityKeyframes`, so a fade follows a moved or trimmed window and a
+    /// climb tag's clip slot. Multiplies the keyframed (or fixed) opacity; the pure rule is
+    /// `StudioOverlayFade`. Optional → old projects decode unchanged.
+    var fadeInSec: Double? = nil
+    var fadeOutSec: Double? = nil
 
     init(id: UUID = UUID(), kind: Kind, content: String, startSec: Double = 0, endSec: Double = 3,
          position: CGPoint = CGPoint(x: 0.5, y: 0.5), scale: Double = 1,
@@ -301,7 +308,8 @@ struct OverlayItem: Codable, Hashable, Sendable, Identifiable {
          showsAttempt: Bool = false, attemptNumber: Int? = nil, showsSetter: Bool = false,
          colorHex: String = "#FFFFFF", highlightHex: String? = nil,
          font: StudioFont = .system, bold: Bool = true, italic: Bool = false,
-         opacityKeyframes: [StudioKeyframe] = []) {
+         opacityKeyframes: [StudioKeyframe] = [],
+         fadeInSec: Double? = nil, fadeOutSec: Double? = nil) {
         self.id = id
         self.kindRaw = kind.rawValue
         self.content = content
@@ -323,6 +331,8 @@ struct OverlayItem: Codable, Hashable, Sendable, Identifiable {
         self.boldRaw = bold
         self.italicRaw = italic
         self.opacityKeyframes = opacityKeyframes
+        self.fadeInSec = fadeInSec
+        self.fadeOutSec = fadeOutSec
     }
     var kind: Kind { Kind(rawValue: kindRaw) ?? .text }
     var font: StudioFont {
