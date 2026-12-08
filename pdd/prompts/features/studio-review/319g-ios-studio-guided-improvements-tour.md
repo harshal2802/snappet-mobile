@@ -52,7 +52,12 @@ test owns, deleted at the end) and prompt 320's test store.
    - Before acting after a stop the test pauses the preview if the person left it playing, and every action
      checks Snappet is in front (`step` / `guardFront`). Elements are reached by frames, not `isHittable`
      (319f's phone lesson); the action-bar drag to Text is 319f's, now a shared helper.
-4. Nothing is asserted about what the person sees. The test prints `studioDebug.tile` and
+4. **319f's deselect fixed here:** its tap at a fixed spot (0.12, 0.08 of the preview) now lands on the tile, which
+   since 331 starts as the seed's hero card at the top left, and would select it. Every deselect in the class
+   (319f's tour, the text and tile bake tests) now taps the grid point of the preview farthest from the frames of the
+   tile, every overlay, every resize handle and the seed's debug buttons (`deselectOnThePreview()`). This tour's own
+   stops select by tapping and never deselect.
+5. Nothing is asserted about what the person sees. The test prints `studioDebug.tile` and
    `studioDebug.selectedOverlay` at stops 2, 3, 5 and 6 for the report.
 
 ## Not in scope

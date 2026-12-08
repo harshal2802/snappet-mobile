@@ -14553,3 +14553,6 @@ opacity, "1 kf" as the only trace, six steps for a fade).
     Photos seed for one stop.
   - **Safety as 319f:** the seed's own assets and the test store only; skipped unless both opt-ins are set (the
     gate now matches every `testGuided…` test); the save reuses 319f's `saveToOriginal()`.
+  - **Deselect by frames, not a fixed spot:** 319f's deselect tap at (0.12, 0.08) of the preview now hits the tile
+    (since 331 it starts as the seed's hero card at the top left). `deselectOnThePreview()` taps the preview point
+    farthest from the tile's, overlays', handles' and debug buttons' frames; every deselect in the class uses it.

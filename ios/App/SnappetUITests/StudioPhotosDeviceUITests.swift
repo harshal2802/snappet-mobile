@@ -322,10 +322,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
             .matching(NSPredicate(format: "label == 'Text overlay' AND value == 'SNAPPET 310'")).firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 5), "the text is on the canvas")
         // Deselect (an empty spot of the canvas), so no selection ring is in the picture.
-        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
-            preview.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.08)).tap()
-            usleep(800_000)
-        }
+        deselectOnThePreview()
         XCTAssertFalse(chip.isSelected, "the text is not selected")
         XCTAssertEqual(try XCTUnwrap(Double(debug("playhead"))), 0, accuracy: 0.001, "still at the start")
         let box = chip.frame.insetBy(dx: -6, dy: -6)
@@ -373,10 +370,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         let tile = app.staticTexts.matching(NSPredicate(format: "identifier == 'studioPreview' AND label CONTAINS 'BPM'"))
             .firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 5), "the tile is on the preview")
-        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
-            preview.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.08)).tap()
-            usleep(800_000)
-        }
+        deselectOnThePreview()
         seekToStart()
         let liveReading = try reading()
         let box = tile.frame.insetBy(dx: -6, dy: -6)
@@ -435,11 +429,7 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         addTextFromTheBar("SNAPPET")
         hold(3, "a text and the tile: drag and pinch them")
 
-        let preview = any("studioPreview")
-        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
-            preview.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.08)).tap()
-            usleep(800_000)
-        }
+        deselectOnThePreview()
         pauseIfPlaying()
         seekToStart()
         hold(4, "before Save to original: the live text and tile at the start")
@@ -579,6 +569,46 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     private func tapMiddle(of element: XCUIElement) {
         let f = element.frame
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.midY)).tap()
+    }
+
+    /// Deselect by tapping the preview where nothing is: the point of a 9 × 9 grid over the preview
+    /// that is farthest from the tile, every overlay, every resize handle and the seed's debug
+    /// buttons, read from their frames now. A fixed spot no longer works: since prompt 331 the tile
+    /// starts where the feed draws it (the seed's hero card at the top left), where the old tap was.
+    private func deselectOnThePreview() {
+        // The preview's identifier is on everything inside it too: the preview is the largest.
+        let inPreview = app.descendants(matching: .any).matching(identifier: "studioPreview").allElementsBoundByIndex
+        guard let preview = inPreview.map({ $0.frame }).max(by: { $0.width * $0.height < $1.width * $1.height }),
+              preview.width > 0 else { XCTFail("no preview to tap"); return }
+        let obstacles = app.descendants(matching: .any).matching(NSPredicate(format:
+            "label ENDSWITH ' overlay' OR label BEGINSWITH 'Resize' OR (identifier == 'studioPreview' AND label CONTAINS 'BPM') "
+            + "OR identifier IN {'studioHRTile', 'studioDebug.revertInPhotos', 'studioDevice.deleteTestAssets'}"))
+            .allElementsBoundByIndex.map({ $0.frame }).filter { !$0.isEmpty && $0 != preview }
+        func clearance(_ p: CGPoint) -> CGFloat {
+            var best = CGFloat.greatestFiniteMagnitude
+            for r in obstacles {
+                let dx: CGFloat = max(r.minX - p.x, 0, p.x - r.maxX)
+                let dy: CGFloat = max(r.minY - p.y, 0, p.y - r.maxY)
+                best = min(best, hypot(dx, dy))
+            }
+            return best
+        }
+        var grid: [CGPoint] = []
+        for i in 1 ... 9 {
+            for j in 1 ... 9 {
+                let x: CGFloat = preview.minX + preview.width * CGFloat(i) / 10
+                let y: CGFloat = preview.minY + preview.height * CGFloat(j) / 10
+                grid.append(CGPoint(x: x, y: y))
+            }
+        }
+        guard let spot = grid.max(by: { clearance($0) < clearance($1) }) else { return }
+        // The handles' frames are their touch targets, and an unselected item takes touches only in its
+        // own box (prompt 329), so a spot a finger's half-width clear of every frame selects nothing.
+        XCTAssertGreaterThan(clearance(spot), 12, "an empty spot on the preview \(preview) clear of \(obstacles)")
+        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: spot.x, dy: spot.y)).tap()
+            usleep(800_000)
+        }
     }
 
     // MARK: Tour plumbing (prompts 319f, 319g)
