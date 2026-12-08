@@ -14426,6 +14426,23 @@ the export, as prompt 310 did for text, stickers and climb tags. No Studio compo
   (same range rule), or of the tile's size about its centre (each side in its minimum…1). Overlay labels name the
   kind ("Resize text, top-right corner"); the tile keeps "Resize, top-right corner", so tests can tell them apart
   inside the preview (whose identifier replaces its elements' own).
+- **The heart-rate tile is selectable, and only the selected item reaches past its box** (review of #517). Always-on
+  tile handles reaching 36 points out, on a layer above the overlay canvas, took the touches of any text near a tile
+  corner. The selection now holds the tile by its fixed overlay id (`StudioRenderPlan.hrTileOverlayID`), so it is one
+  value as before (a tile and a text are never both selected; tapping the empty canvas clears both); a tap or drag on
+  the tile selects it, and its handles show only then. The tile is drawn inside `StudioOverlayCanvas` in one stacking
+  order: empty canvas, tile, unselected overlays (the tile above them, as before), the selected overlay, and the tile
+  on top when it is the one selected. The tile's handles used to show without a selection; they now need a tap.
+- **The box's corner follows the finger, not the text's.** A text's picture (its box on the canvas) has a margin that
+  does not grow with the scale: on the simulator "Hi" is a 102-point box of which only about 20 points scale. A
+  proportional mapping pulled the corner 40 × 20 points and the box grew 12 % (the test measured it). The mapping
+  now picks the scale whose box corner is where the finger is, along the centre-to-corner line, measuring the box
+  at trial scales (`pictureSize` of the overlay with another scale: a text layout, no drawing) by the secant method
+  from the scale and twice it (`StudioCornerResize.overlayScale(from:corner:…measure:)`; a few steps a tick; a
+  linear box is exact in one; a box modelled as linear was still 11 % short on the simulator). While dragging, the box is drawn at that size and the
+  picture is scaled by new scale / old scale (its text then matches what the release draws), so nothing jumps.
+  The hit box is re-derived from the picture (`max(24, box)`), so a tiny sticker's outline does not jump either. The tile's VoiceOver adjust keeps its shape (one factor, capped where either side meets 1 or its
+  minimum) and moves its centre just enough to stay on the video.
 - **The UI test is in `StudioTimelineTouchUITests`**, not a new class: a new class needs a line in
   `scripts/ci-ui-shard.py`, and a change to that script runs the full UI suite (~8 h) on the PR.
 - **Correction to 319e (2026-12-03):** the settings restore's `synchronize` / `CFPreferencesAppSynchronize` was

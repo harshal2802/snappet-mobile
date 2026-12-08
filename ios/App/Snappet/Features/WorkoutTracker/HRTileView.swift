@@ -456,6 +456,12 @@ struct HRTileEditorView: View {
     let onFrame: (CGPoint, CGSize) -> Void
     /// A drag or a corner resize started (`true`) or ended (`false`).
     var onGesture: (Bool) -> Void = { _ in }
+    /// The tile is selected (prompt 329): only then does it show its corner handles, whose touch
+    /// targets reach past the tile. Unselected, it takes no touch outside its own box, so a text
+    /// next to its corner can be tapped and dragged.
+    var selected = false
+    /// A tap or a drag on the tile selects it.
+    var onSelect: () -> Void = {}
 
     @GestureState private var dragTranslation: CGSize = .zero
     @GestureState private var cornerDrag: CornerDrag?
@@ -481,11 +487,12 @@ struct HRTileEditorView: View {
                     .overlay(RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(SnappetColor.workout, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
                     .offset(x: outline.center.x - committedCenter.x, y: outline.center.y - committedCenter.y)
-                cornerHandles(committedSize: committedSize, rect: rect)
+                if selected { cornerHandles(committedSize: committedSize, rect: rect) }
             }
             .position(x: committedCenter.x + dragTranslation.width,
                       y: committedCenter.y + dragTranslation.height)
             .gesture(moveGesture(committedCenter: committedCenter, rect: rect))
+            .simultaneousGesture(TapGesture().onEnded { onSelect() })
         }
         .allowsHitTesting(true)
         .onChange(of: isIdle) { _, idle in
@@ -509,14 +516,14 @@ struct HRTileEditorView: View {
                 .contentShape(Rectangle())
                 .accessibilityElement()
                 .accessibilityLabel(compositorText ?? "Heart-rate tile")
-                .accessibilityAddTraits(.isStaticText)
+                .accessibilityAddTraits(selected ? [.isStaticText, .isSelected] : .isStaticText)
         }
     }
 
     private func moveGesture(committedCenter: CGPoint, rect: CGRect) -> some Gesture {
         DragGesture(minimumDistance: 1)
             .updating($dragTranslation) { v, s, _ in s = v.translation }
-            .onChanged { _ in beginGesture() }
+            .onChanged { _ in onSelect(); beginGesture() }
             .onEnded { v in
                 let dropped = CGPoint(x: committedCenter.x + v.translation.width,
                                       y: committedCenter.y + v.translation.height)
@@ -548,9 +555,10 @@ struct HRTileEditorView: View {
                                    accessibilityLabel: "Resize, \(corner.name) corner",
                                    accessibilityIdentifier: "studioHRTileCorner",
                                    onAdjust: { grow in
-                                       onFrame(tile.center, StudioCornerResize.steppedTileSize(
-                                           tile.size, grow: grow,
-                                           minimum: CGSize(width: HRTile.minWidth, height: HRTile.minHeight)))
+                                       let r = StudioCornerResize.steppedTile(
+                                           center: tile.center, size: tile.size, grow: grow,
+                                           minimum: CGSize(width: HRTile.minWidth, height: HRTile.minHeight))
+                                       onFrame(r.center, r.size)
                                    })
                     .position(StudioCornerResize.touchCenter(
                         cornerAt: CGPoint(x: (s.width / 2) * corner.x + s.width / 2,

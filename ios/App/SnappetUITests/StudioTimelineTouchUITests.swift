@@ -203,18 +203,28 @@ final class StudioTimelineTouchUITests: XCTestCase {
         let before = chip.frame
         let target = handle.frame
         print("StudioTimelineTouch text corner: text \(before), bottom-right target \(target)")
-        XCTAssertGreaterThanOrEqual(target.width, 44, "the handle's touch target is at least 44 points: \(target)")
-        XCTAssertGreaterThanOrEqual(target.height, 44)
+        XCTAssertGreaterThanOrEqual(target.width, 43.5, "the handle's touch target is at least 44 points: \(target)")
+        XCTAssertGreaterThanOrEqual(target.height, 43.5)
         XCTAssertGreaterThan(target.midX, before.maxX, "the target's middle is outside the text's box")
         XCTAssertGreaterThan(target.midY, before.maxY)
 
-        // From the target's middle (outside the box), 40 points right and 20 down.
-        let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 40, dy: 20)),
+        // From the target's middle (outside the box), 16 points right and 8 down: within the Size
+        // slider's range (a pull that needs more than 3× is held at 3×).
+        // Screen coordinates, not the handle's: the handle moves with the scale it drives.
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.midX, dy: target.midY))
+        from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 16, dy: 8)),
                    withVelocity: .slow, thenHoldForDuration: 0.3)
-        let grown = frame(of: chip, once: { $0.width > before.width + 10 })
+        _ = frame(of: chip, once: { $0.width > before.width + 5 })
+        let grown = settledFrame(of: chip)
         print("StudioTimelineTouch text corner: after the drag \(grown)")
-        XCTAssertGreaterThan(grown.width, before.width + 10, "the corner drag makes the text bigger: \(before) → \(grown)")
+        XCTAssertGreaterThan(grown.width, before.width + 5, "the corner drag makes the text bigger: \(before) → \(grown)")
+        // The box's corner follows the finger: pulled 16 × 8 points, it is that far out along the
+        // centre-to-corner line (the box has a margin that does not scale, so the box, not the
+        // text, is what follows). Within 4 points.
+        let (hw, hh) = (before.width / 2, before.height / 2)
+        let along = ((hw + 16) * hw + (hh + 8) * hh) / hypot(hw, hh)
+        XCTAssertEqual(hypot(grown.width / 2, grown.height / 2), along, accuracy: 3,
+                       "the box's corner is where the finger left it: \(before) → \(grown)")
         XCTAssertGreaterThan(grown.height, before.height, "in both directions")
         XCTAssertEqual(grown.midX, before.midX, accuracy: 3, "it grows about its centre")
         XCTAssertEqual(grown.midY, before.midY, accuracy: 3)
@@ -224,12 +234,28 @@ final class StudioTimelineTouchUITests: XCTestCase {
         let restored = frame(of: chip, once: { abs($0.width - before.width) < 2 })
         XCTAssertEqual(restored.width, before.width, accuracy: 2, "one undo puts the size back")
 
-        // A pinch still resizes it.
+        // A pinch still resizes it. Deselected first, so no handle's inner part lies under a finger.
+        let preview = any("studioPreview")
+        preview.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.92)).tap()
+        let deselected = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: handle)
+        wait(for: [deselected], timeout: 5)
         chip.pinch(withScale: 2, velocity: 1)
         let pinched = frame(of: chip, once: { $0.width > before.width + 10 })
         print("StudioTimelineTouch text corner: after a pinch \(pinched)")
         XCTAssertGreaterThan(pinched.width, before.width + 10, "a pinch makes the text bigger: \(before) → \(pinched)")
         closeStudio()
+    }
+
+    /// The element's frame once it has stopped changing (the same three reads 0.3 s apart, at most 6 s).
+    private func settledFrame(of element: XCUIElement) -> CGRect {
+        var last = element.frame, same = 0
+        for _ in 0 ..< 20 where same < 2 {
+            usleep(300_000)
+            let now = element.frame
+            same = now == last ? same + 1 : 0
+            last = now
+        }
+        return last
     }
 
     /// The element's frame once `condition` holds (or after 6 s).

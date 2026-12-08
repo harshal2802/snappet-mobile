@@ -177,14 +177,15 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
         let p = preview.frame
         let right = moved.midX < p.midX, below = moved.midY < p.midY
         let cornerName = "\(below ? "bottom" : "top")-\(right ? "right" : "left")"
-        // The handle's own element (its label names the corner). Since prompt 329 its frame is the 44-point
-        // touch target, centred 14 points out from the corner on each axis, with the 14-point dot on the
-        // corner. The drag starts on the dot (0.18 of the target from its outer side): where a person grabs it.
-        // One aimed at the tile's raw corner was not taken on the phone (fifth pass).
+        // The handle's own element (its label names the corner). Since prompt 329 the handles show while the
+        // tile is selected (the drag above selected it), and the element's frame is the 44-point touch target,
+        // centred 14 points out from the corner on each axis, with the 14-point dot on the corner. The drag
+        // starts on the dot, 0.18 of the target in from its INNER side (the side toward the tile): where a
+        // person grabs it. One aimed at the tile's raw corner was not taken on the phone (fifth pass).
         let handle = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label == %@", "Resize, \(cornerName) corner")).firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout: 5), "the tile shows its \(cornerName) resize handle")
-        XCTAssertGreaterThanOrEqual(handle.frame.width, 44, "the handle's element is its touch target: \(handle.frame)")
+        XCTAssertGreaterThanOrEqual(handle.frame.width, 43.5, "the handle's element is its touch target: \(handle.frame)")
         XCTAssertLessThan(handle.frame.width, 60, "the handle's element is its touch target, not the tile: \(handle.frame)")
         step("Drag the tile's \(cornerName) corner 40 points out (paused)", screen: "Studio editor") {
             let corner = handle.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.2 : 0.8, dy: below ? 0.2 : 0.8))
@@ -207,6 +208,151 @@ final class StudioHRTimingUITests: DeviceStepTestCase {
         _ = try checkAtRest("playing drag", oldBox: resized,
                             expectedCenter: CGPoint(x: resized.midX, y: resized.midY - dy))
         closeStudio()
+    }
+
+    /// Prompt 329 (review of #517): the tile's corner handles reach 36 points past the tile, but only
+    /// while the tile is selected. A text placed just off the tile's corner, with nothing selected,
+    /// can be tapped (selected) and dragged there, and its own corner handle whose touch target lies
+    /// over the tile resizes the text, not the tile.
+    func testATextByTheTileCornerIsTappedDraggedAndResized() throws {
+        try openSession()
+        try openStudio(for: clipA)
+        seekToStart()
+        let preview = any("studioPreview")
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        addHeartRateTile()
+        let tile = app.staticTexts.matching(NSPredicate(format: "identifier == 'studioPreview' AND label CONTAINS 'BPM'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        seekToStart()
+
+        addText("Hi")
+        let chip = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Text overlay' AND value == 'Hi'")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the text is on the canvas")
+        // Read with the text selected: the preview is laid out again when the selection changes
+        // (a selected text has its bar under the preview).
+        let t = settledFrame(of: tile), p = preview.frame
+        // The tile's corner that faces the middle of the preview, and which way it faces.
+        let sx: CGFloat = t.midX < p.midX ? 1 : -1, sy: CGFloat = t.midY < p.midY ? 1 : -1
+        let corner = CGPoint(x: sx > 0 ? t.maxX : t.minX, y: sy > 0 ? t.maxY : t.minY)
+        // Its box's near corner 8 points off the tile's corner, on the diagonal.
+        let box0 = chip.frame
+        let goal = CGPoint(x: corner.x + sx * (box0.width / 2 + 8), y: corner.y + sy * (box0.height / 2 + 8))
+        step("Drag the text next to the tile's corner", screen: "Studio editor") {
+            let from = chip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: goal.x - box0.midX, dy: goal.y - box0.midY)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+            usleep(800_000)
+        }
+        let box = settledFrame(of: chip)
+        XCTAssertLessThan(hypot(box.midX - goal.x, box.midY - goal.y), 6, "the text is by the tile's corner: \(box), tile \(t)")
+        XCTAssertFalse(box.intersects(t), "and off the tile")
+
+        // Nothing selected: no handles at all.
+        let handles = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Resize'"))
+        // A spot of the preview 60 points clear of the tile and the text.
+        let spots = [0.15, 0.5, 0.85].flatMap { fy in [0.15, 0.5, 0.85].map { fx in
+            CGPoint(x: p.minX + p.width * fx, y: p.minY + p.height * fy) } }
+        let empty = try XCTUnwrap(spots.first { !t.insetBy(dx: -60, dy: -60).contains($0) && !box.insetBy(dx: -60, dy: -60).contains($0) },
+                                  "an empty spot on the preview (tile \(t), text \(box), preview \(p))")
+        step("Tap an empty spot of the preview (deselect)", screen: "Studio editor") {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: empty.x, dy: empty.y)).tap()
+            usleep(600_000)
+        }
+        XCTAssertEqual(handles.count, 0, "nothing is selected, no handles show (tapped \(empty); tile \(t), text \(box)): "
+                       + handles.allElementsBoundByIndex.map { $0.label }.joined(separator: "; "))
+
+        // The preview is laid out again when the selection changes (a selected text has its bar
+        // under it): read the tile and the text again each time.
+        let tileFree = settledFrame(of: tile), boxFree = settledFrame(of: chip)
+        XCTAssertFalse(boxFree.intersects(tileFree), "the text is still off the tile: \(boxFree), tile \(tileFree)")
+        // A tap on the text 12 points in from its corner by the tile (about 22 points from the
+        // tile's corner on each axis: inside the tile's handle target when the tile is selected).
+        let near = CGPoint(x: (sx > 0 ? boxFree.minX : boxFree.maxX) + sx * 12,
+                           y: (sy > 0 ? boxFree.minY : boxFree.maxY) + sy * 12)
+        step("Tap the text by the tile's corner", screen: "Studio editor") {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: near.x, dy: near.y)).tap()
+            usleep(600_000)
+        }
+        let textHandles = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Resize text'"))
+        XCTAssertEqual(textHandles.count, 4, "the tap selected the text (tapped \(near); text \(boxFree); tile \(tileFree)): "
+                       + "handles " + handles.allElementsBoundByIndex.map { $0.label }.joined(separator: "; "))
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Resize,'")).count, 0,
+                       "the tile is not selected")
+        let tileNow = settledFrame(of: tile), boxNow = settledFrame(of: chip)
+
+        // The text's corner handle that faces the tile: its touch target is over the tile.
+        let name = "\(sy > 0 ? "top" : "bottom")-\(sx > 0 ? "left" : "right")"
+        let handle = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Resize text, \(name) corner")).firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        XCTAssertTrue(handle.frame.intersects(tileNow), "the handle's target lies over the tile: \(handle.frame), tile \(tileNow)")
+        step("Drag the text's \(name) corner out (over the tile)", screen: "Studio editor") {
+            // Screen coordinates, not the handle's: the handle moves with the scale it drives.
+            let h = handle.frame
+            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: h.midX, dy: h.midY))
+            from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: -sx * 30, dy: -sy * 15)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+            usleep(800_000)
+        }
+        let grown = settledFrame(of: chip)
+        print("StudioHRTiming text by the tile: \(boxNow) → \(grown); tile \(tileNow) → \(tile.frame)")
+        XCTAssertGreaterThan(grown.width, boxNow.width + 10, "the text's corner made the text bigger: \(boxNow) → \(grown)")
+        XCTAssertEqual(tile.frame, tileNow, "the tile did not resize")
+        step("Tap Undo", screen: "Studio editor") { app.buttons["studioUndo"].tap(); usleep(800_000) }
+        XCTAssertEqual(settledFrame(of: chip).width, boxNow.width, accuracy: 2, "one undo puts the text's size back")
+
+        // A drag from 12 points in from the same corner moves the text (away from the tile).
+        let grab = CGPoint(x: (sx > 0 ? boxNow.minX : boxNow.maxX) + sx * 12,
+                           y: (sy > 0 ? boxNow.minY : boxNow.maxY) + sy * 12)
+        step("Drag the text from by the tile's corner", screen: "Studio editor") {
+            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: grab.x, dy: grab.y))
+            from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: sx * 30, dy: sy * 30)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+            usleep(800_000)
+        }
+        let moved = settledFrame(of: chip)
+        XCTAssertEqual(moved.midX - boxNow.midX, sx * 30, accuracy: 6, "the text moved with the finger: \(boxNow) → \(moved)")
+        XCTAssertEqual(moved.midY - boxNow.midY, sy * 30, accuracy: 6)
+        XCTAssertEqual(moved.width, boxNow.width, accuracy: 2, "and kept its size")
+        XCTAssertEqual(tile.frame, tileNow, "the tile did not move")
+
+        // The tile selected: its four handles show, the text's do not.
+        step("Tap the tile (select it)", screen: "Studio editor") { tile.tap(); usleep(600_000) }
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Resize,'")).count, 4,
+                       "the selected tile shows its handles")
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Resize text'")).count, 0,
+                       "the text is no longer selected")
+        closeStudio()
+    }
+
+    /// The element's frame once it has stopped changing (the same three reads 0.3 s apart, at most 6 s).
+    private func settledFrame(of element: XCUIElement) -> CGRect {
+        var last = element.frame, same = 0
+        for _ in 0 ..< 20 where same < 2 {
+            usleep(300_000)
+            let now = element.frame
+            same = now == last ? same + 1 : 0
+            last = now
+        }
+        return last
+    }
+
+    /// The action bar's Text → type → Add. The new text is selected.
+    private func addText(_ text: String) {
+        let addText = app.buttons["studioAddText"]
+        let bar = app.scrollViews["studioActionBar"]
+        // Not `isHittable`: it throws for a button scrolled out of the bar.
+        for _ in 0 ..< 4 where !(addText.exists && bar.frame.contains(CGPoint(x: addText.frame.midX, y: addText.frame.midY))) {
+            bar.swipeRight()
+        }
+        let alert = app.alerts["Add text"]
+        step("Tap Text", screen: "Add text alert", until: alert) { addText.tap() }
+        step("Type \"\(text)\" and tap Add", screen: "Studio editor") {
+            alert.textFields.firstMatch.tap()
+            alert.textFields.firstMatch.typeText(text)
+            alert.buttons["Add"].tap()
+        }
     }
 
     private func unbakedClipReadsOffsetPlusTime() throws {

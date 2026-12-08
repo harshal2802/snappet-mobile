@@ -15,7 +15,7 @@ import SwiftUI
 /// Correctness: a chip/frame is placed against the **displayed video rect** (the aspect-fit area
 /// inside the player, via `ClipEditGeometry.displayRect`) using the SAME normalized values the export
 /// reads — so what you place is what renders.
-struct StudioOverlayCanvas: View {
+struct StudioOverlayCanvas<Tile: View>: View {
     let overlays: [OverlayItem]
     /// Canvas width:height (e.g. 9/16) — the preview video rect this layer aligns to.
     let ratio: CGFloat
@@ -56,6 +56,12 @@ struct StudioOverlayCanvas: View {
     let onFrame: (UUID, CGPoint, CGSize) -> Void  // video PiP: normalized centre + size (0…1)
     let onBaseFrame: (CGPoint, CGSize) -> Void     // base-video collage frame: normalized centre + size
 
+    /// The heart-rate tile's editor frame (prompt 329), drawn in this layer so the stacking is one
+    /// order: the empty canvas (tap to deselect), then the tile, then the overlays, with the
+    /// selected one on top. An item that is not selected takes no touch outside its own box.
+    var tileSelected = false
+    @ViewBuilder var tile: () -> Tile
+
     /// Guide lines reported live by the active frame gesture (cleared on end).
     @State private var activeGuides: [StudioGridLayout.Guide] = []
 
@@ -93,11 +99,15 @@ struct StudioOverlayCanvas: View {
                                    onGuides: { activeGuides = $0 })
                         .accessibilityIdentifier("studioBaseFrame")
                 }
+                // Over the overlays (as before) unless one is selected; above everything when it
+                // is selected itself.
+                tile()
+                    .zIndex(tileSelected ? 3 : 1)
                 ForEach(visibleOverlays) { overlay in
                     overlayView(overlay, rect: rect)
                         // The selected overlay's corner handles reach out past its box: keep them
-                        // above the overlays drawn after it.
-                        .zIndex(overlay.id == selectedID ? 1 : 0)
+                        // above the tile and the other overlays.
+                        .zIndex(overlay.id == selectedID ? 2 : 0)
                 }
             }
         }
@@ -426,7 +436,7 @@ private struct TextOverlayChip: View {
                 ForEach(StudioCornerResize.Corner.allCases, id: \.self) { corner in
                     cornerHandle(corner, center: CGPoint(x: base.x + dragTranslation.width,
                                                          y: base.y + dragTranslation.height),
-                                 hit: sizes.hit)
+                                 sizes: sizes)
                 }
             }
         }
@@ -440,25 +450,56 @@ private struct TextOverlayChip: View {
 
     /// The hit box and the drawn picture's size at the committed scale (points).
     private var chipSizes: (draw: CGSize, hit: CGSize) {
-        let k = canvasPixels.width > 0 ? rect.width / canvasPixels.width : 1
-        // Measured without drawing: a Size-slider tick never rasterises on the main thread.
-        let measured = (layer?.look).flatMap { StudioOverlayRaster.pictureSize(for: $0) } ?? .zero
-        return StudioRenderPlan.chipSizes(picture: measured, displayScale: k)
+        StudioRenderPlan.chipSizes(picture: pictureSize(of: overlay), displayScale: displayScale)
     }
 
-    /// The live scale on top of the committed one: a pinch times a corner drag.
-    private func liveScale(hit: CGSize) -> CGFloat {
-        guard let d = cornerDrag, overlay.scale > 0 else { return magnify }
-        let v = StudioCornerResize.cornerVector(d.corner, size: hit, rotationDegrees: overlay.rotationDegrees)
-        let scaled = StudioCornerResize.overlayScale(from: overlay.scale, cornerVector: v, translation: d.translation)
-        return magnify * CGFloat(scaled / overlay.scale)
+    /// Display points per canvas pixel.
+    private var displayScale: Double { canvasPixels.width > 0 ? rect.width / canvasPixels.width : 1 }
+
+    /// The compositor's picture of `item` in canvas pixels, measured without drawing (a Size-slider
+    /// tick never rasterises on the main thread).
+    private func pictureSize(of item: OverlayItem) -> CGSize {
+        let look = StudioRenderPlan.overlayLayer(item, canvas: canvasPixels, totalDuration: totalDuration)?.look
+        return look.flatMap { StudioOverlayRaster.pictureSize(for: $0) } ?? .zero
     }
 
-    /// One corner's handle, on the corner of the (turned, live-scaled) hit box around `center`.
-    private func cornerHandle(_ corner: StudioCornerResize.Corner, center: CGPoint, hit: CGSize) -> some View {
-        let committed = StudioCornerResize.cornerVector(corner, size: hit, rotationDegrees: overlay.rotationDegrees)
-        let k = liveScale(hit: hit)
-        let point = CGPoint(x: center.x + committed.dx * k, y: center.y + committed.dy * k)
+    /// The drawn picture at `scale` (points). A text's picture has a margin that does not scale
+    /// (its shadow), so it is not proportional to the scale; `StudioCornerResize` measures it to
+    /// make the box's corner, not the text, follow the finger.
+    private func drawSize(atScale scale: Double) -> CGSize {
+        var item = overlay
+        item.scale = scale
+        return StudioRenderPlan.chipSizes(picture: pictureSize(of: item), displayScale: displayScale).draw
+    }
+
+    /// The scale a corner drag of `corner` by `translation` gives.
+    private func cornerScale(_ corner: StudioCornerResize.Corner, translation: CGSize) -> Double {
+        StudioCornerResize.overlayScale(from: overlay.scale, corner: corner, rotationDegrees: overlay.rotationDegrees,
+                                        translation: translation, measure: drawSize(atScale:))
+    }
+
+    /// The hit box and drawn size now. A corner drag: the picture scaled as its content will be
+    /// (new scale / old), the box as the compositor's picture will be at the new scale (margin
+    /// included), at least `minimumHitSide`; so nothing jumps on release. A pinch scales both.
+    private func liveSizes(_ sizes: (draw: CGSize, hit: CGSize)) -> (draw: CGSize, hit: CGSize) {
+        let minSide = StudioRenderPlan.minimumHitSide
+        if let d = cornerDrag, overlay.scale > 0 {
+            let scaled = cornerScale(d.corner, translation: d.translation)
+            let k = CGFloat(scaled / overlay.scale) * magnify
+            let box = drawSize(atScale: scaled)
+            return (CGSize(width: sizes.draw.width * k, height: sizes.draw.height * k),
+                    CGSize(width: max(minSide, box.width * magnify), height: max(minSide, box.height * magnify)))
+        }
+        guard magnify != 1 else { return sizes }
+        let draw = CGSize(width: sizes.draw.width * magnify, height: sizes.draw.height * magnify)
+        return (draw, CGSize(width: max(minSide, draw.width), height: max(minSide, draw.height)))
+    }
+
+    /// One corner's handle, on the corner of the (turned, live) hit box around `center`.
+    private func cornerHandle(_ corner: StudioCornerResize.Corner, center: CGPoint,
+                              sizes: (draw: CGSize, hit: CGSize)) -> some View {
+        let live = StudioCornerResize.cornerVector(corner, size: liveSizes(sizes).hit, rotationDegrees: overlay.rotationDegrees)
+        let point = CGPoint(x: center.x + live.dx, y: center.y + live.dy)
         return StudioCornerHandle(corner: corner, rotationDegrees: overlay.rotationDegrees,
                                   accessibilityLabel: "Resize \(kindName), \(corner.name) corner",
                                   accessibilityIdentifier: "studioOverlayCorner",
@@ -471,8 +512,7 @@ private struct TextOverlayChip: View {
                     .updating($cornerDrag) { v, st, _ in st = CornerDrag(corner: corner, translation: v.translation) }
                     .onChanged { _ in beginCornerResize() }
                     .onEnded { v in
-                        onScale(StudioCornerResize.overlayScale(from: overlay.scale, cornerVector: committed,
-                                                                translation: v.translation))
+                        onScale(cornerScale(corner, translation: v.translation))
                         endCornerResize()
                     }
             )
@@ -521,8 +561,9 @@ private struct TextOverlayChip: View {
 
     /// The hit box and, when the chip draws, the picture at its own size; with the selection
     /// outline. Turned and pinched with the overlay.
-    private func chip(_ sizes: (draw: CGSize, hit: CGSize)) -> some View {
+    private func chip(_ committedSizes: (draw: CGSize, hit: CGSize)) -> some View {
         let look = layer?.look
+        let sizes = liveSizes(committedSizes)
         let opacity = canvasOpacity
         return ZStack {
             if opacity > 0.001, let look,
@@ -540,7 +581,6 @@ private struct TextOverlayChip: View {
         }
         .frame(width: sizes.hit.width, height: sizes.hit.height)
         .rotationEffect(.degrees(overlay.rotationDegrees))
-        .scaleEffect(liveScale(hit: sizes.hit))
     }
 
     /// The overlay's own opacity at the playhead (keyframes included), the compositor's rule.

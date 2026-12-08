@@ -51,6 +51,27 @@ Also in this PR, small leftovers from the review of #515:
   `onResizeGesture`). A cancelled drag ends on the next run loop, like the tile. The selected overlay is drawn
   above the others (`zIndex`) so its handles are not under a later overlay.
 
+### Review of #517 (same PR)
+
+An independent review found that the tile's handle targets (always on, reaching 36 points past the tile, and the tile
+layer stacked above the overlay canvas) took every touch within ~36 points of a tile corner: a text there could not be
+tapped or dragged, and a selected text's own handles under the tile's could not be grabbed. Fixed:
+
+- **The tile is selectable** (`vm.hrTileSelected` / `selectHRTile()`: the selection holds the tile's fixed overlay id
+  `StudioRenderPlan.hrTileOverlayID`, so a tile and an overlay are never selected at once and a tap on the empty canvas
+  deselects both). A tap or a drag on the tile selects it; its corner handles show only while it is selected.
+- **One stacking order**: the tile is drawn inside `StudioOverlayCanvas` (a view slot), above the empty canvas's
+  tap-to-deselect, above unselected overlays, below a selected overlay, and above everything when selected. So an item
+  that is not selected never takes a touch outside its own box.
+- Found while testing the fix: a text's box has a margin that does not scale (its shadow), so a proportional corner
+  mapping grew a "Hi" box only 12 % for a 40 × 20-point pull. The corner drag now makes the box's corner follow the
+  finger, measuring the box at trial scales (secant method, `StudioCornerResize.overlayScale(from:corner:…measure:)`);
+  the UI test checks the box's corner lands where the finger left it.
+- Nits: an overlay's live corner drag measures the drawn picture (not the ≥ 24-point hit box), so a tiny
+  sticker's outline does not jump on release; the tile's VoiceOver grow / shrink keeps its shape (both sides stop
+  together at 1 or the minimum) and moves the centre to keep it on the video (`StudioCornerResize.steppedTile`); a
+  test comment; the text test's pinch runs with nothing selected (no handle under a finger).
+
 ## Acceptance criteria
 
 - [x] A selected text / sticker / climb tag shows four corner handles; dragging one out grows it about its
@@ -62,6 +83,9 @@ Also in this PR, small leftovers from the review of #515:
 - [x] A simulator UI test drags a text's corner from outside its box and asserts it grew, undo restores it, and
   a pinch grows it (`StudioTimelineTouchUITests.testDraggingATextCornerMakesItBigger`).
 - [x] The tile's drag/resize UI test passes with the new target (`StudioHRTimingUITests`).
+- [x] A text placed just off the tile's corner, with nothing selected, is selected by a tap there and dragged from
+  there; its corner handle whose target lies over the tile resizes the text and not the tile; a tap on the tile
+  selects it and shows its handles (`StudioHRTimingUITests.testATextByTheTileCornerIsTappedDraggedAndResized`).
 - [x] `decisions.md` entry; knowledge graph updated; 319e wording corrected.
 - No golden frame changes: the canvas's handles are not in the video (the compositor draws nothing new).
 
@@ -83,6 +107,7 @@ Also in this PR, small leftovers from the review of #515:
   centre, follows the finger, no flicker; one Undo puts it back. The text's middle still drags it.
 - A sticker and a climb tag: the same. A turned text (rotation): handles on its turned corners.
 - Pinch still works; the Size slider matches the size after a corner drag.
-- The heart-rate tile: corners now grab from outside the tile too; the device test
+- The heart-rate tile: tap it to select it (its handles show only then); corners now grab from outside the tile
+  too; a text right next to an unselected tile's corner can be tapped and dragged; the device test
   `StudioHRTimingUITests.testTheTileFollowsADragAndAResizeWithOneTileAtRest` (owed from 319e) on the phone.
 - VoiceOver: a handle reads "Resize text, top-right corner, adjustable"; swipe up / down grows / shrinks.

@@ -506,7 +506,8 @@ struct StudioEditorView: View {
 
     /// WYSIWYG overlay editing layer: the hit boxes, selection and gestures of the text, stickers
     /// and climb tags the preview's compositor draws (prompt 310), and the picture-in-picture and
-    /// base frames. Positions map to the same normalized values the export reads.
+    /// base frames. Positions map to the same normalized values the export reads. The heart-rate
+    /// tile's frame is drawn in it (prompt 329), so the selected item, tile or overlay, is on top.
     private var overlayCanvas: some View {
         StudioOverlayCanvas(overlays: vm.canvasOverlays, ratio: vm.previewRatio,
                             selectedID: vm.selectedOverlayID,
@@ -527,13 +528,8 @@ struct StudioEditorView: View {
                             // A corner drag is one undo step, as a Size-slider drag is (prompt 329).
                             onResizeGesture: { $0 ? vm.beginGesture() : vm.endGesture() },
                             onFrame: { vm.setOverlayFrame($0, center: $1, size: $2) },
-                            onBaseFrame: { vm.setBaseFrame(center: $0, size: $1) })
-    }
-
-    /// The layers drawn over the video: the overlay canvas and the HR tile.
-    @ViewBuilder private var previewCanvas: some View {
-            overlayCanvas
-                .allowsHitTesting(vm.canEdit)   // nothing on the canvas moves while a render runs
+                            onBaseFrame: { vm.setBaseFrame(center: $0, size: $1) },
+                            tileSelected: vm.hrTileSelected) {
             // The unified HR stat tile: drawn by the preview's compositor (prompt 311, the export's
             // pixels); this is its draggable + corner-resizable frame, which draws the tile itself
             // only during a drag or resize. Any legacy free-floating-badge overlay is folded into a
@@ -541,6 +537,13 @@ struct StudioEditorView: View {
             if let tile = vm.canvasHRTile {   // nil over a baked clip (prompt 295)
                 hrTileFrame(tile)
             }
+        }
+    }
+
+    /// The layers drawn over the video: the overlay canvas, with the HR tile in it.
+    @ViewBuilder private var previewCanvas: some View {
+            overlayCanvas
+                .allowsHitTesting(vm.canEdit)   // nothing on the canvas moves while a render runs
     }
 
     private func hrTileFrame(_ tile: HRTile) -> some View {
@@ -551,7 +554,9 @@ struct StudioEditorView: View {
                                 canvasDraws: vm.canvasDrawsHRTile,
                                 compositorText: vm.compositorHRTileText,
                                 onFrame: { vm.setTileFrame(center: $0, size: $1) },
-                                onGesture: { vm.hrTileGestureChanged($0) })
+                                onGesture: { vm.hrTileGestureChanged($0) },
+                                selected: vm.hrTileSelected,
+                                onSelect: { vm.selectHRTile() })
             .allowsHitTesting(vm.canEdit)
     }
 
