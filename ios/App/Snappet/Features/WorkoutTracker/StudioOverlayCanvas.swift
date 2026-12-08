@@ -15,7 +15,7 @@ import SwiftUI
 /// Correctness: a chip/frame is placed against the **displayed video rect** (the aspect-fit area
 /// inside the player, via `ClipEditGeometry.displayRect`) using the SAME normalized values the export
 /// reads — so what you place is what renders.
-struct StudioOverlayCanvas: View {
+struct StudioOverlayCanvas<Tile: View>: View {
     let overlays: [OverlayItem]
     /// Canvas width:height (e.g. 9/16) — the preview video rect this layer aligns to.
     let ratio: CGFloat
@@ -50,8 +50,17 @@ struct StudioOverlayCanvas: View {
     let onScale: (UUID, Double) -> Void           // text/sticker/climbName: font scale (pinch)
     /// A text/sticker/climbName drag or pinch started (its id) or ended (`nil`).
     var onLiveEdit: (UUID?) -> Void = { _ in }
+    /// A text/sticker/climbName corner resize started (`true`) or ended (`false`): one undo step
+    /// per drag (`StudioEditorViewModel.beginGesture` / `endGesture`, prompt 329).
+    var onResizeGesture: (Bool) -> Void = { _ in }
     let onFrame: (UUID, CGPoint, CGSize) -> Void  // video PiP: normalized centre + size (0…1)
     let onBaseFrame: (CGPoint, CGSize) -> Void     // base-video collage frame: normalized centre + size
+
+    /// The heart-rate tile's editor frame (prompt 329), drawn in this layer so the stacking is one
+    /// order: the empty canvas (tap to deselect), then the tile, then the overlays, with the
+    /// selected one on top. An item that is not selected takes no touch outside its own box.
+    var tileSelected = false
+    @ViewBuilder var tile: () -> Tile
 
     /// Guide lines reported live by the active frame gesture (cleared on end).
     @State private var activeGuides: [StudioGridLayout.Guide] = []
@@ -90,8 +99,15 @@ struct StudioOverlayCanvas: View {
                                    onGuides: { activeGuides = $0 })
                         .accessibilityIdentifier("studioBaseFrame")
                 }
+                // Over the overlays (as before) unless one is selected; above everything when it
+                // is selected itself.
+                tile()
+                    .zIndex(tileSelected ? 3 : 1)
                 ForEach(visibleOverlays) { overlay in
                     overlayView(overlay, rect: rect)
+                        // The selected overlay's corner handles reach out past its box: keep them
+                        // above the tile and the other overlays.
+                        .zIndex(overlay.id == selectedID ? 2 : 0)
                 }
             }
         }
@@ -115,7 +131,8 @@ struct StudioOverlayCanvas: View {
                             onSelect: { onSelect(overlay.id) },
                             onMove: { onMove(overlay.id, $0) },
                             onScale: { onScale(overlay.id, $0) },
-                            onLive: { onLiveEdit($0 ? overlay.id : nil) })
+                            onLive: { onLiveEdit($0 ? overlay.id : nil) },
+                            onResizeGesture: onResizeGesture)
         }
     }
 }
@@ -353,6 +370,12 @@ private struct ResizableFrame: View {
 /// A plain tap selects; only a real movement (over `dragThreshold`) is a drag. Live drag feedback
 /// comes from a `@GestureState` offset; a pinch scales the picture live (no new picture is drawn
 /// until it ends); both commit (one model write) on gesture end.
+///
+/// A selected chip shows the four corner handles the heart-rate tile has (`StudioCornerHandle`,
+/// prompt 329): dragging one scales the overlay about its centre (`StudioCornerResize.overlayScale`,
+/// the Size slider's 0.5…3), live like a pinch, and commits once on release inside one undo step
+/// (`onResizeGesture`). The handles' touch targets reach out past the box, so a small text can be
+/// resized without a pinch.
 private struct TextOverlayChip: View {
     let overlay: OverlayItem
     let rect: CGRect
@@ -374,29 +397,139 @@ private struct TextOverlayChip: View {
     let onScale: (Double) -> Void
     /// `true` when a drag or pinch starts, `false` when it ends.
     let onLive: (Bool) -> Void
+    /// `true` when a corner resize starts, `false` when it ends.
+    let onResizeGesture: (Bool) -> Void
     @GestureState private var dragTranslation: CGSize = .zero
     @GestureState private var magnify: CGFloat = 1
+    /// The corner being dragged and how far (screen points).
+    @GestureState private var cornerDrag: CornerDrag?
+    /// A corner resize was reported started and not yet ended.
+    @State private var cornerResizeReported = false
+
+    private struct CornerDrag: Equatable { var corner: StudioCornerResize.Corner; var translation: CGSize }
 
     /// A touch that moves less than this is a tap (points).
     static let dragThreshold = 3.0
 
     var body: some View {
         let base = ClipEditGeometry.previewPoint(normalized: overlay.position, in: rect)
-        chip
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(accessibilityLabel)
-            .accessibilityValue(overlay.content)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityIdentifier("studioOverlayChip")
-            .position(x: base.x + dragTranslation.width, y: base.y + dragTranslation.height)
-            .gesture(dragGesture(base: base))
-            .simultaneousGesture(
-                MagnifyGesture()
-                    .updating($magnify) { v, s, _ in s = v.magnification }
-                    .onChanged { _ in if !isLive { onLive(true) } }
-                    .onEnded { v in onScale(overlay.scale * v.magnification); onLive(false) }
+        let sizes = chipSizes
+        ZStack {
+            chip(sizes)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(accessibilityLabel)
+                .accessibilityValue(overlay.content)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("studioOverlayChip")
+                .position(x: base.x + dragTranslation.width, y: base.y + dragTranslation.height)
+                .gesture(dragGesture(base: base))
+                .simultaneousGesture(
+                    MagnifyGesture()
+                        .updating($magnify) { v, s, _ in s = v.magnification }
+                        .onChanged { _ in if !isLive { onLive(true) } }
+                        .onEnded { v in onScale(overlay.scale * v.magnification); onLive(false) }
+                )
+            // Siblings of the chip, not inside its content shape, so their touch targets can
+            // reach past the box.
+            if selected {
+                ForEach(StudioCornerResize.Corner.allCases, id: \.self) { corner in
+                    cornerHandle(corner, center: CGPoint(x: base.x + dragTranslation.width,
+                                                         y: base.y + dragTranslation.height),
+                                 sizes: sizes)
+                }
+            }
+        }
+        .onChange(of: cornerDrag == nil) { _, idle in
+            // A cancelled corner drag has no `onEnded`: end it here, after any `onEnded` of this
+            // update has committed the scale.
+            guard idle else { return }
+            DispatchQueue.main.async { endCornerResize() }
+        }
+    }
+
+    /// The hit box and the drawn picture's size at the committed scale (points).
+    private var chipSizes: (draw: CGSize, hit: CGSize) {
+        StudioRenderPlan.chipSizes(picture: pictureSize(of: overlay), displayScale: displayScale)
+    }
+
+    /// Display points per canvas pixel.
+    private var displayScale: Double { canvasPixels.width > 0 ? rect.width / canvasPixels.width : 1 }
+
+    /// The compositor's picture of `item` in canvas pixels, measured without drawing (a Size-slider
+    /// tick never rasterises on the main thread).
+    private func pictureSize(of item: OverlayItem) -> CGSize {
+        let look = StudioRenderPlan.overlayLayer(item, canvas: canvasPixels, totalDuration: totalDuration)?.look
+        return look.flatMap { StudioOverlayRaster.pictureSize(for: $0) } ?? .zero
+    }
+
+    /// The drawn picture at `scale` (points). A text's picture has a margin that does not scale
+    /// (its shadow), so it is not proportional to the scale; `StudioCornerResize` measures it to
+    /// make the box's corner, not the text, follow the finger.
+    private func drawSize(atScale scale: Double) -> CGSize {
+        var item = overlay
+        item.scale = scale
+        return StudioRenderPlan.chipSizes(picture: pictureSize(of: item), displayScale: displayScale).draw
+    }
+
+    /// The scale a corner drag of `corner` by `translation` gives.
+    private func cornerScale(_ corner: StudioCornerResize.Corner, translation: CGSize) -> Double {
+        StudioCornerResize.overlayScale(from: overlay.scale, corner: corner, rotationDegrees: overlay.rotationDegrees,
+                                        translation: translation, measure: drawSize(atScale:))
+    }
+
+    /// The hit box and drawn size now. A corner drag: the picture scaled as its content will be
+    /// (new scale / old), the box as the compositor's picture will be at the new scale (margin
+    /// included), at least `minimumHitSide`; so nothing jumps on release. A pinch scales both.
+    private func liveSizes(_ sizes: (draw: CGSize, hit: CGSize)) -> (draw: CGSize, hit: CGSize) {
+        let minSide = StudioRenderPlan.minimumHitSide
+        if let d = cornerDrag, overlay.scale > 0 {
+            let scaled = cornerScale(d.corner, translation: d.translation)
+            let k = CGFloat(scaled / overlay.scale) * magnify
+            let box = drawSize(atScale: scaled)
+            return (CGSize(width: sizes.draw.width * k, height: sizes.draw.height * k),
+                    CGSize(width: max(minSide, box.width * magnify), height: max(minSide, box.height * magnify)))
+        }
+        guard magnify != 1 else { return sizes }
+        let draw = CGSize(width: sizes.draw.width * magnify, height: sizes.draw.height * magnify)
+        return (draw, CGSize(width: max(minSide, draw.width), height: max(minSide, draw.height)))
+    }
+
+    /// One corner's handle, on the corner of the (turned, live) hit box around `center`.
+    private func cornerHandle(_ corner: StudioCornerResize.Corner, center: CGPoint,
+                              sizes: (draw: CGSize, hit: CGSize)) -> some View {
+        let live = StudioCornerResize.cornerVector(corner, size: liveSizes(sizes).hit, rotationDegrees: overlay.rotationDegrees)
+        let point = CGPoint(x: center.x + live.dx, y: center.y + live.dy)
+        return StudioCornerHandle(corner: corner, rotationDegrees: overlay.rotationDegrees,
+                                  accessibilityLabel: "Resize \(kindName), \(corner.name) corner",
+                                  accessibilityIdentifier: "studioOverlayCorner",
+                                  onAdjust: { grow in onScale(StudioCornerResize.steppedScale(overlay.scale, grow: grow)) })
+            .position(StudioCornerResize.touchCenter(cornerAt: point, corner, rotationDegrees: overlay.rotationDegrees))
+            .highPriorityGesture(
+                // Global: the handle moves with the scale it drives, so a local translation would
+                // feed back into itself.
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .updating($cornerDrag) { v, st, _ in st = CornerDrag(corner: corner, translation: v.translation) }
+                    .onChanged { _ in beginCornerResize() }
+                    .onEnded { v in
+                        onScale(cornerScale(corner, translation: v.translation))
+                        endCornerResize()
+                    }
             )
+    }
+
+    private func beginCornerResize() {
+        guard !cornerResizeReported else { return }
+        cornerResizeReported = true
+        onResizeGesture(true)          // the undo transaction first: the scale lands inside it
+        if !isLive { onLive(true) }
+    }
+
+    private func endCornerResize() {
+        guard cornerResizeReported else { return }
+        cornerResizeReported = false
+        onLive(false)
+        onResizeGesture(false)
     }
 
     private func dragGesture(base: CGPoint) -> some Gesture {
@@ -428,12 +561,9 @@ private struct TextOverlayChip: View {
 
     /// The hit box and, when the chip draws, the picture at its own size; with the selection
     /// outline. Turned and pinched with the overlay.
-    private var chip: some View {
+    private func chip(_ committedSizes: (draw: CGSize, hit: CGSize)) -> some View {
         let look = layer?.look
-        let k = canvasPixels.width > 0 ? rect.width / canvasPixels.width : 1
-        // Measured without drawing: a Size-slider tick never rasterises on the main thread.
-        let measured = look.flatMap { StudioOverlayRaster.pictureSize(for: $0) } ?? .zero
-        let sizes = StudioRenderPlan.chipSizes(picture: measured, displayScale: k)
+        let sizes = liveSizes(committedSizes)
         let opacity = canvasOpacity
         return ZStack {
             if opacity > 0.001, let look,
@@ -451,7 +581,6 @@ private struct TextOverlayChip: View {
         }
         .frame(width: sizes.hit.width, height: sizes.hit.height)
         .rotationEffect(.degrees(overlay.rotationDegrees))
-        .scaleEffect(magnify)
     }
 
     /// The overlay's own opacity at the playhead (keyframes included), the compositor's rule.
@@ -461,7 +590,7 @@ private struct TextOverlayChip: View {
 
     /// Whether the canvas, not the compositor, is the one drawing the overlay now.
     private var ownsDrawing: Bool {
-        let moved = dragTranslation != .zero || magnify != 1
+        let moved = dragTranslation != .zero || magnify != 1 || cornerDrag != nil
         return canvasDrawn || (isLive && moved) || !compositorDraws
     }
 
@@ -476,6 +605,16 @@ private struct TextOverlayChip: View {
         // nothing, so the canvas gives the whole 15 % at once (no faint dip before it moves).
         let compositorShare = isLive ? 0 : compositorOpacity
         return selected ? StudioRenderPlan.canvasTopUpOpacity(compositorOpacity: compositorShare) : 0
+    }
+
+    /// The overlay kind in a handle's label ("Resize text, top-right corner").
+    private var kindName: String {
+        switch overlay.kind {
+        case .climbName: return "climb name"
+        case .sticker:   return "sticker"
+        case .video:     return "picture-in-picture"
+        case .text:      return "text"
+        }
     }
 
     /// VoiceOver label for the chip — names the overlay kind so the WYSIWYG layer is navigable (#79).

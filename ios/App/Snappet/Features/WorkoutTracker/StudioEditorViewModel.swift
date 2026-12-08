@@ -1435,6 +1435,16 @@ final class StudioEditorViewModel {
     /// overlay; a selected clip is left alone.
     func selectOverlay(_ id: UUID?) { selectedOverlayID = id }
 
+    /// The heart-rate tile is selected (prompt 329): it shows its corner handles and is drawn above
+    /// the overlays. Selected by its fixed overlay id, so selecting a text or tapping the empty
+    /// canvas deselects it, and a selection can never be the tile and an overlay at once. The
+    /// tile is not in `overlays`, so `selectedOverlay` is `nil` and no overlay control shows.
+    var hrTileSelected: Bool { selectedOverlayID == StudioRenderPlan.hrTileOverlayID }
+    func selectHRTile() {
+        guard !hrTileSelected else { return }
+        selectedOverlayID = StudioRenderPlan.hrTileOverlayID
+    }
+
     /// Commit a dragged overlay to its new normalized centre (`0…1`, top-left). A `.video` (PiP)
     /// overlay is in the playback composition, so it rebuilds; text/sticker don't (no rebuild).
     func setOverlayPosition(_ id: UUID, normalized: CGPoint) {

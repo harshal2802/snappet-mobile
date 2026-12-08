@@ -32,11 +32,14 @@ that was not on disk yet when checked, and a corner-resize drag the phone did no
    (`StudioHRTimingUITests.testTheTileFollowsADragAndAResizeWithOneTileAtRest`); in the device unit scheme the
    base with and without the tile and the two 20 s timed exports (`SNAPPET_DEVICE_TIMING` stands in for the
    repo's `.timing` marker, which is not on the phone); `ScreenshotPixels` shared by the screenshot checks.
-2. **Settings restore written through** (`TestLaunchPrefs.Domain.flush`): after putting a domain back, the restore
+2. **Settings restore flushed** (`TestLaunchPrefs.Domain.flush`): after putting a domain back, the restore
    synchronizes it (`UserDefaults.synchronize`, `CFPreferencesAppSynchronize`). On the phone the unit host's
    restore had succeeded (the next launch's snapshot held the right values) but the file still showed the cleared
-   settings 2 s later; a check reading the file then looked like data loss, and the chain was stopped. The device
-   runs' settings checks also poll the file for up to 60 s, before every test class and after it.
+   settings 2 s later; a check reading the file then looked like data loss, and the chain was stopped.
+   **Corrected 2026-12-07 (prompt 329):** the flush does not write the file at once; on the phone (2026-12-04)
+   cfprefsd wrote it about 10 s after the restore. The restore is right (the next launch reads the restored
+   values). The poll of the file for up to 60 s, before every test class and after it, is in the lead's device-run
+   scripts, not in this repo.
 3. **Phone gating**: `hr-tile` and `hr-tile-transition` are gated on the phone with the existing device limits;
    the base test's export 99th percentile is 3 on a phone (2 on the simulator).
 4. **Overlay reference** replaced with the phone's compositor capture; README and the frozen `renderer` updated.

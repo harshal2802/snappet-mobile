@@ -14488,3 +14488,95 @@ opacity, "1 kf" as the only trace, six steps for a fade).
 - **HRR off is frozen into the Studio tile when the session has no resting HR at switch-on** (the feed's
   rule, applied once). A resting HR that arrives later does not switch HRR on in that tile; the user can
   switch it on in the tile sheet.
+- **A settings restore asks for a write-through to the file** (`TestLaunchPrefs.Domain.flush`:
+  `UserDefaults.synchronize` and `CFPreferencesAppSynchronize` after each domain is put back). On MrRobot the
+  unit host's restore had worked, but the settings file still showed 8 cleared keys 2 s after the run. The
+  values were in cfprefsd: the next test launch's snapshot held them. A check that reads the file could not tell
+  that apart from data loss. The restore-only launch and the unit host both end right after restoring, so the
+  flush is in the restore itself. **Corrected 2026-12-07 (prompt 329, below):** the flush does not make the
+  file current at once; on the phone cfprefsd wrote it about 10 s later. The lead's device-run scripts (not
+  this repo) poll the file for up to 60 s, before and after every test class. A test launch must never start
+  while the settings are cleared, because its snapshot would then save the cleared state.
+
+## 2026-12-07 — The Studio's heart-rate tile starts as the Clips feed draws it (prompt 331)
+
+- **User's rule: the feed's look by default, overwritable by Studio edits.** Switching the Studio's tile on for
+  a project with no tile starts from the user's Clips feed default (`ClipOverlayStyle.studioStartTile`: the
+  ✎ sheet's design, stats, chart, zone colouring, transparency; HRR off with no resting HR, as the feed draws
+  it), placed where a post draws that design on the project's aspect (`studioFrame`). From then on the tile is
+  the project's: changing the feed default never rewrites it, and it wins in the feed, fullscreen and share.
+- **No defaults row → the built-in Broadcast scorebug, not the old hero card.** With no row the feed shows
+  Broadcast, so starting the Studio from hero would keep the mismatch the user reported for everyone who never
+  opened the ✎ sheet. Hero is now only what the UI-test seeds save as the feed default.
+- **The floor comes before the placement.** A design smaller than the Studio tile's legibility floor
+  (`HRTile.minWidth` / `minHeight`; the HUD pill on 9:16) is enlarged first and then placed, so it still hugs
+  its edge and side instead of hanging over the inset. Everywhere else the frame equals `placed`.
+- **The default is read through the editor's own `ModelContext`** (`ClipOverlayDefaults.style(in:)` at the
+  moment of the toggle), the dependency the editor already has; tests insert a row in their in-memory store.
+- **Precedence checked:** feed posts, the fullscreen viewer and "Share with heart rate" take the session's
+  Studio tile first; baked clips and reels get no live tile (in the pixels). **Highlight reels do not**: they
+  always use the feed default (`ReelViewModel.styleTile` passes `sessionTile: nil`). Not changed in this
+  prompt; open for the lead.
+- **Review of #519: the tile and a climb tag keep clear of each other** (`StudioTileTagLayout`, pure). The
+  default tile is now the Broadcast band against the bottom edge, and a climb tag is added at y 0.85, inside
+  it, in the preview and the export. The Studio had no rule like the feed's `titleOrigin`. The rule: **the
+  one being ADDED moves, vertically, and nothing moves later.** A tag goes above a tile in the lower half
+  (the feed's order: title over tile) or below one in the upper half; a tile goes above the tags it would
+  cover in the lower half, below them in the upper half. The other item is never moved, so a drag the user
+  made is kept. The tag's height is estimated (font share × scale × 1.25 line height + padding) and
+  counts the attempt line while it is off, so switching it on later stays clear. A long caption that
+  wraps is not counted. Overlap is checked vertically only.
+- **A tile that starts with its chart on starts at least `minHeightWithChart` tall** (Broadcast: 0.24, not
+  the band's 0.126), still against its edge, so the first chart toggle does not make it jump. It is taller
+  than the feed's band. The editor's chart floor wins over matching the feed pixel for pixel.
+- **HRR off is frozen into the Studio tile when the session has no resting HR at switch-on** (the feed's
+  rule, applied once). A resting HR that arrives later does not switch HRR on in that tile; the user can
+  switch it on in the tile sheet.
+
+## 2026-12-07 — Text, stickers and climb tags resize from their corners; one handle for them and the tile (prompt 329)
+
+- **The corner handle is shared** (`StudioCornerHandle`, geometry in the pure `StudioCornerResize`): the heart-rate
+  tile and a selected text / sticker / climb tag show the same four handles. Each is a 14-point dot on the corner
+  in a **44-point touch target whose centre is 14 points out from the corner on each axis**: it reaches 36 points
+  out and 8 in. Out, because a small text (the chip's minimum is 24 points) has no room inside for four 44-point
+  targets; the middle of a 24-point box stays free for moving it.
+- **The touch targets are not inside the box's content shape.** A `.contentShape` on a container bounds the hit
+  test of everything in it, so the tile's handles were cut off at its edge (319e: a drag from the handle's
+  centre was not taken). The tile's shape moved from its ZStack to its face; the overlay handles are siblings of
+  the chip. The selected overlay is drawn above the others (`zIndex`) so a later overlay does not cover its
+  handles.
+- **An overlay's corner drag is a uniform scale about its centre**, measured along the centre-to-corner line
+  (sideways does nothing), not the tile's free-aspect, opposite-corner-fixed resize: a text's `scale` is one
+  number, as for pinch and the Size slider. The range is the slider's 0.5…3, widened to the scale the drag
+  starts from, so an overlay a pinch took to 4 does not jump to 3 on the first touch.
+- **Live like a pinch, one undo step like the slider.** The chip scales with `scaleEffect` while dragging (no new
+  picture until the drop) and is handed to the canvas (`onLive`), then the drop writes `setOverlayScale` inside
+  `beginGesture` / `endGesture`. The drag reads global coordinates: the handle moves with the scale it drives,
+  and a local translation would feed back into itself (the ResizableFrame flicker).
+- **The handles are adjustable VoiceOver elements**: increment / decrement = ×1.1 / ÷1.1 of the overlay's scale
+  (same range rule), or of the tile's size about its centre (each side in its minimum…1). Overlay labels name the
+  kind ("Resize text, top-right corner"); the tile keeps "Resize, top-right corner", so tests can tell them apart
+  inside the preview (whose identifier replaces its elements' own).
+- **The heart-rate tile is selectable, and only the selected item reaches past its box** (review of #517). Always-on
+  tile handles reaching 36 points out, on a layer above the overlay canvas, took the touches of any text near a tile
+  corner. The selection now holds the tile by its fixed overlay id (`StudioRenderPlan.hrTileOverlayID`), so it is one
+  value as before (a tile and a text are never both selected; tapping the empty canvas clears both); a tap or drag on
+  the tile selects it, and its handles show only then. The tile is drawn inside `StudioOverlayCanvas` in one stacking
+  order: empty canvas, tile, unselected overlays (the tile above them, as before), the selected overlay, and the tile
+  on top when it is the one selected. The tile's handles used to show without a selection; they now need a tap.
+- **The box's corner follows the finger, not the text's.** A text's picture (its box on the canvas) has a margin that
+  does not grow with the scale: on the simulator "Hi" is a 102-point box of which only about 20 points scale. A
+  proportional mapping pulled the corner 40 × 20 points and the box grew 12 % (the test measured it). The mapping
+  now picks the scale whose box corner is where the finger is, along the centre-to-corner line, measuring the box
+  at trial scales (`pictureSize` of the overlay with another scale: a text layout, no drawing) by the secant method
+  from the scale and twice it (`StudioCornerResize.overlayScale(from:corner:…measure:)`; a few steps a tick; a
+  linear box is exact in one; a box modelled as linear was still 11 % short on the simulator). While dragging, the box is drawn at that size and the
+  picture is scaled by new scale / old scale (its text then matches what the release draws), so nothing jumps.
+  The hit box is re-derived from the picture (`max(24, box)`), so a tiny sticker's outline does not jump either. The tile's VoiceOver adjust keeps its shape (one factor, capped where either side meets 1 or its
+  minimum) and moves its centre just enough to stay on the video.
+- **The UI test is in `StudioTimelineTouchUITests`**, not a new class: a new class needs a line in
+  `scripts/ci-ui-shard.py`, and a change to that script runs the full UI suite (~8 h) on the PR.
+- **Correction to 319e (2026-12-03):** the settings restore's `synchronize` / `CFPreferencesAppSynchronize` was
+  described as writing the file immediately. On the phone (2026-12-04) cfprefsd wrote the file about 10 s after
+  the restore. The restore itself is right: the next launch reads the restored values. The 60 s poll of the file
+  is in the lead's device-run scripts, not in this repo. The 319e entry above and its prompt now say so.

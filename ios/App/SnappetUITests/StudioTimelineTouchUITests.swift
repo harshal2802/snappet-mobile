@@ -181,6 +181,106 @@ final class StudioTimelineTouchUITests: XCTestCase {
         closeStudio()
     }
 
+    /// Prompt 329 (a touch on the canvas, not the timeline; here for the seed and the helpers): a
+    /// short text's corner handle has a touch target of at least 44 points that reaches out past the
+    /// text's box. A drag that starts there, outside the box, makes the text bigger about its
+    /// centre, as one undo step; a pinch still resizes it.
+    func testDraggingATextCornerMakesItBigger() throws {
+        try openStudio()
+        addText("Hi")
+        // The canvas sits inside the preview, whose identifier replaces its elements' own: find
+        // the text and its handles by their labels.
+        let chip = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Text overlay' AND value == 'Hi'")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the text is on the canvas")
+        let handle = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Resize text, bottom-right corner'")).firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 5), "the selected text shows its corner handles")
+        XCTAssertEqual(app.descendants(matching: .any)
+                        .matching(NSPredicate(format: "label BEGINSWITH 'Resize text,'")).count, 4,
+                       "four corner handles")
+
+        let before = chip.frame
+        let target = handle.frame
+        print("StudioTimelineTouch text corner: text \(before), bottom-right target \(target)")
+        XCTAssertGreaterThanOrEqual(target.width, 43.5, "the handle's touch target is at least 44 points: \(target)")
+        XCTAssertGreaterThanOrEqual(target.height, 43.5)
+        XCTAssertGreaterThan(target.midX, before.maxX, "the target's middle is outside the text's box")
+        XCTAssertGreaterThan(target.midY, before.maxY)
+
+        // From the target's middle (outside the box), 16 points right and 8 down: within the Size
+        // slider's range (a pull that needs more than 3× is held at 3×).
+        // Screen coordinates, not the handle's: the handle moves with the scale it drives.
+        let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.midX, dy: target.midY))
+        from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 16, dy: 8)),
+                   withVelocity: .slow, thenHoldForDuration: 0.3)
+        _ = frame(of: chip, once: { $0.width > before.width + 5 })
+        let grown = settledFrame(of: chip)
+        print("StudioTimelineTouch text corner: after the drag \(grown)")
+        XCTAssertGreaterThan(grown.width, before.width + 5, "the corner drag makes the text bigger: \(before) → \(grown)")
+        // The box's corner follows the finger: pulled 16 × 8 points, it is that far out along the
+        // centre-to-corner line (the box has a margin that does not scale, so the box, not the
+        // text, is what follows). Within 4 points.
+        let (hw, hh) = (before.width / 2, before.height / 2)
+        let along = ((hw + 16) * hw + (hh + 8) * hh) / hypot(hw, hh)
+        XCTAssertEqual(hypot(grown.width / 2, grown.height / 2), along, accuracy: 3,
+                       "the box's corner is where the finger left it: \(before) → \(grown)")
+        XCTAssertGreaterThan(grown.height, before.height, "in both directions")
+        XCTAssertEqual(grown.midX, before.midX, accuracy: 3, "it grows about its centre")
+        XCTAssertEqual(grown.midY, before.midY, accuracy: 3)
+
+        // One undo step brings it back.
+        app.buttons["studioUndo"].tap()
+        let restored = frame(of: chip, once: { abs($0.width - before.width) < 2 })
+        XCTAssertEqual(restored.width, before.width, accuracy: 2, "one undo puts the size back")
+
+        // A pinch still resizes it. Deselected first, so no handle's inner part lies under a finger.
+        let preview = any("studioPreview")
+        preview.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.92)).tap()
+        let deselected = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: handle)
+        wait(for: [deselected], timeout: 5)
+        chip.pinch(withScale: 2, velocity: 1)
+        let pinched = frame(of: chip, once: { $0.width > before.width + 10 })
+        print("StudioTimelineTouch text corner: after a pinch \(pinched)")
+        XCTAssertGreaterThan(pinched.width, before.width + 10, "a pinch makes the text bigger: \(before) → \(pinched)")
+        closeStudio()
+    }
+
+    /// The element's frame once it has stopped changing (the same three reads 0.3 s apart, at most 6 s).
+    private func settledFrame(of element: XCUIElement) -> CGRect {
+        var last = element.frame, same = 0
+        for _ in 0 ..< 20 where same < 2 {
+            usleep(300_000)
+            let now = element.frame
+            same = now == last ? same + 1 : 0
+            last = now
+        }
+        return last
+    }
+
+    /// The element's frame once `condition` holds (or after 6 s).
+    private func frame(of element: XCUIElement, once condition: (CGRect) -> Bool) -> CGRect {
+        var frame = element.frame
+        for _ in 0 ..< 20 where !condition(frame) {
+            usleep(300_000)
+            frame = element.frame
+        }
+        return frame
+    }
+
+    /// The action bar's Text → type → Add. The new text is selected.
+    private func addText(_ text: String) {
+        let addText = app.buttons["studioAddText"]
+        let bar = app.scrollViews["studioActionBar"]
+        for _ in 0 ..< 3 where !addText.isHittable { bar.swipeLeft() }
+        addText.tap()
+        let alert = app.alerts["Add text"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), "the Add text alert")
+        alert.textFields.firstMatch.tap()
+        alert.textFields.firstMatch.typeText(text)
+        alert.buttons["Add"].tap()
+    }
+
     /// The clip strips, left to right.
     private func strips() -> [XCUIElement] {
         let all = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Video clip'")).allElementsBoundByIndex
