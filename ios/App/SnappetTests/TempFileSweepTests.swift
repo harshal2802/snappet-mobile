@@ -198,6 +198,21 @@ final class TempFileSweepTests: XCTestCase {
             atPath: scratch.appendingPathComponent("reel-debug/frame-0001.0s.jpg").path))
     }
 
+    /// A link named like a leftover: the link goes, what it points at stays.
+    func testSweepRemovesALinkNamedLikeALeftoverAndNotItsTarget() throws {
+        let scratch = try makeScratch()
+        try write("keep.mov", in: scratch, modifiedAt: old)
+        let link = scratch.appendingPathComponent("snappet-\(id).mov")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: scratch.appendingPathComponent("keep.mov"))
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: scratch.appendingPathComponent("keep.mov").path)
+
+        // The link's own date is "now" (it was just made), so ask for no minimum age.
+        TempFileSweeper.sweep(directory: scratch, now: now.addingTimeInterval(10 * 365 * 24 * 60 * 60))
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.path), ["keep.mov"])
+        XCTAssertEqual(try Data(contentsOf: scratch.appendingPathComponent("keep.mov")), Data("video".utf8))
+    }
+
     func testSweepOfAMissingFolderDoesNothing() {
         let missing = FileManager.default.temporaryDirectory
             .appendingPathComponent("uitest-temp-sweep-missing-\(UUID().uuidString)", isDirectory: true)

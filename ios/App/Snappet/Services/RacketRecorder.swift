@@ -576,8 +576,9 @@ final class RacketRecorder: NSObject {
             if let clip = try? await library.saveRecording(at: url, capturedAt: started) {
                 lastSavedAt = Date()
                 onPartSaved?(clip)
+                try? FileManager.default.removeItem(at: url)   // Photos has its own copy
             }
-            try? FileManager.default.removeItem(at: url)
+            // A part whose save failed is the only copy: kept, for the launch sweep's 24 hours (prompt 332).
         }
     }
 

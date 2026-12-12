@@ -14567,9 +14567,11 @@ opacity, "1 kf" as the only trace, six steps for a fade).
 - **Found:** 6–8 GB in the app's `tmp/` on the user's phone. iOS does not empty an app's `tmp/` on a schedule.
   The largest part was the in-app camera: `RecordClipButton` saved each recording to Photos (a copy) and never
   deleted the temp file. The full trace of every writer is in the prompt.
-- **Decision 1, at the writer:** a file is deleted where its last reader is known. The camera recording after the
-  Photos save, in success AND in failure: nothing in the app retries a failed save or shows the file again, so
-  keeping it only hid it. An unfinished recording, an unusable racket part, a failed export attempt and a
+- **Decision 1, at the writer:** a file is deleted where its last reader is known. The camera recording after a
+  SUCCESSFUL Photos save (Photos has its own copy). **A recording whose save failed is kept for the sweep's 24
+  hours, not deleted at once** (review of #521): it is the user's only copy. The same in `RacketRecorder.save`,
+  which deleted a part after a failed save before this prompt. No retry UI and no `shouldMoveFile`: out of scope.
+  An unfinished recording, an unusable racket part, a failed export attempt and a
   part-read original leave no partial file. A reel export deletes the photo clips it rendered
   (`ReelExporter.PlacedComposition.temporaryFiles`).
 - **Decision 2, files handed to a share sheet are NOT deleted when the sheet closes** (Clips share, racket share).

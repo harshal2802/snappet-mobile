@@ -27,8 +27,8 @@ A listing of the phone's `tmp/` (2026-12-12) showed `snappet-<UUID>.mov` (24), `
 
 | Writer (name in `tmp/`) | Read by | Before this prompt | Now |
 |---|---|---|---|
-| `CameraController.startRecording` (`snappet-<UUID>.mov`) | `RecordClipButton.handleRecorded` → `MediaLibraryService.saveRecording` (Photos **copies** the file) | **Leaked every recording**: never deleted after the save, after a failed save, or when the recording did not finish | Deleted after the save, in success and in failure (nothing retries a failed save); an unfinished recording, or one with no receiver, is deleted in the delegate |
-| `RacketRecorder.beginPart` (`snappet-racket-<UUID>.mov`) | `save` → `saveRecording` | Deleted after the save; **an unusable part was left** | The unusable part is deleted too |
+| `CameraController.startRecording` (`snappet-<UUID>.mov`) | `RecordClipButton.handleRecorded` → `MediaLibraryService.saveRecording` (Photos **copies** the file) | **Leaked every recording**: never deleted after the save, after a failed save, or when the recording did not finish | Deleted after a SUCCESSFUL save. A recording whose save failed is the only copy: it is kept for the sweep's 24 hours, not deleted at once. An unfinished recording, or one with no receiver, is deleted in the delegate |
+| `RacketRecorder.beginPart` (`snappet-racket-<UUID>.mov`) | `save` → `saveRecording` | Deleted after the save, **also after a failed save (the only copy)**; **an unusable part was left** | Deleted after a successful save only; a part whose save failed is kept for the sweep's 24 hours. The unusable part is deleted |
 | `PhotosMediaVaultExporter.export` (`vault-<UUID>.<ext>`) | the Drive copy pass, "free up space", the device date check | Every reader deletes it. **A read that stopped part-way left the partial file**; an app killed during an upload leaves the whole file | The partial file is deleted; the kill case is the sweep's |
 | `MediaVaultService.importFromGoogle` (`gpick-<UUID>.<ext>`) | uploaded to Drive | Deleted by `defer` in every case | No change; a kill is the sweep's |
 | `StudioComposer.export` (`snappet-studio-<UUID>.mp4`) | Studio share sheet / bake | Deleted: the composer on failure or cancel, `ExportShareState.fileToDelete` when the share sheet closes or a new export starts, `bake` by `defer`, the render check by `defer` | No change; a kill is the sweep's |
@@ -39,6 +39,9 @@ A listing of the phone's `tmp/` (2026-12-12) showed `snappet-<UUID>.mov` (24), `
 | `ReelExporter.export` | — | Not in `tmp/`: `Application Support/Reels`, swept by `ReelFlowPolicy` | No change |
 | Kilter catalog files (`kilter-dl-`, `kilter-raw-`, `kilter-import-`) | the catalog installer | `defer` deletes them | No change, and the sweep does not touch them |
 | Test and developer files (`uitest-*`, `studio-self-check`, `studio-hr-timing`, `studio-golden-*`, `studio-device-*`, `reel-debug`, `snappet-date-test-*`) | tests, the render check | Their own clean-up | No change, and the sweep does not touch them |
+
+**A recording whose save to Photos failed is kept for the sweep's 24 hours, not deleted at once.**
+It is the only copy (review of #521). The app has no retry for it; that is out of scope here.
 
 **Files handed to a share sheet are not deleted when the sheet closes.** Another app may still be
 reading the file then (a copy to the clipboard, a slow receiver), and the Clips and racket sheets
@@ -72,6 +75,7 @@ sweep once they are a day old.
 
 ## Acceptance criteria
 
+- [x] A recording whose Photos save failed stays in `tmp/` until the sweep (a day).
 - [x] After a clip is recorded with the in-app camera and saved, its `snappet-<UUID>.mov` is gone
       from `tmp/` (device-only; by reading the code here).
 - [x] At a normal launch, files of the listed shapes older than 24 hours are deleted off the main
