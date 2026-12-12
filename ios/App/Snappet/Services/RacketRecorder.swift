@@ -560,7 +560,7 @@ final class RacketRecorder: NSObject {
         partStartedAt = nil
         // Count the part's bytes now, so the running total never dips between parts.
         savedBytes += (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-        if usable { save(url, started: started) }
+        if usable { save(url, started: started) } else { try? FileManager.default.removeItem(at: url) }
         if let interruption {
             wantsCapture = false
             onInterrupted?(interruption)
@@ -576,8 +576,9 @@ final class RacketRecorder: NSObject {
             if let clip = try? await library.saveRecording(at: url, capturedAt: started) {
                 lastSavedAt = Date()
                 onPartSaved?(clip)
+                try? FileManager.default.removeItem(at: url)   // Photos has its own copy
             }
-            try? FileManager.default.removeItem(at: url)
+            // A part whose save failed is the only copy: kept, for the launch sweep's 24 hours (prompt 332).
         }
     }
 

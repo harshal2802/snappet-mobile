@@ -129,6 +129,10 @@ struct RecordClipButton: View {
             defer { savingClip = false }
             do {
                 let clip = try await mediaLibrary.saveRecording(at: url, capturedAt: startedAt)
+                // Photos has its own copy now: the temp recording goes (prompt 332: these were most of
+                // the leftover gigabytes in tmp/). After a FAILED save the file is the only copy, so it
+                // is kept; the launch sweep removes it once it is a day old.
+                try? FileManager.default.removeItem(at: url)
                 if tagClips { recordedClips.append(clip) }
                 noticeText = tagClips ? nil : "Saved to Photos — not tagged."
                 Haptics.tap()

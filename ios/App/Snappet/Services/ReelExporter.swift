@@ -65,6 +65,10 @@ final class ReelExporter: Sendable {
         let composition: AVMutableComposition
         let videoComposition: AVVideoComposition?
         let placements: [ActivityProgressReel.Placement]
+        /// The Ken-Burns clips rendered into `tmp/` for the plan's photos. The composition reads them for
+        /// as long as it is played or exported: whoever is done with the composition deletes them
+        /// (`export` does; a preview's are left to the launch sweep, prompt 332).
+        var temporaryFiles: [URL] = []
     }
 
     func makePlacedComposition(for plan: ReelPlan, renderAspect: Double? = nil) async throws -> PlacedComposition {
@@ -87,6 +91,9 @@ final class ReelExporter: Sendable {
         var inserted = 0
         var layouts: [SegmentLayout] = []
         var placements: [ActivityProgressReel.Placement] = []
+        var temporaryFiles: [URL] = []
+        var built = false
+        defer { if !built { Self.remove(temporaryFiles) } }   // a failed build has no reader
 
         // Iterate segments IN ORDER so photos interleave with videos correctly.
         for (segmentIndex, seg) in renderable {
@@ -94,6 +101,7 @@ final class ReelExporter: Sendable {
                 // Render the still to a Ken-Burns clip, then insert it like a video.
                 guard let url = await photoRenderer.renderClip(assetId: seg.mediaItemId,
                                                                duration: plan.photoStill) else { continue }
+                temporaryFiles.append(url)
                 let asset = AVURLAsset(url: url)
                 guard let src = try? await asset.loadTracks(withMediaType: .video).first else { continue }
                 let dur = try await asset.load(.duration)
@@ -134,8 +142,13 @@ final class ReelExporter: Sendable {
                                                               layouts: layouts,
                                                               totalDuration: composition.duration,
                                                               renderAspect: renderAspect)
+        built = true
         return PlacedComposition(composition: composition, videoComposition: videoComposition,
-                                 placements: placements)
+                                 placements: placements, temporaryFiles: temporaryFiles)
+    }
+
+    private static func remove(_ files: [URL]) {
+        for file in files { try? FileManager.default.removeItem(at: file) }
     }
 
     /// Capture a segment's oriented size + transform from its source video track.
@@ -264,6 +277,8 @@ final class ReelExporter: Sendable {
     func export(_ plan: ReelPlan, hrOverlay: HROverlay?, renderAspect: Double? = nil,
                 captions: [String: String] = [:]) async throws -> URL {
         let built = try await makePlacedComposition(for: plan, renderAspect: renderAspect)
+        // The photo clips are read until the export ends, in success and in failure (prompt 332).
+        defer { Self.remove(built.temporaryFiles) }
         let composition = built.composition, videoComposition = built.videoComposition
         var exportVideoComposition = videoComposition
 

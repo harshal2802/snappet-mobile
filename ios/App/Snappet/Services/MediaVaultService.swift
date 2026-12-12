@@ -177,7 +177,12 @@ struct PhotosMediaVaultExporter: MediaVaultExporter {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("vault-\(UUID().uuidString).\(ext)")
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true   // an iCloud-offloaded original is fetched first
-        try await PHAssetResourceManager.default().writeData(for: resource, toFile: url, options: options)
+        do {
+            try await PHAssetResourceManager.default().writeData(for: resource, toFile: url, options: options)
+        } catch {
+            try? FileManager.default.removeItem(at: url)   // a read that stopped part-way (prompt 332)
+            throw error
+        }
         return (url, ext)
     }
 
