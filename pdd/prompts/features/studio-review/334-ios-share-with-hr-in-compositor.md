@@ -141,8 +141,11 @@ to what the feed post shows, so the shared file is drawn by the same code as a S
 1. `ClipShareSceneTests` (pure + the title's picture): the scene, the frame, the tile, the timing,
    the title, the feed's fixed layer.
 2. `ClipShareRenderTests` (fixture videos, simulator): the composition, a sideways source, a
-   source with no sound, nothing left after the trim, the written file, and the frames against a
-   Studio export of the same clip.
+   source with no sound, nothing left after the trim, the written file, no picture kept after a
+   share (one that gave a file and one that did not), no composition when the tile, its dot or the
+   title cannot be drawn, the dot and the reading of frames 0 to 5 in the preview and the file
+   (by the plan, and measured in the pictures), and the frames against a Studio export of the
+   same clip (frames 0 and 3 included).
 3. `StudioGoldenFrameTests.testShareWithHeartRate` / `testShareWithHeartRateTopEdgePlainTitle`,
    and the list tests (`testEverySceneHasATest`, `testGoldenFolderHoldsExactlyTheScenesImages`,
    `StudioSelfCheckPlanTests`, `StudioOverlayPlanTests.testEveryRenderCheckSceneIsGatedOnAPhone`).
@@ -178,9 +181,20 @@ with the file from ⋯ → Share with heart rate → Save Video, by eye:
    offers only that.
 10. Settings → Studio render check: the two "Share with heart rate" scenes report "measured";
     note their numbers so they can be gated.
+11. **The gauge and the zone bar step.** On a design with a gauge or a zone bar, the old shared
+    video moved them smoothly between two readings; they now step with the number, as the post and
+    the Studio draw them (`StudioRenderPlan.hrTileLook`). Look at a clip whose heart rate climbs:
+    is the stepping acceptable in the saved video?
+12. **Memory.** Share with heart rate several times in a row, on long clips: the app does not grow
+    with each share (the tile's pictures are forgotten when a share ends).
 
 ## Open
 
+- `StudioOverlayRaster.picture(for:)` remembers every look whose draw returned nothing as "draws
+  nothing" until the cache is emptied. That is right for an unknown symbol or empty text, and wrong
+  for a tile face or a dot whose bitmap could not be made once: the Studio would then show no tile
+  for that reading until it closes. Not changed here (the share checks its first frame and empties
+  the cache after); worth a prompt of its own.
 - The two share scenes are not gated on a phone until a phone run gives their numbers
   (`gatedOnDevice = false`).
 - `StudioComposer.assemble` reports the export's placed tiles to `StudioHRTimingDebug` in a Debug
@@ -192,4 +206,52 @@ with the file from ⋯ → Share with heart rate → Save Video, by eye:
 
 ## Results
 
-See the PR.
+Opened as PR #523; reviewed and changed once (below).
+
+### Review of #523 (2026-12-12)
+
+1. **The pictures were kept after a share.** Only the Studio emptied `StudioOverlayRaster` (on
+   close, on a memory warning). `ClipShareService.render` now calls `removeAll()` when it ends,
+   with or without a file, and registers the memory-warning emptying. `removeAll` keeps the
+   working sets of live compositions, so an open Studio only draws its pictures again.
+2. **A tile that could not be drawn gave a share without it.** The compositor leaves out a picture
+   that fails to draw. `ClipShareService.composition` now draws the first frame's tile face, its
+   dot and the title before anything is exported, and returns nil when one fails (and when the
+   plan has a tile and the composition has no tile layer). The Studio is unchanged. Still open:
+   `StudioOverlayRaster.picture(for:)` records any failed draw as "draws nothing" for good, also a
+   tile face that failed for want of memory; see Open.
+3. **The frame was checked by a Debug assertion.** Now a `guard`: no composition when the
+   composer's frame is not the scene's. A video whose size cannot be read gives no composition
+   (the share fell back to 1080 × 1920 and the composer to 1920 × 1080).
+4. **Why the golden frames of `share-hr` start at frame 6.** On the simulator, frames 0 and 3 of
+   the preview were over the limit against the export's image: frame 0 region mean 6.6 (limit 6.0),
+   frame 3 brightness 32 on 3 of 57 600 pixels (limit 24) and region mean 6.2, at x 24–39,
+   y 304–319. That region is the tile's chart dot. The question was whether the preview and the
+   file show another moment of the trimmed clip (trim start 0.2 s). They do not:
+   - By the plan (`testThePreviewAndTheFileHaveTheSameDotAndReadingOnTheFirstFrames`): the
+     preview's and the export's tile layer are equal, the slot starts at 0, and the dot's centre
+     and the tile's look are identical at frames 0 to 5.
+   - Measured in the pictures (`testTheDotIsAtTheSamePlaceInThePreviewAndTheFileOnTheFirstFrames`):
+     the centre of the dot's white disc, in px (x, y):
+
+     | frame | plan | preview | export |
+     |---|---|---|---|
+     | 0 | 12.14, 311.72 | 12.15, 311.75 | 12.15, 311.77 |
+     | 1 | 18.63, 311.18 | 19.00, 310.81 | 18.98, 310.81 |
+     | 2 | 25.12, 310.07 | 25.02, 309.88 | 24.92, 309.83 |
+     | 3 | 31.61, 308.55 | 31.83, 309.01 | 31.74, 308.88 |
+     | 4 | 38.10, 306.86 | 38.01, 307.02 | 38.07, 306.99 |
+     | 5 | 44.58, 305.23 | 45.04, 305.01 | 44.95, 305.01 |
+
+     The dot moves 6.5 px a frame. The two paths differ by at most 0.13 px (frame 3: 0.09, 0.13;
+     frame 0: 0.00, 0.02), and both are within 0.5 px of the plan. A frame's difference would be
+     6.5 px.
+   So the difference is the encoder's rendering of a small white disc on the dark tile near the
+   tile's corner, a few brightness steps over the simulator's limit on 2 or 3 pixels, not timing.
+   The limits are not widened for it. The golden frames stay at 6, 11, 12, 22 and 8, 20, and the
+   first frames are covered by the two tests above (the measured one asserts 0.75 px between the
+   paths and 1.5 px to the plan) and by `testAShareHasTheFramesOfAStudioExportOfTheSameClipAndTile`,
+   which now also compares frames 0 and 3 (same path on both sides, so the same encoder).
+- Not done: the simulator's fallback resolves the Photos video a second time. The render takes
+  the asset as `sending` (it is not Sendable), so it cannot be used again after; the second
+  resolve runs only on a simulator after a failed render.

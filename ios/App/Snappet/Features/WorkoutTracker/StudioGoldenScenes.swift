@@ -428,8 +428,10 @@ extension StudioGoldenScene {
         // title on its dark chip above it (big line, small line, the white attempt chip). The clip
         // is trimmed to 0.2–1.0 s, so the render is 0.8 s (frames 0…23) and starts on the source's
         // frame 6. The number steps from 118 to 131 half-way, at 0.4 s: frame 11 is the last with
-        // 118, frame 12 the first with 131. (No frame before the sixth: an encoder's first frames
-        // differ most from the preview, and the chart's dot is a few pixels wide at this size.)
+        // 118, frame 12 the first with 131. No frame before the sixth: on the simulator the preview's
+        // frames 0 and 3 are a few steps over the limit on 2 or 3 pixels at the chart's dot. That
+        // is the encoder at a small white disc, not timing: the dot's centre is within 0.13 px in
+        // the two paths on frames 0…5, which `ClipShareRenderTests` asserts in place of an image.
         var band = goldenTile
         band.templateRaw = HRTileTemplate.scorebug.rawValue
         let builtIn = StudioGoldenScene(

@@ -230,7 +230,7 @@ final class ClipShareSceneTests: XCTestCase {
     /// A baked clip (and a reel) carries its tile in its pixels, on the seconds the bake's map gives
     /// (prompt 305): it has no share plan, so no scene, and the share hands the video over as it is.
     /// Nothing is drawn over it a second time, on other seconds.
-    func testABakedClipHasNoSceneAndSharesItsOwnPixels() throws {
+    func testABakedClipAndAReelHaveNoSharePlanAndAreOfferedAsTheyAre() throws {
         let plain = media()
         let payload = try XCTUnwrap(ClipHROverlay.make(clip: plain, hrSeries: series, maxHR: 190, restHR: 60))
         XCTAssertNotNil(ClipSharePlan.plan(clip: plain, payload: payload, title: nil))

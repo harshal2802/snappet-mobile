@@ -14644,8 +14644,8 @@ opacity, "1 kf" as the only trace, six steps for a fade).
   in the Studio is not used, because the post does not use it either.
 - **The frame is decided by one rule in two places.** The scene needs the frame to place the tile and the
   title before the composer exists; the composer decides the frame itself. Both call
-  `ClipEditGeometry.renderSize(for: .original, …)` on the video's upright size; a Debug assertion checks they
-  agree. Passing the frame out of the composer first would have needed a second pass or a callback for one caller.
+  `ClipEditGeometry.renderSize(for: .original, …)` on the video's upright size; a `guard` gives no share when
+  they do not agree (a Debug assertion at first; review of #523). Passing the frame out of the composer first would have needed a second pass or a callback for one caller.
 - **The title is a new look, not a Studio text.** A Studio text is one centred string on a highlight; the
   post's title is a left-aligned block of three parts. It got its own look (`ClipTitleLook`), layout
   (`clipTitleLayout`, pure) and picture (`StudioClipTitleRaster`), with the numbers of the layer tree it
@@ -14670,3 +14670,17 @@ opacity, "1 kf" as the only trace, six steps for a fade).
   false` until a phone pass has measured them.
 - **Not verified here:** the phone's encoder on a real Photos video (portrait, landscape, sideways, no sound,
   HDR, an iCloud original). The prompt has the list to check by eye.
+- **A share empties the picture cache when it ends (review of #523).** The tile's and the title's pictures are
+  `StudioOverlayRaster`'s, which only the Studio emptied. `ClipShareService.render` calls `removeAll()` after
+  the export, with or without a file, and registers the memory-warning emptying. `removeAll` keeps live
+  compositions' working sets, so an open Studio draws its pictures again and nothing else changes for it.
+- **A share whose tile or title cannot be drawn is no share (review of #523).** The compositor leaves out a
+  picture that fails to draw, which is right for a project with one bad sticker and wrong for "Share with
+  heart rate". `ClipShareService.composition` draws the first frame's tile face, dot and title before the
+  export and returns nil on a failure (the caller's "couldn't prepare"). Only the first frame: a later
+  reading's face that fails is still left out. The Studio's behaviour is unchanged.
+- **The golden frames of a share start at frame 6; the first frames are checked by position.** On the
+  simulator the preview's frames 0 and 3 were a few steps over the limit at the chart's dot (3 of 57 600
+  pixels). Measured: the dot's centre differs by at most 0.13 px between the preview and the file on frames
+  0 to 5 and it moves 6.5 px a frame, so it is the encoder at a small white disc, not timing. The limits were
+  not widened; two tests assert the dot's place on frames 0 to 5 (by the plan, and in the pictures).
