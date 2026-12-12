@@ -171,6 +171,54 @@ final class StudioUndoGestureTests: XCTestCase {
         XCTAssertEqual(undoSteps(vm), 4)
     }
 
+    /// VoiceOver's swipe up / down on a corner handle (prompt 333): each adjust is what the handle
+    /// calls (`StudioCornerResize.steppedScale` → `setOverlayScale`, the pinch's and the corner
+    /// drag's commit; `steppedTile` → `setTileFrame`, the tile drag's commit), is saved at once and
+    /// is ONE undo step, taken back one at a time.
+    @MainActor
+    func testEachVoiceOverAdjustOfACornerHandleIsOneUndoStep() throws {
+        let (vm, project, container) = try makeViewModel()
+        defer { withExtendedLifetime(container) {} }
+        vm.addText("Hello")                            // step 1
+        let id = try XCTUnwrap(vm.overlays.first?.id)
+        vm.updateHROverlay(HROverlayConfig(normalizedX: 0.5, normalizedY: 0.8, scale: 0.4,
+                                           colorHex: "#FF0000", showBPM: true, zoneColored: false,
+                                           tile: HRTile.make(template: .hero)))   // step 2
+        func scale() throws -> Double { try XCTUnwrap(vm.overlays.first).scale }
+        func adjustText(grow: Bool) throws {
+            vm.setOverlayScale(id, StudioCornerResize.steppedScale(try scale(), grow: grow))
+        }
+        func adjustTile(grow: Bool) throws {
+            let tile = try XCTUnwrap(vm.hrTile)
+            let r = StudioCornerResize.steppedTile(center: tile.center, size: tile.size, grow: grow,
+                                                   minimum: CGSize(width: HRTile.minWidth, height: HRTile.minHeight))
+            vm.setTileFrame(center: r.center, size: r.size)
+        }
+
+        try adjustText(grow: true)                     // step 3
+        XCTAssertEqual(try scale(), 1.1, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(project.overlays.first).scale, 1.1, accuracy: 1e-9, "saved at once")
+        try adjustText(grow: true)                     // step 4
+        XCTAssertEqual(try scale(), 1.21, accuracy: 1e-9)
+
+        let tileBefore = try XCTUnwrap(vm.hrTile).size
+        try adjustTile(grow: false)                    // step 5
+        let tileAfter = try XCTUnwrap(vm.hrTile).size
+        XCTAssertLessThan(tileAfter.width, tileBefore.width)
+        XCTAssertEqual(tileAfter.height / tileAfter.width, tileBefore.height / tileBefore.width, accuracy: 1e-9,
+                       "the tile keeps its shape")
+        XCTAssertEqual(project.hrOverlay?.tile?.size, tileAfter, "saved at once")
+
+        vm.undoEdit()                                  // the tile's adjust
+        XCTAssertEqual(vm.hrTile?.size, tileBefore)
+        XCTAssertEqual(try scale(), 1.21, accuracy: 1e-9)
+        vm.undoEdit()                                  // the text's second adjust
+        XCTAssertEqual(try scale(), 1.1, accuracy: 1e-9)
+        vm.undoEdit()                                  // its first
+        XCTAssertEqual(try scale(), 1, accuracy: 1e-9)
+        XCTAssertEqual(undoSteps(vm), 2)               // the tile and the text themselves
+    }
+
     /// With no gesture open (a VoiceOver adjust, a pinch that ends on the canvas) each call is a
     /// plain step that saves at once, as before. A drag that ends where it began makes no step.
     @MainActor
