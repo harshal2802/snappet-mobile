@@ -460,7 +460,7 @@ struct HRTileEditorView: View {
     /// targets reach past the tile. Unselected, it takes no touch outside its own box, so a text
     /// next to its corner can be tapped and dragged.
     var selected = false
-    /// A tap or a drag on the tile selects it.
+    /// A touch on the tile (a tap, or a drag's touch-down) or VoiceOver's double tap selects it.
     var onSelect: () -> Void = {}
 
     @GestureState private var dragTranslation: CGSize = .zero
@@ -492,7 +492,10 @@ struct HRTileEditorView: View {
             .position(x: committedCenter.x + dragTranslation.width,
                       y: committedCenter.y + dragTranslation.height)
             .gesture(moveGesture(committedCenter: committedCenter, rect: rect))
-            .simultaneousGesture(TapGesture().onEnded { onSelect() })
+            // The touch itself selects the tile (prompt 333), as it does a text: a tap, or a drag
+            // before it has moved. Not the move gesture's first change: that came a point into the
+            // drag, and the handles and the stacking order then changed under a moving finger.
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in if !selected { onSelect() } })
         }
         .allowsHitTesting(true)
         .onChange(of: isIdle) { _, idle in
@@ -511,19 +514,22 @@ struct HRTileEditorView: View {
         if !compositorDraws || canvasDraws || !isIdle {
             // The compositor has no live blur: the flat scrim is closer to its picture.
             HRTileView(tile: tile, values: values, fraction: fraction, liveBlur: !compositorDraws)
+                .accessibilityAction(named: "Select") { onSelect() }
         } else {
             Color.clear
                 .contentShape(Rectangle())
                 .accessibilityElement()
                 .accessibilityLabel(compositorText ?? "Heart-rate tile")
                 .accessibilityAddTraits(selected ? [.isStaticText, .isSelected] : .isStaticText)
+                // VoiceOver's "Select" action selects the tile, which shows its (adjustable) handles.
+                .studioCanvasSelectAction(selected: selected, onSelect)
         }
     }
 
     private func moveGesture(committedCenter: CGPoint, rect: CGRect) -> some Gesture {
         DragGesture(minimumDistance: 1)
             .updating($dragTranslation) { v, s, _ in s = v.translation }
-            .onChanged { _ in onSelect(); beginGesture() }
+            .onChanged { _ in beginGesture() }   // selected on touch-down (see `body`)
             .onEnded { v in
                 let dropped = CGPoint(x: committedCenter.x + v.translation.width,
                                       y: committedCenter.y + v.translation.height)

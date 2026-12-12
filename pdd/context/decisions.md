@@ -14562,6 +14562,71 @@ opacity, "1 kf" as the only trace, six steps for a fade).
     playhead and checks the playhead read-out is back at 0. Before the action bar is used, whatever is selected is
     deselected (a selected overlay's panel replaces the bar).
 
+## 2026-12-12 — The app deletes its own leftover temporary videos: at the writer, and by a launch sweep (prompt 332)
+
+- **Found:** 6–8 GB in the app's `tmp/` on the user's phone. iOS does not empty an app's `tmp/` on a schedule.
+  The largest part was the in-app camera: `RecordClipButton` saved each recording to Photos (a copy) and never
+  deleted the temp file. The full trace of every writer is in the prompt.
+- **Decision 1, at the writer:** a file is deleted where its last reader is known. The camera recording after a
+  SUCCESSFUL Photos save (Photos has its own copy). **A recording whose save failed is kept for the sweep's 24
+  hours, not deleted at once** (review of #521): it is the user's only copy. The same in `RacketRecorder.save`,
+  which deleted a part after a failed save before this prompt. No retry UI and no `shouldMoveFile`: out of scope.
+  An unfinished recording, an unusable racket part, a failed export attempt and a
+  part-read original leave no partial file. A reel export deletes the photo clips it rendered
+  (`ReelExporter.PlacedComposition.temporaryFiles`).
+- **Decision 2, files handed to a share sheet are NOT deleted when the sheet closes** (Clips share, racket share).
+  Another app may still be reading the file, and those sheets have no state like the Studio's
+  (`ExportShareState.fileToDelete`) that knows it is finished. They wait for the sweep. The same for the photo
+  clips of a reel PREVIEW, which the player reads while the reel screen is open.
+- **Decision 3, the sweep:** `TempFileSweepPlanner` (pure) + `TempFileSweeper` (edge), once per normal launch on a
+  utility queue.
+  - **Exact shapes only:** `<prefix><UUID>.<the writer's extension>`, UUID parsed, or the folder
+    `racket-frames-<UUID>`. Never a prefix alone: `snappet-` is also the start of names the sweep must keep. A new
+    temp writer must add its shape to `TempFileSweepPlanner.filePatterns` (and a line to the test), or its
+    leftovers are not swept.
+  - **24 hours old, by modification date.** At launch nothing from an earlier run of the app is still being
+    written, so a shorter age would work for the app's own files; a day is for a file shared just before the app
+    was closed and for files this launch makes before the sweep lists the folder. No date or a future date: kept.
+  - **Not swept:** Kilter catalog temp files (their `defer` covers them and the task named them as off limits),
+    `uitest-*`, `studio-self-check`, `studio-hr-timing`, `studio-golden-*`, `studio-device-*`, `reel-debug`, and
+    everything the system puts there.
+  - **Never on a test launch or in the unit-test host** (`runsAtLaunch`): a UI test reads files it wrote into
+    `tmp/`, and unit tests render there while the host app is starting.
+- **Not verified on a phone.** The unit tests cover the planner and the edge on a scratch folder; the device
+  listing before and after is owed (prompt's test plan).
+
+## 2026-12-12 — Review leftovers of #515 and #517: selecting on the canvas (prompt 333)
+
+- **The tile is selected at touch-down, by its own zero-distance gesture.** The move gesture (1-point minimum)
+  selected it on its first change, a point into the drag, so the handles and the stacking order changed under a
+  moving finger. A `DragGesture(minimumDistance: 0)` run simultaneously with the move gesture selects on its first
+  change (the touch), and replaces the tap gesture. Rejected: giving the move gesture itself no minimum distance
+  (a tap would then start and end a "drag" and commit the frame, an empty undo step to guard against); selecting at
+  the gesture's end (a text chip selects at touch-down, and the two should feel the same).
+- **VoiceOver: "Select" is a named action on the item, resize stays on the handles.** The tile's face and the
+  text / sticker / climb-tag chips have a "Select" action (`studioCanvasSelectAction`); the handles that then show
+  are the adjustable elements #517 added. Named, not the default action: a default action changed the tile's
+  element type for XCUITest (no longer a static text), which is how every simulator and device test finds the
+  tile; all four `StudioHRTimingUITests` tests failed on the first run. A double tap still selects, through the
+  touch VoiceOver sends and the touch-down selection above (to be confirmed on the phone). Rejected: "Bigger" /
+  "Smaller" custom actions on the item itself: two ways to do one thing, and the handles already carry the corner
+  in their label. Each adjust is a plain commit with no gesture open, so it is one undo step and one save
+  (`StudioUndoGestureTests.testEachVoiceOverAdjustOfACornerHandleIsOneUndoStep`).
+- **The linear box model lives in the test target.** `overlayScale(from:box:boxAtDouble:…)` and `box(at:…)` were
+  #517's first corner mapping; the app uses the measured (secant) one. They are kept, as a private extension in
+  `StudioCornerResizeTests`, because the closed form is the oracle the solver is checked against. Not kept in the
+  app "for tests": code with no caller in the app reads as if the app used it.
+- **A chip's live sizes are pure and worked out once a body pass** (`StudioCornerResize.liveSizes`): the chip and
+  its four handles read one value. During a corner drag each evaluation measured the text's box at several scales.
+- **The settings-restore flush, once more:** #517 corrected the 319e prompt and the entry above; two code comments
+  (`TestLaunchPrefs.restore`, `TestLaunchPrefsTests`) still said the file is written when the flush returns. They
+  now say what was measured: a request to cfprefsd, the file current about 10 s later on the phone. The 60 s poll
+  is in the lead's device-run scripts, not in this repo.
+- **A guided tour finds the text by kind after a stop where the person may edit it** (`theOnlyTextChip()` in
+  `StudioPhotosDeviceUITests`): the tours put one text on the canvas, so the kind is enough; tests that check a
+  text's wording keep the exact match.
+
+
 ## 2026-12-12 — "Share with heart rate" renders through the Studio compositor (prompt 334)
 
 - **What moved.** `ClipShareService.exportWithHeartRate` no longer builds its own `AVMutableVideoComposition`

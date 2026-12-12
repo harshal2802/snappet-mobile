@@ -126,8 +126,10 @@ final class TestLaunchPrefsTests: XCTestCase {
         XCTAssertEqual(launch(test: false, at: 11), .notNeeded)
     }
 
-    /// Each domain put back is flushed to its file right after it is written, before the restore returns (prompt
-    /// 319's fifth pass: the phone's file still had the cleared settings 2 s after a restore that had succeeded).
+    /// Each domain put back is flushed right after it is written, before the restore returns (prompt 319's fifth
+    /// pass: the phone's file still had the cleared settings 2 s after a restore that had succeeded). The flush is a
+    /// request to cfprefsd: on the phone the file was current about 10 s later, not at once (prompt 333). This test
+    /// checks the order of the calls, not the file.
     func testARestoreFlushesEachDomainAfterWritingIt() {
         seedRealSettings()
         XCTAssertEqual(launch(test: true), .saved)

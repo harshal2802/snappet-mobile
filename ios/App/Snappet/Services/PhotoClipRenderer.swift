@@ -74,7 +74,10 @@ final class PhotoClipRenderer: Sendable {
         )
         guard writer.canAdd(input) else { return nil }
         writer.add(input)
-        guard writer.startWriting() else { return nil }
+        guard writer.startWriting() else {
+            try? FileManager.default.removeItem(at: out)
+            return nil
+        }
         writer.startSession(atSourceTime: .zero)
 
         let totalFrames = max(1, Int(duration * Double(fps)))
@@ -91,7 +94,11 @@ final class PhotoClipRenderer: Sendable {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             writer.finishWriting { cont.resume() }
         }
-        return writer.status == .completed ? out : nil
+        guard writer.status == .completed else {
+            try? FileManager.default.removeItem(at: out)   // a failed write leaves no file (prompt 332)
+            return nil
+        }
+        return out
     }
 
     /// Draw one frame: black canvas, image aspect-filled, with a Ken-Burns zoom (1.0→1.1)

@@ -194,7 +194,9 @@ enum TestLaunchPrefs {
             // A domain the snapshot does not name is left alone (a newer build may cover more).
             guard let value = saved[domain.name] as? [String: Any] else { continue }
             domain.write(value)
-            domain.flush()   // on disk before the process can end (the restore launch and the unit host end right after)
+            // Asks cfprefsd to write the file; the restore launch and the unit host end right after. The file is
+            // current some seconds later (about 10 s on the phone), not when this returns (`Domain.flush`).
+            domain.flush()
         }
         do { try fileManager.removeItem(at: claimed) } catch {
             log.error("restored, but the used snapshot was not deleted: \(error.localizedDescription, privacy: .public)")

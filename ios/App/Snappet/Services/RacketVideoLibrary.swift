@@ -402,10 +402,16 @@ final class RacketVideoLibrary {
             guard let asset = assets[id], let image = await Self.still(Box(value: asset), at: shot.segment.assetStart),
                   let data = Self.turned(UIImage(cgImage: image), turns: turns).jpegData(compressionQuality: 0.8) else { continue }
             let url = dir.appendingPathComponent(String(format: "frame-%06.1fs.jpg", shot.clipSec))
-            try data.write(to: url)
+            do { try data.write(to: url) } catch {
+                try? FileManager.default.removeItem(at: dir)
+                throw error
+            }
             out.append(url)
         }
-        guard !out.isEmpty else { throw VideoError.missing }
+        guard !out.isEmpty else {
+            try? FileManager.default.removeItem(at: dir)   // nothing was made: no empty folder (prompt 332)
+            throw VideoError.missing
+        }
         return out
     }
 

@@ -329,7 +329,11 @@ extension CameraController: AVCaptureFileOutputRecordingDelegate {
             let started = self.recordingStartedAt ?? Date()
             self.isRecording = false
             self.recordingStartedAt = nil
-            if finished { self.onMovie?(url, started) }
+            if finished, let onMovie = self.onMovie {
+                onMovie(url, started)   // the receiver deletes the file once it is saved (prompt 332)
+            } else {
+                try? FileManager.default.removeItem(at: url)   // nobody will read it
+            }
         }
     }
 }
