@@ -90,32 +90,14 @@ enum StudioCornerResize {
 
     /// The overlay's new scale after its box's `corner` was dragged by `translation`, for a box that
     /// is not proportional to the scale: a text's picture has a margin that does not grow with it
-    /// (its shadow), so a box of 102 points can hold 20 points of text. The box is taken as linear
-    /// in the scale (`box` at `start`, `boxAtDouble` at twice it: a constant margin plus content
-    /// proportional to the scale), and the new scale is the one whose box's corner is where the
-    /// finger took it, measured along the centre-to-corner line about the centre. A box with no
-    /// margin gives `overlayScale(from:cornerVector:translation:range:)`'s answer. Clamped as it.
-    static func overlayScale(from start: Double, box: CGSize, boxAtDouble: CGSize, corner: Corner,
-                             rotationDegrees: Double = 0, translation t: CGSize,
-                             range: ClosedRange<Double> = overlayScaleRange) -> Double {
-        let v = cornerVector(corner, size: box, rotationDegrees: rotationDegrees)
-        let length = hypot(v.dx, v.dy)
-        let doubled = cornerVector(corner, size: boxAtDouble, rotationDegrees: rotationDegrees)
-        let grows = hypot(doubled.dx, doubled.dy) - length
-        guard start.isFinite, start > 0, length > 0.5, grows > 0.5, grows.isFinite,
-              t.width.isFinite, t.height.isFinite else {
-            return overlayScale(from: start, cornerVector: v, translation: t, range: range)
-        }
-        let along = ((v.dx + t.width) * v.dx + (v.dy + t.height) * v.dy) / length
-        // The corner's distance grows by `grows` from `start` to `2 × start`.
-        let scaled = start + start * Double((along - length) / grows)
-        return clamp(scaled, to: range, keeping: start)
-    }
-
-    /// The same for a box measured at any scale (`measure`, points): the scale whose box corner is
-    /// where the finger took it, along the centre-to-corner line, found by the secant method from
+    /// (its shadow), so a box of 102 points can hold 20 points of text. The box is measured at any
+    /// scale (`measure`, points), and the new scale is the one whose box corner is where the finger
+    /// took it, along the centre-to-corner line about the centre, found by the secant method from
     /// `start` and `2 × start` (a few steps; exact in one for a box linear in the scale). A text's
     /// box is close to linear but not quite (its line height, rounding), so the canvas measures it.
+    /// A box with no margin gives `overlayScale(from:cornerVector:translation:range:)`'s answer.
+    /// Clamped as it. (The closed form for a box modelled as linear is the tests' oracle for this:
+    /// `StudioCornerResizeTests`, prompt 333.)
     static func overlayScale(from start: Double, corner: Corner, rotationDegrees: Double = 0, translation t: CGSize,
                              range: ClosedRange<Double> = overlayScaleRange,
                              measure: (Double) -> CGSize) -> Double {
@@ -149,12 +131,28 @@ enum StudioCornerResize {
         return min(hi, max(lo, x1))
     }
 
-    /// The box at `scale` on the same linear model (`box` at `start`, `boxAtDouble` at twice it).
-    static func box(at scale: Double, from start: Double, box: CGSize, boxAtDouble: CGSize) -> CGSize {
-        guard start > 0, scale.isFinite else { return box }
-        let f = CGFloat((scale - start) / start)
-        return CGSize(width: max(0, box.width + (boxAtDouble.width - box.width) * f),
-                      height: max(0, box.height + (boxAtDouble.height - box.height) * f))
+    // MARK: Live sizes
+
+    /// A text / sticker / climb-tag chip's drawn picture and hit box (points) while it is pinched
+    /// and / or resized from a corner, from its sizes at the committed scale (`committed`).
+    ///
+    /// - A corner drag (`cornerResize`): the picture is scaled as its content will be (`factor`,
+    ///   new scale / old), and the box is the compositor's picture at the new scale (`box`, margin
+    ///   included), at least `minimumHitSide` a side; so nothing jumps on release.
+    /// - A pinch (`magnify`) scales both; the hit box never goes under `minimumHitSide`, so a text
+    ///   at the smallest size can still be grabbed while it is pinched smaller.
+    /// - Neither: `committed`, untouched.
+    static func liveSizes(committed: (draw: CGSize, hit: CGSize),
+                          cornerResize: (factor: Double, box: CGSize)?,
+                          magnify: CGFloat, minimumHitSide minSide: CGFloat) -> (draw: CGSize, hit: CGSize) {
+        if let c = cornerResize {
+            let k = CGFloat(c.factor) * magnify
+            return (CGSize(width: committed.draw.width * k, height: committed.draw.height * k),
+                    CGSize(width: max(minSide, c.box.width * magnify), height: max(minSide, c.box.height * magnify)))
+        }
+        guard magnify != 1 else { return committed }
+        let draw = CGSize(width: committed.draw.width * magnify, height: committed.draw.height * magnify)
+        return (draw, CGSize(width: max(minSide, draw.width), height: max(minSide, draw.height)))
     }
 
     /// One VoiceOver adjust of an overlay's scale: `stepFactor` bigger or smaller, in `range`
