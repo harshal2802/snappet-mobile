@@ -37,3 +37,19 @@ struct StudioCornerHandle: View {
             }
     }
 }
+
+extension View {
+    /// A VoiceOver "Select" action (the Actions rotor) on an item of the Studio canvas (prompt 333):
+    /// the heart-rate tile's face and the text / sticker / climb-tag chips. Selecting is what shows
+    /// the item's corner handles, which are adjustable elements. The same `select` a touch calls.
+    ///
+    /// A named action, not the default one: with a default action the tile's element stops being
+    /// a static text for XCUITest, which is how the simulator and device tests find the tile. A
+    /// double tap still selects: VoiceOver then sends a touch to the item, and a touch selects at
+    /// touch-down.
+    func studioCanvasSelectAction(selected: Bool, _ select: @escaping () -> Void) -> some View {
+        accessibilityAction(named: "Select") { select() }
+            .accessibilityHint(selected ? "Selected. Its resize handles come next."
+                                        : "Double tap to select it and show its resize handles.")
+    }
+}
