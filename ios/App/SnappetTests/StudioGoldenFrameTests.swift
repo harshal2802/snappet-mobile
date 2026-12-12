@@ -147,6 +147,10 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
     // Prompt 311: the heart-rate tile, drawn by the compositor on both paths.
     func testHeartRateTile() async throws { try await assertScene("hr-tile") }
     func testHeartRateTileAcrossATransition() async throws { try await assertScene("hr-tile-transition") }
+    // Prompt 334: "Share with heart rate", built by `ClipShareService.composition` and drawn by the
+    // compositor on both paths (the feed's tile where a post draws it, and the post's title).
+    func testShareWithHeartRate() async throws { try await assertScene("share-hr") }
+    func testShareWithHeartRateTopEdgePlainTitle() async throws { try await assertScene("share-hr-top") }
 
     // MARK: Placeholders — not drawn by the compositor yet
 
@@ -161,7 +165,8 @@ final class StudioGoldenFrameTests: StudioFixtureTestCase {
             "cut", "trim-speed", "crop", "base-frame", "base-frame-blur", "filters",
             "transition-dissolve", "transition-fadeThroughBlack", "transition-slideLeft",
             "transition-slideRight", "transition-zoomIn", "pip", "rotated", "ken-burns", "combined",
-            "text", "stickers", "climb-tags", "hr-tile", "hr-tile-transition"])
+            "text", "stickers", "climb-tags", "hr-tile", "hr-tile-transition",
+            "share-hr", "share-hr-top"])
         let pending = StudioGoldenScene.all.filter(\.isPending)
         XCTAssertEqual(pending.map(\.id), ["photo-clip"])
         XCTAssertEqual(pending.map(\.pendingReason), [StudioGoldenScene.pendingPhotos])

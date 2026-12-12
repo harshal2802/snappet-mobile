@@ -15,6 +15,7 @@ import os
 ///   soft black shadow. The sizes are `StudioRenderPlan`'s (the ones the Core Animation export
 ///   used, so a file looks as it did).
 /// - Stickers: `StudioOverlays.stickerImage` (prompt 308: the tinted symbol, not its raster).
+/// - The Clips feed's title block, for "Share with heart rate" (prompt 334): `StudioClipTitleRaster`.
 /// - The heart-rate tile's face at one moment and its chart dot (prompt 311): `StudioHRTileRaster`.
 ///   A tile's face changes with its readings, so it is drawn again only when a reading changes,
 ///   and those pictures are never pinned: the least recently used goes first, as for any other.
@@ -147,6 +148,8 @@ enum StudioOverlayRaster {
             size = StudioHRTileRaster.pictureSize(tile)
         case .hrDot(let dot):
             size = StudioHRTileRaster.dotSize(dot)
+        case .clipTitle(let title):
+            size = StudioClipTitleRaster.pictureSize(title)
         }
         if let size {
             cache.withLock { state in
@@ -182,6 +185,7 @@ enum StudioOverlayRaster {
         case .sticker(let sticker): return drawSticker(sticker)
         case .hrTile(let tile): return StudioHRTileRaster.drawTile(tile)
         case .hrDot(let dot): return StudioHRTileRaster.drawDot(dot)
+        case .clipTitle(let title): return StudioClipTitleRaster.draw(title)
         }
     }
 

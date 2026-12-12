@@ -65,8 +65,9 @@ final class StudioSelfCheckPlanTests: XCTestCase {
         let names = StudioGoldenScene.fileNames
         XCTAssertEqual(Set(names).count, names.count)
         XCTAssertEqual(StudioGoldenScene.all.first { $0.id == "cut" }?.fileName(frame: 29), "cut-f029.png")
-        XCTAssertEqual(names.count, 84, "66 + text (5), stickers (1) and climb tags (4) since prompt 310, "
-                       + "the heart-rate tile (4) and across a transition (4) since prompt 311")
+        XCTAssertEqual(names.count, 90, "66 + text (5), stickers (1) and climb tags (4) since prompt 310, "
+                       + "the heart-rate tile (4) and across a transition (4) since prompt 311, "
+                       + "Share with heart rate (4) and its top-edge plain-title look (2) since prompt 334")
     }
 
     /// The list covers what the compositor draws today.

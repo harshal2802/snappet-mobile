@@ -8,9 +8,10 @@ import CoreText
 /// `AVVideoCompositionCoreAnimationTool`. **The Studio does not use it any more** (prompt 311): its
 /// text, stickers, climb tags (prompt 310) and heart-rate tile (prompt 311) are drawn by
 /// `StudioCompositor` (`StudioOverlayRaster`, `StudioHRTileRaster`), in the preview and the export.
-/// It is kept for the callers that do not use the Studio compositor: the reel maker's captions and
-/// scorebug tile (`ReelExporter`, retired at PLAN P10), "Share with heart rate"
-/// (`ClipShareService`: the HR tile and its own title layers) and the shared rally video's captions
+/// "Share with heart rate" does not either (prompt 334: `ClipShareService` renders through the
+/// compositor, its title block drawn by `StudioClipTitleRaster`).
+/// It is kept for the two callers that do not use the Studio compositor: the reel maker's captions
+/// and scorebug tile (`ReelExporter`, retired at PLAN P10) and the shared rally video's captions
 /// (`RacketVideoLibrary`). `StudioHRTileRaster` is this file's HR tile drawn with Core Graphics; a
 /// change to the tile's look is made in both until those callers move.
 /// Each text `OverlayItem` becomes a CATextLayer positioned (normalized → canvas via
@@ -29,14 +30,13 @@ enum StudioOverlays {
     static func makeAnimationTool(overlays: [OverlayItem], canvas: CGSize, totalDuration: Double,
                                   hrSamples: [HRPoint] = [],
                                   hrTile: ResolvedHRTile? = nil,
-                                  clipHR: [PlacedClipHR] = [],
-                                  extraLayers: [CALayer] = [])
+                                  clipHR: [PlacedClipHR] = [])
         -> AVVideoCompositionCoreAnimationTool? {
         // `.video` overlays are PiP video tracks (handled by the composer), NOT Core Animation layers.
         let visible = overlays.filter { !$0.content.isEmpty && $0.kind != .video }
         let perClip = !clipHR.isEmpty
         let hasTile = perClip ? clipHR.contains { $0.tile != nil } : (hrTile != nil)
-        guard (!visible.isEmpty || hasTile || !extraLayers.isEmpty),
+        guard !visible.isEmpty || hasTile,
               canvas.width > 0, canvas.height > 0, totalDuration > 0 else { return nil }
 
         let parent = CALayer(); parent.frame = CGRect(origin: .zero, size: canvas)
@@ -73,8 +73,6 @@ enum StudioOverlays {
             // Session-wide tile (the fallback path for clips with no media link).
             overlayLayer.addSublayer(layer)
         }
-        // Caller-built layers (the Clips share's title block, prompt 163), already in this canvas's space.
-        for l in extraLayers { overlayLayer.addSublayer(l) }
         parent.addSublayer(videoLayer)
         parent.addSublayer(overlayLayer)
         return AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: videoLayer, in: parent)

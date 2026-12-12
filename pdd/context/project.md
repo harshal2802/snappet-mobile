@@ -366,7 +366,12 @@ resolver** (prompt 309): `ClipHeartRate.resolve` decides which samples belong to
 are shown (window, edge readings, the reading at a moment, peak, average, rounding, zone, "no data"), and
 the feed overlay and its viewers, "Share with heart rate", the poster chip, the activity pages' average,
 the Studio (preview tile, HR-window sliders, export, bake) and the reel scorebug (`ReelHeartRate`) all
-call it; what a surface may do differently is a field of `ClipHROptions`. The poster chip and the
+call it; what a surface may do differently is a field of `ClipHROptions`. **"Share with heart rate" is
+drawn by the Studio's compositor** (prompt 334): `ClipShareScene` (pure) maps the share's plan to one
+trimmed clip, the post's tile where a post draws it, and the post's title, and `StudioComposer.assemble` +
+`StudioCompositor` render it like a Studio export (unit-tested and in the golden frames on the simulator;
+the phone's encode on a real Photos video is not yet run). The reel scorebug (`ReelExporter`) and the
+shared rally video (`RacketVideoLibrary`) are the two burn paths still on the Core Animation tool. The poster chip and the
 activity average now show the overlay's PEAK and AVG, a photo is read 10 s either side of its moment
 everywhere, and a reel's scorebug reads each clip's own heart rate while it is on screen (it was the whole
 session stretched over the reel), from the clip's own session, with no scorebug over a clip that has none
