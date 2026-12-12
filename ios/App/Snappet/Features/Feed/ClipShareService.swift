@@ -174,7 +174,12 @@ enum ClipShareService {
         let ext = fileType == .mp4 ? "mp4" : "mov"
         let out = FileManager.default.temporaryDirectory
             .appendingPathComponent("snappet-clip-\(UUID().uuidString).\(ext)")
-        do { try await session.export(to: out, as: fileType) } catch { return nil }
+        do {
+            try await session.export(to: out, as: fileType)
+        } catch {
+            try? FileManager.default.removeItem(at: out)   // the partial file (prompt 332)
+            return nil
+        }
         return out
     }
 
