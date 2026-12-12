@@ -67,7 +67,8 @@ sweep once they are a day old.
 - Changed: `SnappetApp.swift`, `CameraController.swift`, `RecordClipButton.swift`, `RacketRecorder.swift`,
   `MediaVaultService.swift`, `ClipShareService.swift`, `PhotoClipRenderer.swift`, `ReelExporter.swift`
   (`PlacedComposition.temporaryFiles`), `RacketVideoLibrary.swift`, `RacketAIViews.swift`.
-- `pdd/context/decisions.md`, `docs/knowledge-graph/data.js`.
+- `pdd/context/decisions.md`, `studio-review/PLAN.md` (the 332 row; 319e's follow-up marked fixed),
+  `docs/knowledge-graph/data.js`.
 
 ## Acceptance criteria
 
