@@ -127,6 +127,9 @@ struct RecordClipButton: View {
         savingClip = true
         Task {
             defer { savingClip = false }
+            // Photos copies the file; nothing retries a failed save, so the temp recording goes
+            // either way (prompt 332: these were most of the leftover gigabytes in tmp/).
+            defer { try? FileManager.default.removeItem(at: url) }
             do {
                 let clip = try await mediaLibrary.saveRecording(at: url, capturedAt: startedAt)
                 if tagClips { recordedClips.append(clip) }

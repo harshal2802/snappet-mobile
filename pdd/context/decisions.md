@@ -14561,3 +14561,34 @@ opacity, "1 kf" as the only trace, six steps for a fade).
     clip's edge is a trim (`StudioTimelineTouch.target`). `seekToStart()` drags the ruler from just right of the
     playhead and checks the playhead read-out is back at 0. Before the action bar is used, whatever is selected is
     deselected (a selected overlay's panel replaces the bar).
+
+## 2026-12-12 — The app deletes its own leftover temporary videos: at the writer, and by a launch sweep (prompt 332)
+
+- **Found:** 6–8 GB in the app's `tmp/` on the user's phone. iOS does not empty an app's `tmp/` on a schedule.
+  The largest part was the in-app camera: `RecordClipButton` saved each recording to Photos (a copy) and never
+  deleted the temp file. The full trace of every writer is in the prompt.
+- **Decision 1, at the writer:** a file is deleted where its last reader is known. The camera recording after the
+  Photos save, in success AND in failure: nothing in the app retries a failed save or shows the file again, so
+  keeping it only hid it. An unfinished recording, an unusable racket part, a failed export attempt and a
+  part-read original leave no partial file. A reel export deletes the photo clips it rendered
+  (`ReelExporter.PlacedComposition.temporaryFiles`).
+- **Decision 2, files handed to a share sheet are NOT deleted when the sheet closes** (Clips share, racket share).
+  Another app may still be reading the file, and those sheets have no state like the Studio's
+  (`ExportShareState.fileToDelete`) that knows it is finished. They wait for the sweep. The same for the photo
+  clips of a reel PREVIEW, which the player reads while the reel screen is open.
+- **Decision 3, the sweep:** `TempFileSweepPlanner` (pure) + `TempFileSweeper` (edge), once per normal launch on a
+  utility queue.
+  - **Exact shapes only:** `<prefix><UUID>.<the writer's extension>`, UUID parsed, or the folder
+    `racket-frames-<UUID>`. Never a prefix alone: `snappet-` is also the start of names the sweep must keep. A new
+    temp writer must add its shape to `TempFileSweepPlanner.filePatterns` (and a line to the test), or its
+    leftovers are not swept.
+  - **24 hours old, by modification date.** At launch nothing from an earlier run of the app is still being
+    written, so a shorter age would work for the app's own files; a day is for a file shared just before the app
+    was closed and for files this launch makes before the sweep lists the folder. No date or a future date: kept.
+  - **Not swept:** Kilter catalog temp files (their `defer` covers them and the task named them as off limits),
+    `uitest-*`, `studio-self-check`, `studio-hr-timing`, `studio-golden-*`, `studio-device-*`, `reel-debug`, and
+    everything the system puts there.
+  - **Never on a test launch or in the unit-test host** (`runsAtLaunch`): a UI test reads files it wrote into
+    `tmp/`, and unit tests render there while the host app is starting.
+- **Not verified on a phone.** The unit tests cover the planner and the edge on a scratch folder; the device
+  listing before and after is owed (prompt's test plan).

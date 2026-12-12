@@ -265,7 +265,14 @@ struct RacketAISendScreen: View {
     }
 
     private func cleanUp(_ items: [Any]) {
-        for case let url as URL in items { try? FileManager.default.removeItem(at: url) }
+        var folders = Set<URL>()
+        for case let url as URL in items {
+            try? FileManager.default.removeItem(at: url)
+            // The stills sit in their own `racket-frames-<id>` folder: it goes with them (prompt 332).
+            let folder = url.deletingLastPathComponent()
+            if folder.lastPathComponent.hasPrefix("racket-frames-") { folders.insert(folder) }
+        }
+        for folder in folders { try? FileManager.default.removeItem(at: folder) }
     }
 
     private func send() {
