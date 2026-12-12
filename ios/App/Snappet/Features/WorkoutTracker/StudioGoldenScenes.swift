@@ -158,6 +158,10 @@ struct StudioGoldenScene: Identifiable, Sendable {
     var frames: [Int] = []
     /// A heart-rate tile for every clip (drawn from `StudioGoldenScene.heartRate`); `nil` for none.
     var heartRateTile: ResolvedHRTile?
+    /// Set for a "Share with heart rate" render (prompt 334): the scene's one clip (its trim is the
+    /// kept range) and `heartRateTile` go through `ClipShareService.composition`, with this title
+    /// and style, in place of the Studio's own `assemble` call. `nil` for a Studio scene.
+    var share: Share?
     /// Why the scene is not rendered yet; `nil` for a real scene.
     var pendingReason: String?
     /// False for a scene whose phone limits are not set yet. On a phone such a scene is rendered and
@@ -165,8 +169,27 @@ struct StudioGoldenScene: Identifiable, Sendable {
     /// gates it as any other. Text, stickers and climb tags (prompt 310) were measured on the phone
     /// in prompt 319's fourth pass, 0 frames over the device limits in two runs, and are gated with
     /// them. The heart-rate tile's two scenes (prompt 311) followed in the fifth pass, the same way.
-    /// Every scene is gated today.
+    /// The two "Share with heart rate" scenes (prompt 334) have not been rendered on a phone yet:
+    /// they are measured there, not gated.
     var gatedOnDevice = true
+
+    /// What a "Share with heart rate" scene adds to its clip and tile: the post's title and style.
+    struct Share: Sendable {
+        var title: ClipOverlayStyle.TitleText?
+        var style: ClipOverlayStyle = .builtIn
+    }
+
+    /// The share's plan for a share scene, as `ClipSharePlan.plan` makes it for a post: the clip's
+    /// kept range, the tile and the fixed heart-rate series, the title and the style.
+    var sharePlan: ClipSharePlan.Plan? {
+        guard let share, let clip = clips.first,
+              let source = StudioGoldenSource(rawValue: clip.localIdentifier) else { return nil }
+        let kept = (clip.trimEnd ?? source.seconds) - clip.trimStart
+        return ClipSharePlan.Plan(
+            localIdentifier: clip.localIdentifier, start: clip.trimStart, duration: kept,
+            hr: PlacedClipHR(startSec: 0, durationSec: kept, samples: StudioGoldenScene.heartRate, tile: heartRateTile),
+            title: share.title, style: share.style)
+    }
 
     var isPending: Bool { pendingReason != nil }
 
@@ -307,6 +330,8 @@ extension StudioGoldenScene {
         scenes += overlayScenes
         // The heart-rate tile, drawn by the compositor since prompt 311.
         scenes += heartRateScenes
+        // "Share with heart rate", drawn by the compositor since prompt 334.
+        scenes += shareScenes
 
         // Not drawn by the compositor yet.
         scenes.append(StudioGoldenScene(id: "photo-clip", title: "Photo clip", pendingReason: pendingPhotos))
@@ -393,6 +418,47 @@ extension StudioGoldenScene {
             frames: [10, 20, 21, 35],
             heartRateTile: goldenTile)
         return [tile, transition]
+    }()
+
+    /// "Share with heart rate" (prompt 334), through `ClipShareService.composition`: the feed's tile
+    /// where a post draws it and the post's title, over the clip's kept range, on a frame of the
+    /// video's own size. Not gated on a phone until its limits are measured there.
+    static let shareScenes: [StudioGoldenScene] = {
+        // The built-in look on an upright video: the Broadcast band against the bottom edge and the
+        // title on its dark chip above it (big line, small line, the white attempt chip). The clip
+        // is trimmed to 0.2–1.0 s, so the render is 0.8 s (frames 0…23) and starts on the source's
+        // frame 6. The number steps from 118 to 131 half-way, at 0.4 s: frame 11 is the last with
+        // 118, frame 12 the first with 131. (No frame before the sixth: an encoder's first frames
+        // differ most from the preview, and the chart's dot is a few pixels wide at this size.)
+        var band = goldenTile
+        band.templateRaw = HRTileTemplate.scorebug.rawValue
+        let builtIn = StudioGoldenScene(
+            id: "share-hr", title: "Share with heart rate",
+            aspect: .original,
+            clips: [clip(.portraitA, 0, trimStart: 0.2)],
+            frames: [6, 11, 12, 22],
+            heartRateTile: band,
+            share: Share(title: .init(primary: "Crimp Line", secondary: "6C · 40°", chip: "Attempt 3")),
+            gatedOnDevice: false)
+
+        // The other edge and the other title look, on a landscape video: the HUD pill against the
+        // top edge on the trailing side, and a plain title with a shadow under it on the leading
+        // side (pushed down by the pill's height, the post's stack).
+        var pill = goldenTile
+        pill.templateRaw = HRTileTemplate.hudPill.rawValue
+        var top = ClipOverlayStyle.builtIn
+        top.hrEdge = .top
+        top.titleEdge = .top
+        top.titleLook = .plain
+        let plain = StudioGoldenScene(
+            id: "share-hr-top", title: "Share with heart rate, top edge, plain title",
+            aspect: .original,
+            clips: [clip(.landscape, 0)],
+            frames: [8, 20],
+            heartRateTile: pill,
+            share: Share(title: .init(primary: "Bench Press", secondary: "Set 2 · 80 kg", chip: nil), style: top),
+            gatedOnDevice: false)
+        return [builtIn, plain]
     }()
 
     /// The golden scenes' tile: the glass hero card, a heart rate that changes half-way through

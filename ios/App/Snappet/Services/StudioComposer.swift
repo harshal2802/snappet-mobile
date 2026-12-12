@@ -16,7 +16,8 @@ import UIKit
 /// transitions, picture-in-picture and background together, the text lines, stickers and climb
 /// tags on top (prompt 310), and the heart-rate tile over them (prompt 311). Nothing in a Studio
 /// composition uses the Core Animation tool any more: the preview and the export draw the same
-/// frame from the same plan.
+/// frame from the same plan. The Clips feed's "Share with heart rate" renders through `assemble`
+/// and `export(composition:)` too (prompt 334, `ClipShareService`).
 ///
 /// Photos-bound (`PHAsset → AVAsset`), so `makeComposition`/`export` need a device; `assemble`
 /// takes already-resolved assets and is rendered on the simulator by `StudioCompositorRenderTests`.
@@ -161,6 +162,11 @@ final class StudioComposer: Sendable {
     ///
     /// A clip whose asset has no video track or no length is left out (as before), and the plan is
     /// made from the clips that are left, so a transition into a missing clip does not apply.
+    ///
+    /// `fixedOverlayLayers` (prompt 334) are layers that are not made from an `OverlayItem`, already
+    /// laid out on the frame this function decides (`ClipEditGeometry.renderSize` of the first
+    /// clip's upright size): "Share with heart rate" hands the Clips feed's title block over this
+    /// way (`ClipShareService`). A Studio composition has none.
     func assemble(resolved: sending [(clip: TimelineClip, asset: AVAsset)],
                   aspect: ClipEditGeometry.OutputAspect,
                   sourceDurations: [UUID: Double] = [:],
@@ -173,6 +179,7 @@ final class StudioComposer: Sendable {
                   clipHRByID: [UUID: StudioClipHRContent] = [:],
                   baseFrame: StudioFrameRect? = nil,
                   background: StudioBackground = .black,
+                  fixedOverlayLayers: [StudioRenderPlan.OverlayLayer] = [],
                   forPlayback: Bool = false) async throws
         -> sending (AVMutableComposition, AVVideoComposition?, AVAudioMix?) {
         guard !resolved.isEmpty else { throw ComposerError.noRenderableClips }
@@ -297,7 +304,8 @@ final class StudioComposer: Sendable {
         let overlayFeed = StudioOverlayFeed(
             overlays: overlays, canvas: canvas, totalDuration: composition.duration.seconds, isLive: forPlayback,
             hrSlots: StudioRenderPlan.hrSlots(plan.clips),
-            heartRate: .init(clipHRByID: clipHRByID, sessionSamples: hrSamples, sessionTile: hrTile))
+            heartRate: .init(clipHRByID: clipHRByID, sessionSamples: hrSamples, sessionTile: hrTile),
+            fixedLayers: fixedOverlayLayers)
         let feed: StudioOverlayFeed? = forPlayback || !overlayFeed.isEmpty ? overlayFeed : nil
         var instructions: [StudioCompositionInstruction] = []
         let finalEnd = max(time(plan.totalDuration), composition.duration)

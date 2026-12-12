@@ -5,7 +5,8 @@ import Foundation
 // The ⋯ menu's share used to hand over the RAW clip (prompt 87): the HR scorebug — the thing that makes a
 // Clips post a Clips post — only shipped via ⋯ → Edit this clip → Studio → Export. This is the pure half
 // of the one-tap burned share: WHICH share actions a clip offers, and WHAT the render burns. The render
-// itself (AVFoundation + the Studio's Core-Animation overlay tool) lives in `ClipShareService`.
+// goes through the Studio's compositor since prompt 334: `ClipShareScene` maps a `Plan` to what the
+// composer is handed (pure), and `ClipShareService` resolves the video and runs the export.
 //
 // WYSIWYG by construction: the burned tile is resolved from the SAME `ClipHROverlay.Payload` the poster,
 // the inline player and the fullscreen viewer draw (feed scorebug, or the session's saved Studio tile),

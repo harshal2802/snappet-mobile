@@ -14561,3 +14561,47 @@ opacity, "1 kf" as the only trace, six steps for a fade).
     clip's edge is a trim (`StudioTimelineTouch.target`). `seekToStart()` drags the ruler from just right of the
     playhead and checks the playhead read-out is back at 0. Before the action bar is used, whatever is selected is
     deselected (a selected overlay's panel replaces the bar).
+
+## 2026-12-12 — "Share with heart rate" renders through the Studio compositor (prompt 334)
+
+- **What moved.** `ClipShareService.exportWithHeartRate` no longer builds its own `AVMutableVideoComposition`
+  with the Core Animation tool. A pure `ClipShareScene` maps the share's plan to what the Studio's composer
+  takes: one `TimelineClip` trimmed to the kept range, the tile as that clip's `StudioClipHRContent`, the title
+  as one overlay layer. `StudioComposer.assemble` builds the composition and `StudioCompositor` draws every
+  frame, as for a Studio export. The share's title layers and `makeAnimationTool(extraLayers:)` are deleted.
+- **What is still separate, and why.** The reel maker's scorebug and captions (`ReelExporter`) and the shared
+  rally video's captions (`RacketVideoLibrary`) keep `StudioOverlays` and the Core Animation tool. The reel
+  exporter is retired at PLAN P10 (highlight reels become reels in the new model); the rally video is not a
+  Studio surface. Neither was in this prompt's scope.
+- **The tile's place is the post's, not the Studio's.** The scene re-places the tile with
+  `ClipOverlayStyle.placed` (the poster's size and side for the design, at the style's edge), as the share did
+  before. A session's Studio tile brings its design and stats (prompt 331's precedence); where it was dragged
+  in the Studio is not used, because the post does not use it either.
+- **The frame is decided by one rule in two places.** The scene needs the frame to place the tile and the
+  title before the composer exists; the composer decides the frame itself. Both call
+  `ClipEditGeometry.renderSize(for: .original, …)` on the video's upright size; a Debug assertion checks they
+  agree. Passing the frame out of the composer first would have needed a second pass or a callback for one caller.
+- **The title is a new look, not a Studio text.** A Studio text is one centred string on a highlight; the
+  post's title is a left-aligned block of three parts. It got its own look (`ClipTitleLook`), layout
+  (`clipTitleLayout`, pure) and picture (`StudioClipTitleRaster`), with the numbers of the layer tree it
+  replaces. It reaches the compositor as a **fixed layer** of the overlay feed (`fixedLayers`), because it is
+  not an `OverlayItem` and nothing edits it. Fixed layers are drawn over the overlays' layers and under the tile.
+- **The title's window has no end.** Its layer ends at `greatestFiniteMagnitude` with `reachesEnd`, so the
+  composition's length, rounded to the 600 time scale, can never leave the last frame without a title.
+- **The shared file keeps the share's name.** `StudioComposer.export` writes `snappet-studio-<uuid>.mp4`; the
+  share renames it to `snappet-clip-<uuid>.mp4` (the name the share sheet shows). If the rename fails the
+  Studio-named file is shared.
+- **The simulator tries the real render first.** The old code skipped the overlay on the simulator at compile
+  time. The compositor's render runs there (the golden frames export on it), so `exportWithHeartRate` now
+  renders on the simulator too and falls back to the kept range without the overlay only when that fails.
+  The seam `composition(for:asset:)` / `render(_:asset:)` takes a resolved asset, so unit tests render a share.
+- **Visible differences, accepted.** The shared picture is the compositor's: SDR BT.709 at 30 frames a second,
+  not the 4–11 levels darker the Core Animation tool's export was (prompt 319, fourth pass). An HDR clip is
+  shared as SDR, as a Studio export is. The tile is `StudioHRTileRaster`'s (gauge and zone bar step with their
+  reading). The title block is rounded to whole pixels.
+- **Golden frames: two share scenes, measured on a phone before they are gated.** `share-hr` and
+  `share-hr-top` are built by `ClipShareService.composition` inside the golden renderer, so the check runs the
+  share's own code. They follow the rule of prompts 310 and 311: gated on the simulator, `gatedOnDevice =
+  false` until a phone pass has measured them.
+- **Not verified here:** the phone's encoder on a real Photos video (portrait, landscape, sideways, no sound,
+  HDR, an iCloud original). The prompt has the list to check by eye.

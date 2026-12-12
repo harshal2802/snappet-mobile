@@ -50,13 +50,20 @@ final class StudioOverlayFeed: Sendable {
     /// Where each clip's tile sits (the composer's plan). Fixed for the composition.
     let hrSlots: [StudioRenderPlan.HRSlot]
 
+    /// Layers that are not made from an `OverlayItem` and never change: drawn on top of the
+    /// overlays' layers, under the heart-rate tile. "Share with heart rate" hands the feed's title
+    /// block over this way (prompt 334); a Studio composition has none.
+    let fixedLayers: [StudioRenderPlan.OverlayLayer]
+
     init(overlays: [OverlayItem], canvas: CGSize, totalDuration: Double, isLive: Bool,
-         hrSlots: [StudioRenderPlan.HRSlot] = [], heartRate: HeartRate = HeartRate()) {
+         hrSlots: [StudioRenderPlan.HRSlot] = [], heartRate: HeartRate = HeartRate(),
+         fixedLayers: [StudioRenderPlan.OverlayLayer] = []) {
         self.canvas = canvas
         self.isLive = isLive
         self.hrSlots = hrSlots
+        self.fixedLayers = fixedLayers
         var initial = State(
-            layers: StudioRenderPlan.overlayLayers(overlays, canvas: canvas, totalDuration: totalDuration),
+            layers: StudioRenderPlan.overlayLayers(overlays, canvas: canvas, totalDuration: totalDuration) + fixedLayers,
             heartRate: heartRate, totalDuration: totalDuration)
         initial.hrLayers = Self.hrLayers(heartRate, slots: hrSlots, canvas: canvas, totalDuration: totalDuration)
         state = OSAllocatedUnfairLock(initialState: initial)
@@ -101,6 +108,7 @@ final class StudioOverlayFeed: Sendable {
                 state.hrLayers = hr
             }
             let layers = StudioRenderPlan.overlayLayers(overlays, canvas: canvas, totalDuration: state.totalDuration)
+                + fixedLayers
             guard layers != state.layers || tilesChanged else { return nil }
             state.layers = layers
             state.generation += 1

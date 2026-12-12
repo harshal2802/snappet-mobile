@@ -328,6 +328,18 @@ enum StudioGoldenRenderer {
                          forPlayback: Bool, loopPictureInPicture: Int = 1,
                          composesClimbTags: Bool = true) async throws
         -> sending (AVMutableComposition, AVVideoComposition?, AVAudioMix?) {
+        // A "Share with heart rate" scene (prompt 334) is built by the share itself.
+        if let plan = scene.sharePlan {
+            guard let source = StudioGoldenSource(rawValue: plan.localIdentifier) else {
+                throw Failure.unknownSource(plan.localIdentifier)
+            }
+            guard let built = await ClipShareService.composition(
+                for: plan, asset: AVURLAsset(url: fixture.url(source)), forPlayback: forPlayback,
+                composer: composer) else {
+                throw Failure.frame("the share of \(scene.id) could not be built")
+            }
+            return built
+        }
         var resolved: [(clip: TimelineClip, asset: AVAsset)] = []
         var durations: [UUID: Double] = [:]
         for clip in scene.clips {

@@ -40,8 +40,10 @@ extension StudioRenderPlan {
     // MARK: What is drawn
 
     /// `hrTile` (prompt 311) is the heart-rate tile's face and its chart dot, made for one frame by
-    /// `hrOverlayLayers`; never an `OverlayItem`.
-    enum OverlayKind: String, Equatable, Sendable { case text, sticker, climbTag, hrTile }
+    /// `hrOverlayLayers`; never an `OverlayItem`. `clipTitle` (prompt 334) is the Clips feed's title
+    /// block, which "Share with heart rate" hands to the composer as a ready layer
+    /// (`ClipShareScene.titleLayer`); never an `OverlayItem` either.
+    enum OverlayKind: String, Equatable, Sendable { case text, sticker, climbTag, hrTile, clipTitle }
 
     /// What a text line or climb tag looks like, everything its picture depends on. Two overlays
     /// with the same look share one rasterised picture.
@@ -79,12 +81,14 @@ extension StudioRenderPlan {
         /// The heart-rate tile at one moment, and its chart's dot (prompt 311, `StudioHRTilePlan`).
         case hrTile(HRTileLook)
         case hrDot(HRDotLook)
+        /// The Clips feed's title block (prompt 334, `ClipTitlePlan`).
+        case clipTitle(ClipTitleLook)
 
         /// The tile's pictures change with its readings: they are not pinned for a live feed.
         var isHeartRate: Bool {
             switch self {
             case .hrTile, .hrDot: return true
-            case .text, .sticker: return false
+            case .text, .sticker, .clipTitle: return false
             }
         }
     }
@@ -140,7 +144,7 @@ extension StudioRenderPlan {
             look = .sticker(stickerLook(overlay, canvas: canvas))
         case .text, .climbTag:
             look = .text(textLook(overlay, kind: kind, canvas: canvas))
-        case .hrTile:
+        case .hrTile, .clipTitle:
             return nil
         }
         return OverlayLayer(
