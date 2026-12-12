@@ -485,6 +485,9 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
              + "its centre, following your finger? (Its middle still moves it; Undo takes a resize back.)")
 
         // 4. The tile is selectable: its handles show and the text's go.
+        // From here the text is found as the canvas's one text, whatever it says: the person may
+        // have edited it at stop 3 (prompt 333; "Hi" by value then failed the tour at stop 5).
+        let text = theOnlyTextChip()
         pauseIfPlaying()
         let tile = app.staticTexts.matching(NSPredicate(format: "identifier == 'studioPreview' AND label CONTAINS 'BPM'"))
             .firstMatch
@@ -500,8 +503,8 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         pauseIfPlaying()
         seekToStart()
         let fadeIn = app.buttons["overlayFadeIn"], fadeOut = app.buttons["overlayFadeOut"]
-        XCTAssertTrue(chip.exists, "the text is on the canvas at 0 s")
-        step("Tap the text (select it)", screen: "Studio editor", until: fadeIn) { tapMiddle(of: chip) }
+        XCTAssertTrue(text.exists, "the text is on the canvas at 0 s")
+        step("Tap the text (select it)", screen: "Studio editor", until: fadeIn) { tapMiddle(of: text) }
         for (button, title) in [(fadeIn, "Fade in"), (fadeOut, "Fade out")] where button.value as? String != "On" {
             step("Tap \(title)", screen: "Studio editor") { button.tap(); usleep(600_000) }
         }
@@ -610,6 +613,13 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         // The canvas sits inside the preview, whose identifier replaces the chip's own.
         app.descendants(matching: .any)
             .matching(NSPredicate(format: "label == 'Text overlay' AND value == %@", text)).firstMatch
+    }
+
+    /// The text overlay on the canvas, whatever it says: for a guided tour's stops after one where
+    /// the person may have edited the text. The tours put one text on the canvas; the tests that
+    /// check a text's wording use `textChip(_:)`.
+    private func theOnlyTextChip() -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Text overlay'")).firstMatch
     }
 
     /// A tap at the middle of an element's frame, in screen coordinates (no hit-test of the element).

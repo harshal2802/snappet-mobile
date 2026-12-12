@@ -413,7 +413,8 @@ private struct TextOverlayChip: View {
 
     var body: some View {
         let base = ClipEditGeometry.previewPoint(normalized: overlay.position, in: rect)
-        let sizes = chipSizes
+        // Once a body pass: the chip and its four handles read the same live sizes (prompt 333).
+        let sizes = liveSizes(chipSizes)
         ZStack {
             chip(sizes)
                 .contentShape(Rectangle())
@@ -421,6 +422,8 @@ private struct TextOverlayChip: View {
                 .accessibilityLabel(accessibilityLabel)
                 .accessibilityValue(overlay.content)
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                // VoiceOver's "Select" action selects it, which shows its (adjustable) corner handles.
+                .studioCanvasSelectAction(selected: selected, onSelect)
                 .accessibilityIdentifier("studioOverlayChip")
                 .position(x: base.x + dragTranslation.width, y: base.y + dragTranslation.height)
                 .gesture(dragGesture(base: base))
@@ -478,27 +481,25 @@ private struct TextOverlayChip: View {
                                         translation: translation, measure: drawSize(atScale:))
     }
 
-    /// The hit box and drawn size now. A corner drag: the picture scaled as its content will be
-    /// (new scale / old), the box as the compositor's picture will be at the new scale (margin
-    /// included), at least `minimumHitSide`; so nothing jumps on release. A pinch scales both.
+    /// The hit box and drawn size now (`StudioCornerResize.liveSizes`): during a corner drag or
+    /// a pinch they follow the gesture, else they are the committed ones. Worked out once a body
+    /// pass (prompt 333) and handed to the chip and its four handles: a corner drag's scale
+    /// measures the text's box at several scales.
     private func liveSizes(_ sizes: (draw: CGSize, hit: CGSize)) -> (draw: CGSize, hit: CGSize) {
-        let minSide = StudioRenderPlan.minimumHitSide
+        var corner: (factor: Double, box: CGSize)?
         if let d = cornerDrag, overlay.scale > 0 {
             let scaled = cornerScale(d.corner, translation: d.translation)
-            let k = CGFloat(scaled / overlay.scale) * magnify
-            let box = drawSize(atScale: scaled)
-            return (CGSize(width: sizes.draw.width * k, height: sizes.draw.height * k),
-                    CGSize(width: max(minSide, box.width * magnify), height: max(minSide, box.height * magnify)))
+            corner = (scaled / overlay.scale, drawSize(atScale: scaled))
         }
-        guard magnify != 1 else { return sizes }
-        let draw = CGSize(width: sizes.draw.width * magnify, height: sizes.draw.height * magnify)
-        return (draw, CGSize(width: max(minSide, draw.width), height: max(minSide, draw.height)))
+        return StudioCornerResize.liveSizes(committed: sizes, cornerResize: corner, magnify: magnify,
+                                            minimumHitSide: StudioRenderPlan.minimumHitSide)
     }
 
     /// One corner's handle, on the corner of the (turned, live) hit box around `center`.
+    /// `sizes` are the live ones (`liveSizes`).
     private func cornerHandle(_ corner: StudioCornerResize.Corner, center: CGPoint,
                               sizes: (draw: CGSize, hit: CGSize)) -> some View {
-        let live = StudioCornerResize.cornerVector(corner, size: liveSizes(sizes).hit, rotationDegrees: overlay.rotationDegrees)
+        let live = StudioCornerResize.cornerVector(corner, size: sizes.hit, rotationDegrees: overlay.rotationDegrees)
         let point = CGPoint(x: center.x + live.dx, y: center.y + live.dy)
         return StudioCornerHandle(corner: corner, rotationDegrees: overlay.rotationDegrees,
                                   accessibilityLabel: "Resize \(kindName), \(corner.name) corner",
@@ -560,10 +561,9 @@ private struct TextOverlayChip: View {
     }
 
     /// The hit box and, when the chip draws, the picture at its own size; with the selection
-    /// outline. Turned and pinched with the overlay.
-    private func chip(_ committedSizes: (draw: CGSize, hit: CGSize)) -> some View {
+    /// outline, at the live sizes (`liveSizes`). Turned and pinched with the overlay.
+    private func chip(_ sizes: (draw: CGSize, hit: CGSize)) -> some View {
         let look = layer?.look
-        let sizes = liveSizes(committedSizes)
         let opacity = canvasOpacity
         return ZStack {
             if opacity > 0.001, let look,

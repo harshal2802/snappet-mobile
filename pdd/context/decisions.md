@@ -14561,3 +14561,35 @@ opacity, "1 kf" as the only trace, six steps for a fade).
     clip's edge is a trim (`StudioTimelineTouch.target`). `seekToStart()` drags the ruler from just right of the
     playhead and checks the playhead read-out is back at 0. Before the action bar is used, whatever is selected is
     deselected (a selected overlay's panel replaces the bar).
+
+## 2026-12-12 — Review leftovers of #515 and #517: selecting on the canvas (prompt 333)
+
+- **The tile is selected at touch-down, by its own zero-distance gesture.** The move gesture (1-point minimum)
+  selected it on its first change, a point into the drag, so the handles and the stacking order changed under a
+  moving finger. A `DragGesture(minimumDistance: 0)` run simultaneously with the move gesture selects on its first
+  change (the touch), and replaces the tap gesture. Rejected: giving the move gesture itself no minimum distance
+  (a tap would then start and end a "drag" and commit the frame, an empty undo step to guard against); selecting at
+  the gesture's end (a text chip selects at touch-down, and the two should feel the same).
+- **VoiceOver: "Select" is a named action on the item, resize stays on the handles.** The tile's face and the
+  text / sticker / climb-tag chips have a "Select" action (`studioCanvasSelectAction`); the handles that then show
+  are the adjustable elements #517 added. Named, not the default action: a default action changed the tile's
+  element type for XCUITest (no longer a static text), which is how every simulator and device test finds the
+  tile; all four `StudioHRTimingUITests` tests failed on the first run. A double tap still selects, through the
+  touch VoiceOver sends and the touch-down selection above (to be confirmed on the phone). Rejected: "Bigger" /
+  "Smaller" custom actions on the item itself: two ways to do one thing, and the handles already carry the corner
+  in their label. Each adjust is a plain commit with no gesture open, so it is one undo step and one save
+  (`StudioUndoGestureTests.testEachVoiceOverAdjustOfACornerHandleIsOneUndoStep`).
+- **The linear box model lives in the test target.** `overlayScale(from:box:boxAtDouble:…)` and `box(at:…)` were
+  #517's first corner mapping; the app uses the measured (secant) one. They are kept, as a private extension in
+  `StudioCornerResizeTests`, because the closed form is the oracle the solver is checked against. Not kept in the
+  app "for tests": code with no caller in the app reads as if the app used it.
+- **A chip's live sizes are pure and worked out once a body pass** (`StudioCornerResize.liveSizes`): the chip and
+  its four handles read one value. During a corner drag each evaluation measured the text's box at several scales.
+- **The settings-restore flush, once more:** #517 corrected the 319e prompt and the entry above; two code comments
+  (`TestLaunchPrefs.restore`, `TestLaunchPrefsTests`) still said the file is written when the flush returns. They
+  now say what was measured: a request to cfprefsd, the file current about 10 s later on the phone. The 60 s poll
+  is in the lead's device-run scripts, not in this repo.
+- **A guided tour finds the text by kind after a stop where the person may edit it** (`theOnlyTextChip()` in
+  `StudioPhotosDeviceUITests`): the tours put one text on the canvas, so the kind is enough; tests that check a
+  text's wording keep the exact match.
+
