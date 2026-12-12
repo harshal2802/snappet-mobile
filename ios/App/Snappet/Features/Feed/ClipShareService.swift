@@ -1,16 +1,18 @@
 import Foundation
 import Photos
 import AVFoundation
-import UIKit
 
 // MARK: - Clips feed — share a single clip's video (prompt 87)
 //
 // Exports one Clips-feed clip to a temp file for the system share sheet (`ShareSheet`). Two lanes:
 // - `exportForSharing` — the RAW clip (passthrough, no re-encode): "Share original clip".
 // - `exportWithHeartRate` (prompt 160) — the clip's kept range re-encoded with the feed's HR tile and
-//   name lower-third burned in, via the Studio's own Core-Animation overlay tool: "Share with heart rate".
+//   title burned in: "Share with heart rate". Since prompt 334 the Studio's compositor draws it
+//   (`ClipShareScene` → `StudioComposer.assemble` → `StudioCompositor`), the path a Studio export takes;
+//   the share's own video composition, Core Animation tool and title layers are gone.
 // Device-only: needs the real `PHAsset`, so both return nil on the simulator / for a missing or non-video
-// asset (the caller shows the "couldn't prepare" alert).
+// asset (the caller shows the "couldn't prepare" alert). `render` / `composition` take a resolved asset
+// and run anywhere (the unit tests and golden frames use them).
 
 enum ClipShareService {
 
@@ -28,126 +30,96 @@ enum ClipShareService {
 
     /// Render the clip's kept range with its HR tile + title burned in (prompt 160 · style 163) to a temp `.mp4`,
     /// or nil on failure. One clip, native orientation + resolution — the share looks like the poster.
+    ///
+    /// Drawn by the Studio's compositor since prompt 334 (`render`). On the simulator, when that render
+    /// fails, the kept range is handed over without the overlay (a simulator may have no video encoder,
+    /// see `ReelExporter.export`), so the share sheet can still be driven there.
     static func exportWithHeartRate(_ plan: ClipSharePlan.Plan) async -> URL? {
-        guard let avAsset = await videoAsset(localIdentifier: plan.localIdentifier),
-              let srcVideo = try? await avAsset.loadTracks(withMediaType: .video).first,
-              let assetDuration = try? await avAsset.load(.duration).seconds,
-              let plan = ClipSharePlan.clamped(plan, assetDuration: assetDuration) else { return nil }
+        guard let avAsset = await videoAsset(localIdentifier: plan.localIdentifier) else { return nil }
+        if let url = await render(plan, asset: avAsset) { return url }
+        #if targetEnvironment(simulator)
+        guard let again = await videoAsset(localIdentifier: plan.localIdentifier) else { return nil }
+        return await keptRangePassthrough(plan, asset: again)
+        #else
+        return nil
+        #endif
+    }
 
+    /// The share's video for an already-resolved asset: the testable seam, decoupled from Photos (the
+    /// render tests and the golden frames drive it with a video made in code). Builds the composition
+    /// (`composition`) and exports it the way the Studio exports (`StudioComposer.export(composition:)`,
+    /// which deletes a partial file when the export fails), then gives the file the share's own name.
+    static func render(_ plan: ClipSharePlan.Plan, asset: sending AVAsset) async -> URL? {
+        let composer = StudioComposer()
+        guard let built = await composition(for: plan, asset: asset, composer: composer),
+              let exported = try? await composer.export(composition: built.0, videoComposition: built.1,
+                                                        audioMix: built.2, quality: .highest) else { return nil }
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("snappet-clip-\(UUID().uuidString).mp4")
+        do {
+            try FileManager.default.moveItem(at: exported, to: out)
+            return out
+        } catch {
+            return exported
+        }
+    }
+
+    /// The composition "Share with heart rate" exports: `ClipShareScene` (pure) says what is in it,
+    /// and `StudioComposer.assemble` builds it — the Studio's one render path (prompt 334). So the
+    /// tile's look, its place, its readings and its dot per frame are the compositor's
+    /// (`StudioRenderPlan.hrTileLook` / `hrDot`, `StudioHRTileRaster`), exactly as in a Studio export,
+    /// and the title block is one more picture the compositor places (`StudioClipTitleRaster`).
+    ///
+    /// What the composer does for every composition holds here too, and is why the share's own copy of
+    /// these rules is gone: a sound track only when the source has sound, and a video composition made
+    /// from the composition's own properties (an empty sound track, or a bare video composition, fails
+    /// the re-encode on a phone with -11838 / -16976: the `ReelExporter` and S0 lessons); the frame is
+    /// the video's upright size at its own resolution; the output is SDR BT.709 at 30 frames a second.
+    ///
+    /// `nil` when the asset has no video track, nothing is left after the trim start, or the composer
+    /// finds nothing to render. `forPlayback` builds the preview's twin (the golden frames compare both).
+    static func composition(for plan: ClipSharePlan.Plan, asset: sending AVAsset, forPlayback: Bool = false,
+                            composer: StudioComposer = StudioComposer()) async
+        -> sending (AVMutableComposition, AVVideoComposition?, AVAudioMix?)? {
+        guard let video = try? await asset.loadTracks(withMediaType: .video).first,
+              let assetDuration = try? await asset.load(.duration).seconds else { return nil }
+        let natural = (try? await video.load(.naturalSize)) ?? CGSize(width: 1080, height: 1920)
+        let transform = (try? await video.load(.preferredTransform)) ?? .identity
+        guard let scene = ClipShareScene.make(
+            plan, assetDuration: assetDuration,
+            orientedSize: ClipShareScene.orientedSize(natural: natural, preferredTransform: transform))
+        else { return nil }
+        // The title's place depends on its size, and its size on the text as Core Text measures it.
+        let title = scene.title.flatMap { scene.titleLayer(blockSize: StudioClipTitleRaster.blockSize($0)) }
+        guard let built = try? await composer.assemble(
+            resolved: [(scene.clip, asset)], aspect: .original, sourceDurations: scene.sourceDurations,
+            clipHRByID: scene.heartRate, fixedOverlayLayers: title.map { [$0] } ?? [],
+            forPlayback: forPlayback) else { return nil }
+        // The scene placed the tile and the title on the frame the composer uses (one rule for both).
+        assert(built.1?.renderSize == scene.canvas, "the share's frame is not the composer's")
+        return built
+    }
+
+    #if targetEnvironment(simulator)
+    /// The clip's kept range with no overlay and no re-encode: the simulator's fallback.
+    private static func keptRangePassthrough(_ plan: ClipSharePlan.Plan, asset: AVAsset) async -> URL? {
+        guard let srcVideo = try? await asset.loadTracks(withMediaType: .video).first,
+              let assetDuration = try? await asset.load(.duration).seconds,
+              let plan = ClipSharePlan.clamped(plan, assetDuration: assetDuration) else { return nil }
         let composition = AVMutableComposition()
         let range = CMTimeRange(start: CMTime(seconds: plan.start, preferredTimescale: 600),
                                 duration: CMTime(seconds: plan.duration, preferredTimescale: 600))
         guard let vTrack = composition.addMutableTrack(withMediaType: .video,
                                                        preferredTrackID: kCMPersistentTrackID_Invalid),
               (try? vTrack.insertTimeRange(range, of: srcVideo, at: .zero)) != nil else { return nil }
-        // Audio only when the source has some — an EMPTY audio track fails the re-encode on device
-        // (-11838 / -16976; the ReelExporter + StudioComposer lesson).
-        if let srcAudio = try? await avAsset.loadTracks(withMediaType: .audio).first {
+        if let srcAudio = try? await asset.loadTracks(withMediaType: .audio).first {
             let aTrack = composition.addMutableTrack(withMediaType: .audio,
                                                      preferredTrackID: kCMPersistentTrackID_Invalid)
             try? aTrack?.insertTimeRange(range, of: srcAudio, at: .zero)
         }
-
-        #if targetEnvironment(simulator)
-        // The simulator has no H.264 encoder (see ReelExporter.export) — passthrough, no overlay.
         return await export(composition, preset: AVAssetExportPresetPassthrough, fileType: .mp4)
-        #else
-        let natural = (try? await srcVideo.load(.naturalSize)) ?? CGSize(width: 1080, height: 1920)
-        let transform = (try? await srcVideo.load(.preferredTransform)) ?? .identity
-        let oriented = CGRect(origin: .zero, size: natural).applying(transform)
-        let canvas = CGSize(width: (abs(oriented.width) / 2).rounded() * 2,
-                            height: (abs(oriented.height) / 2).rounded() * 2)
-        guard canvas.width >= 2, canvas.height >= 2,
-              // From the composition's properties, NOT a bare init — a bare AVMutableVideoComposition
-              // fails the device re-encode (-11838 / -16976; ReelExporter.makeVideoComposition).
-              let vc = try? await AVMutableVideoComposition.videoComposition(withPropertiesOf: composition)
-        else { return nil }
-        vc.renderSize = canvas
-        vc.frameDuration = CMTime(value: 1, timescale: 30)
-        let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
-        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: vTrack)
-        layer.setTransform(transform, at: .zero)
-        instruction.layerInstructions = [layer]
-        vc.instructions = [instruction]
-
-        // Tile + title where the POST draws them (prompt 163): the design's poster size/alignment at the
-        // style's edge, the title stacked beside it like the poster's VStack — one set of rules
-        // (`ClipOverlayStyle.placed` / `titleOrigin`), scaled to the video's width.
-        var hr = plan.hr
-        hr.tile = hr.tile.map { ClipOverlayStyle.placed($0, edge: plan.style.hrEdge, canvas: canvas) }
-        let tileHeight = hr.tile.map { CGFloat($0.height) * canvas.height }
-        let titleLayers = plan.title.map { titleLayer($0, style: plan.style, canvas: canvas, tileHeight: tileHeight) }
-        vc.animationTool = StudioOverlays.makeAnimationTool(
-            overlays: [], canvas: canvas, totalDuration: composition.duration.seconds,
-            clipHR: [hr], extraLayers: titleLayers.map { [$0] } ?? [])
-        return await export(composition, preset: AVAssetExportPresetHighestQuality, fileType: .mp4,
-                            videoComposition: vc)
-        #endif
     }
-
-    /// The title block as Core Animation layers — the export twin of `ClipOverlayChrome.titleView`: big
-    /// line, small line, the attempt chip (chip look), on a dark rounded chip or as shadowed plain text.
-    /// Sizes scale with the video width exactly as the poster's do with the card width. Bottom-left
-    /// layer space (the animation tool's).
-    private static func titleLayer(_ title: ClipOverlayStyle.TitleText, style: ClipOverlayStyle,
-                                   canvas: CGSize, tileHeight: CGFloat?) -> CALayer {
-        let k = canvas.width / ClipOverlayStyle.referenceWidth
-        let maxW = canvas.width * (1 - 2 * ClipOverlayStyle.insetFraction)
-        let pad = style.titleLook == .chip ? 10 * k : 0
-        let plain = style.titleLook == .plain
-
-        func text(_ s: String, size: CGFloat, weight: UIFont.Weight, color: UIColor) -> CATextLayer {
-            let font = UIFont.systemFont(ofSize: size, weight: weight)
-            let attr = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color])
-            let l = CATextLayer()
-            l.string = attr; l.contentsScale = 2; l.isWrapped = false; l.truncationMode = .end
-            let sz = attr.size()
-            l.bounds = CGRect(x: 0, y: 0, width: min(ceil(sz.width), maxW - 2 * pad), height: ceil(sz.height))
-            if plain {
-                l.shadowColor = UIColor.black.cgColor; l.shadowOpacity = 0.9
-                l.shadowRadius = 5 * k; l.shadowOffset = .zero
-            }
-            return l
-        }
-        // Build top-down (top-left coordinates), then flip into the tool's bottom-left space.
-        var rows: [(CALayer, CGFloat)] = []          // (layer, gap above)
-        rows.append((text(title.primary, size: 20 * k, weight: .heavy, color: .white), 0))
-        if let s = title.secondary {
-            rows.append((text(s, size: 15 * k, weight: .semibold, color: UIColor.white.withAlphaComponent(0.9)), 3 * k))
-        }
-        if let c = title.chip {
-            let label = text(c, size: 11 * k, weight: .bold, color: .black)
-            let chip = CALayer()
-            chip.backgroundColor = UIColor.white.cgColor
-            chip.cornerRadius = 6 * k
-            chip.bounds = CGRect(x: 0, y: 0, width: label.bounds.width + 14 * k, height: label.bounds.height + 4 * k)
-            label.position = CGPoint(x: chip.bounds.midX, y: chip.bounds.midY)
-            chip.addSublayer(label)
-            rows.append((chip, 6 * k))
-        }
-        let contentW = rows.map { $0.0.bounds.width }.max() ?? 0
-        let contentH = rows.reduce(CGFloat(0)) { $0 + $1.0.bounds.height + $1.1 }
-        let block = CGSize(width: contentW + 2 * pad, height: contentH + 2 * pad)
-
-        let container = CALayer()
-        let origin = style.titleOrigin(blockSize: block, canvas: canvas, tileHeight: tileHeight)
-        container.frame = CGRect(x: origin.x, y: canvas.height - origin.y - block.height,
-                                 width: block.width, height: block.height)
-        if style.titleLook == .chip {
-            container.backgroundColor = UIColor.black.withAlphaComponent(0.4).cgColor
-            container.cornerRadius = 10 * k
-        }
-        var y = pad                                  // top-left y of the next row
-        for (layer, gap) in rows {
-            y += gap
-            let h = layer.bounds.height
-            layer.frame = CGRect(x: pad, y: block.height - y - h, width: layer.bounds.width, height: h)
-            container.addSublayer(layer)
-            y += h
-        }
-        return container
-    }
+    #endif
 
     /// Resolve a Photos video by `localIdentifier` (iCloud download allowed), or nil.
     private static func videoAsset(localIdentifier: String) async -> AVAsset? {
@@ -167,10 +139,8 @@ enum ClipShareService {
     }
 
     /// Run one export attempt to a fresh temp file; nil if the session can't be made or the export throws.
-    private static func export(_ asset: AVAsset, preset: String, fileType: AVFileType,
-                               videoComposition: AVVideoComposition? = nil) async -> URL? {
+    private static func export(_ asset: AVAsset, preset: String, fileType: AVFileType) async -> URL? {
         guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { return nil }
-        session.videoComposition = videoComposition
         let ext = fileType == .mp4 ? "mp4" : "mov"
         let out = FileManager.default.temporaryDirectory
             .appendingPathComponent("snappet-clip-\(UUID().uuidString).\(ext)")
