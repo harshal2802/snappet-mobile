@@ -5,6 +5,7 @@ import Observation
 import Photos
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// Test-only seed for the Studio's Photos round trips on a real iPhone (prompt 319).
 ///
@@ -41,6 +42,24 @@ enum StudioDevicePhotosSeed {
     /// With the seed argument: seed the reel sessions (`ReelSession`) instead of the Studio session.
     static let reelsArgument = "-uiTestStudioDeviceReels"
     static var isReels: Bool { isActive && ProcessInfo.processInfo.arguments.contains(reelsArgument) }
+
+    /// With the seed argument (prompt 336, the third guided tour): one more clip in the Studio session,
+    /// `wide`, a 320×180 landscape video at +170 s (the ramp reads 145–165 bpm there, so a zone bar
+    /// changes zone inside the clip). Reported as `wide=<id>` after the three clips.
+    static let tourArgument = "-uiTestStudioDeviceTour"
+    static var isTour: Bool { isActive && ProcessInfo.processInfo.arguments.contains(tourArgument) }
+    static let wideOffsetSec: Double = 170
+
+    /// With the seed argument (prompt 336): a PNG of a routine's QR code as one more test-owned asset,
+    /// for "Choose from Photos" in a routine's Share → Scan tab. Reported as `code=<id>`. Dated now, so
+    /// it is the newest picture in the picker; the fallback clean-up deletes it as a recorded asset made
+    /// in the last day. If it cannot be made the seed goes on without it (the tour leaves that stop out).
+    static let codePhotoArgument = "-uiTestStudioDeviceCodePhoto"
+    static var wantsCodePhoto: Bool { isActive && ProcessInfo.processInfo.arguments.contains(codePhotoArgument) }
+    /// The routine in that photo's code.
+    static let codePhotoRoutine = SharedRoutine(
+        name: "Tour Photo Routine", detail: nil,
+        exercises: [RoutineExercise(exerciseId: "Bodyweight_Squat", sets: 3, reps: "12", restSeconds: 60)])
 
     /// Every date the seed gives an asset is inside this window (the fallback clean-up's guard).
     static let seedWindow = DateInterval(start: sessionStart, duration: 3 * 86_400)
@@ -173,9 +192,13 @@ enum StudioDevicePhotosSeed {
                     return
                 }
                 let ids = try await createAssets()
-                status.assets = Clip.allCases.compactMap { c in ids[c].map { "\(c.rawValue)=\($0)" } }
-                    .joined(separator: ";")
-                insertSession(ids: ids, into: context)
+                var pairs = Clip.allCases.compactMap { c in ids[c].map { "\(c.rawValue)=\($0)" } }
+                // Prompt 336: the tour's landscape clip, and (asked for separately) its code photo.
+                let wide = isTour ? try await createWideAsset() : nil
+                if let wide { pairs.append("wide=\(wide)") }
+                if wantsCodePhoto, let code = try? await createCodePhoto() { pairs.append("code=\(code)") }
+                status.assets = pairs.joined(separator: ";")
+                insertSession(ids: ids, wide: wide, into: context)
                 status.word = "ready"
             } catch {
                 status.word = "failed: \(error.localizedDescription)"
@@ -185,7 +208,7 @@ enum StudioDevicePhotosSeed {
     }
 
     @MainActor
-    private static func insertSession(ids: [Clip: String], into context: ModelContext) {
+    private static func insertSession(ids: [Clip: String], wide: String?, into context: ModelContext) {
         let startedAt = sessionStart
         let exercises = [SessionExercise(
             exerciseId: "Bodyweight_Squat", targetSets: 1, targetReps: "12",
@@ -201,6 +224,11 @@ enum StudioDevicePhotosSeed {
             guard let id = ids[clip] else { continue }
             context.insert(SessionMedia(sessionID: session.id, localIdentifier: id, kind: .video,
                                         offsetSec: clip.offsetSec, durationSec: clip.seconds,
+                                        addedManually: false))
+        }
+        if let wide {
+            context.insert(SessionMedia(sessionID: session.id, localIdentifier: wide, kind: .video,
+                                        offsetSec: wideOffsetSec, durationSec: clipSeconds,
                                         addedManually: false))
         }
         // The feed default the simulator seed saves (prompt 331): the Studio's tile starts as a hero card.
@@ -257,6 +285,56 @@ enum StudioDevicePhotosSeed {
     }
 
     private final class IDBox: @unchecked Sendable { var id: String? }
+
+    /// The tour's landscape clip (prompt 336): the 320×180 golden source, looped to 40 s.
+    private static func createWideAsset() async throws -> String {
+        try requireAccess()
+        let url = try await makeVideo(source: .landscape)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let date = sessionStart.addingTimeInterval(wideOffsetSec)
+        let box = IDBox()
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+            request?.creationDate = date
+            box.id = request?.placeholderForCreatedAsset?.localIdentifier
+        }
+        guard let id = box.id else { throw SeedError.video("Photos made no asset") }
+        TestLaunchAssets.noteCreated(id)
+        recordOwned(id)
+        return id
+    }
+
+    /// The code photo's bytes (prompt 336): the app's own QR picture of `codePhotoRoutine` in its https
+    /// form (what a share sheet shows), on a white margin, as a PNG.
+    static func codePhotoPNG() -> Data? {
+        guard let qr = QRCodeImage.make(for: SnappetWebLink.webForm(codePhotoRoutine.encoded)) else { return nil }
+        let margin: CGFloat = 96
+        let size = CGSize(width: qr.size.width + 2 * margin, height: qr.size.height + 2 * margin)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            qr.draw(at: CGPoint(x: margin, y: margin))
+        }
+    }
+
+    private static func createCodePhoto() async throws -> String {
+        try requireAccess()
+        guard let data = codePhotoPNG() else { throw SeedError.video("no code picture") }
+        let box = IDBox()
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            request.addResource(with: .photo, data: data, options: nil)
+            request.creationDate = Date()
+            box.id = request.placeholderForCreatedAsset?.localIdentifier
+        }
+        guard let id = box.id else { throw SeedError.video("Photos made no asset") }
+        TestLaunchAssets.noteCreated(id)
+        recordOwned(id)
+        return id
+    }
 
     /// Key of a reel clip in the status and the id map: `<day>@<offset>`, e.g. `0@200`.
     static func reelKey(_ session: ReelSession, _ offset: Double) -> String { "\(session.day)@\(Int(offset))" }
@@ -327,15 +405,16 @@ enum StudioDevicePhotosSeed {
 
     /// The 540×960 overlay fixture of prompt 304 (drawn in code), looped for `seconds` (40 by
     /// default), written as one .mov. Every second shows the same pattern; the test reads time from
-    /// the app, not the picture.
-    private static func makeVideo(seconds: Double = clipSeconds) async throws -> URL {
+    /// the app, not the picture. `source`: another golden source (prompt 336: `.landscape`, 320×180).
+    /// Not private: `StudioDeviceTourSeedTests` makes the landscape video on the simulator.
+    static func makeVideo(seconds: Double = clipSeconds, source: StudioGoldenSource = .overlayBase) async throws -> URL {
         let directory = StudioGoldenRenderer.newFixtureDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let fixture = try await Task.detached(priority: .userInitiated) {
-            try StudioGoldenRenderer.makeFixture([.overlayBase], in: directory)
+            try StudioGoldenRenderer.makeFixture([source], in: directory)
         }.value
-        let unit = StudioGoldenSource.overlayBase.seconds
-        let movie = try await StudioGoldenRenderer.looped(fixture.url(.overlayBase), seconds: unit,
+        let unit = source.seconds
+        let movie = try await StudioGoldenRenderer.looped(fixture.url(source), seconds: unit,
                                                           times: Int(seconds / unit))
         guard let session = AVAssetExportSession(asset: movie, presetName: AVAssetExportPresetHighestQuality)
         else { throw SeedError.video("no export session") }

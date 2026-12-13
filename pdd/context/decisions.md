@@ -14729,3 +14729,54 @@ appeared the next time the Gym Tracker was opened.
     is every incoming link, not this fix.
 - **Not verified here:** a camera scan on a phone, and that the preview is never dropped there. The simulator
   does not reproduce the dropped-sheet race, before or after.
+
+## 2026-12-13 — The third guided tour: two tests, a preview in place of the share sheet, real-camera scans of codes on the Mac's screen (prompt 336)
+
+- **Decision:** the phone checks owed by prompts 333, 334 and 335 are a guided tour like 319f / 319g (same
+  opt-ins, go files, 20-minute hold, `EYE_TOUR_FROM`), as two tests of `StudioPhotosDeviceUITests` whose stops
+  are numbered through both: `testGuidedFollowUpsTour1Studio` (stops 1–4, on the Photos seed) and
+  `testGuidedFollowUpsTour2Scans` (stops 5–7, on the plain test store with Festival's seeded lineup).
+  - **Why two tests:** the scans need no test videos, so they do not write to Photos at all, a failure in the
+    Studio half does not cost them, and a rerun from stop 5 does not seed again (part 1 is skipped whole when
+    `EYE_TOUR_FROM` is above 4). `StudioDeviceSeedTestCase` can now launch without the Photos seed
+    (`argumentsWithoutThePhotosSeed`); `launchOnTestStore` still refuses a launch that is not isolated.
+- **"Share with heart rate" is looked at in an in-app preview, not in the share sheet.** The share sheet has
+  no player, and "Save Video" from it would write into the person's own Photos, where no clean-up of the
+  test's would find it. `ClipSharePreviewSeam` (Debug builds, `-uiTestClipSharePreview`, test store only)
+  presents the same file from the same `ClipShareService.exportWithHeartRate` in a player, at full or half
+  height with the feed in use behind it, and deletes the file when it closes. The system share sheet itself
+  is not covered by the tour.
+- **The seed's extras are separate arguments, and only the landscape clip can fail the seed.**
+  `-uiTestStudioDeviceTour` adds `wide` (320×180, +170 s); the three earlier tours and tests see the seed they
+  always saw. `-uiTestStudioDeviceCodePhoto` adds the code photo for "Choose from Photos"; if it cannot be
+  made the seed goes on and the tour leaves stop 4 out. Both are noted and recorded as owned, so the existing
+  delete button and the fallback clean-up launch (a recorded asset made in the last day) remove them.
+- **"Choose from Photos" is opt-in (`TEST_RUNNER_SNAPPET_EYE_TOUR_PHOTO_PICK=1`) and the person picks.** The
+  system picker shows the person's library inside Snappet. The test opens it, takes no screenshot while it
+  may be up (`DeviceStepTestCase.noScreenshotsWhile`, also for the failure shot), and never taps in it: a tap
+  by position could pick one of the person's photos, which the app would then read.
+- **The camera stops scan codes made by the app's encoders, shown on the Mac.** The three strings are kept in
+  the UI test (`TourCodes`; it cannot import the app). `GuidedTourSeamTests` builds the values with
+  `SharedRoutine`, `SharedLineup.lineup` and `KilterClimbLink`, in the https form the share sheets draw,
+  checks that the strings read back as them, that each is read by its own decoder only, that the UI test's
+  source holds the same strings, and writes the PNGs. The lineup's id starts with `mine-`, so its code stays
+  a payload and the import fetches nothing; the climb's id is in no catalog, and a test launch's catalog is
+  an empty scratch folder (prompt 320), so stop 7's right landing is "Climb not in your catalog".
+  - The camera permission is the person's: a scanner that shows "Camera access" or "Camera is off" fails its
+    stop with what to do; the test does not answer the prompt.
+- **A dry run on the simulator** (`TEST_RUNNER_SNAPPET_EYE_TOUR_DRY=1`, ignored on a phone): the same two
+  tests, no holds, prompt 306's generated clips in place of the Photos seed and prompt 335's canned scan in
+  place of the camera at stop 5. For that, `ClipShareService.videoAsset` resolves the `uitest-generated://`
+  clips in a Debug build, as `StudioComposer` has since prompt 306. It proves the driving code, not what a
+  person sees.
+- **The tour's own readings do not stop it.** `check` prints `EYETOUR CHECK ok|FAILED`, and a failed one fails
+  the test at its end, so the person's remaining stops still run. At stop 1 the test reads that the tap did
+  not move the tile (`studioDebug.tile`) and that one Undo takes back the text added just before it, which is
+  how "the tap added no undo step" is read without a step counter.
+- **Seen in the dry run, not changed here:** Festival's ⋯ → "Scan a code" opened the share sheet on My Code
+  (`FestivalScheduleView.shareStart` is read only inside the sheet's content, so the sheet can be built with
+  the value from before the tap). The tour notes it (`EYETOUR NOTE`) and taps Scan itself. No production
+  scan code changes in this prompt; it needs a prompt of its own.
+- **Not covered:** HDR, an iCloud-only clip, a clip filmed sideways and a clip with sound in the share stops
+  (the seed draws its videos in code); the app's memory over repeated shares (the test prints each share's
+  seconds); a trimmed clip's share; Recap → Share my plan → Scan.

@@ -168,6 +168,12 @@ enum ClipShareService {
 
     /// Resolve a Photos video by `localIdentifier` (iCloud download allowed), or nil.
     private static func videoAsset(localIdentifier: String) async -> AVAsset? {
+        #if DEBUG
+        // Test-only (prompt 336): the simulator seed's `uitest-generated://` clips are a video made in
+        // code (as `StudioComposer` resolves them, prompt 306), so a UI test can share one there. No
+        // Photos identifier has that form.
+        if let generated = await StudioHRTimingSeed.asset(forLocalIdentifier: localIdentifier) { return generated }
+        #endif
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
         guard let phAsset = assets.firstObject, phAsset.mediaType == .video else { return nil }
 
