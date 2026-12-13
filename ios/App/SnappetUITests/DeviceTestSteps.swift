@@ -82,17 +82,16 @@ class DeviceStepTestCase: XCTestCase {
         return true
     }
 
-    /// The button `label` of the system alert that is up, but only when the alert is about Snappet
-    /// and Photos (its title names Snappet, or speaks of videos, photos or the library). Any other
-    /// alert fails the test instead of being answered: a button label alone could belong to anything.
+    /// The button `label` of the system alert that is up, but only when the alert is Snappet's own
+    /// Photos prompt (`DeviceTourRules.isSnappetsPhotosPrompt`: its title names Snappet and speaks of
+    /// videos, photos or the library, or it is exactly Snappet's delete prompt for "<n> items", prompt
+    /// 338). Any other alert fails the test instead of being answered: a button label alone could
+    /// belong to anything.
     func systemAlertButton(_ labels: [String], file: StaticString = #filePath, line: UInt = #line) -> (XCUIElement, String)? {
         let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         guard alert.exists else { return nil }
         let title = alert.label
-        let lowered = title.lowercased()
-        let expected = lowered.contains("snappet")
-            && (lowered.contains("video") || lowered.contains("photo") || lowered.contains("librar"))
-        guard expected else {
+        guard DeviceTourRules.isSnappetsPhotosPrompt(title) else {
             XCTFail("a system alert that is not Snappet's Photos prompt is up (\"\(title)\"); not answered",
                     file: file, line: line)
             return nil

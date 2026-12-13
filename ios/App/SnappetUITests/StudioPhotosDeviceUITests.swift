@@ -623,73 +623,87 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         let clips = tourClips
 
         // 1. A tap on the tile with a text selected (prompt 333, finding 4).
-        openSession(named: clips.session)
-        try openStudio(offset: clips.offset)
-        seekToStart()
-        addHeartRateTile()
-        pauseIfPlaying()
-        addTextFromTheBar("Hi")
-        let text = theOnlyTextChip()
-        XCTAssertTrue(text.waitForExistence(timeout: 5), "the text is on the canvas")
-        let panel = app.sliders["overlaySize"]
-        XCTAssertTrue(panel.waitForExistence(timeout: 5), "the new text is selected: its panel shows the Size slider")
-        let tile = app.staticTexts.matching(NSPredicate(format: "identifier == 'studioPreview' AND label CONTAINS 'BPM'"))
-            .firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 5), "the tile is on the preview")
-        let before = debug("tile")
-        step("Tap the heart-rate tile (the text is selected)", screen: "Studio editor") {
-            tapMiddle(of: tile)
-            usleep(600_000)
-        }
-        let after = debug("tile")
-        check(after == before, "the tap did not move the tile (\(before) → \(after))")
-        check(!panel.exists, "the text's panel went when the tile was tapped (the tile took the selection)")
-        // The last step before the tap was "add the text": if Undo takes the text back, the tap added none.
-        let undo = app.buttons["studioUndo"], redo = app.buttons["studioRedo"]
-        if undo.waitForExistence(timeout: 5), undo.isEnabled {
-            step("Tap Undo once", screen: "Studio editor") { undo.tap(); usleep(700_000) }
-            check(!text.exists, "Undo after the tap took back the text: the tap on the tile added no undo step")
-            check(debug("tile") == before, "Undo did not move the tile (\(debug("tile")))")
-            if redo.exists, redo.isEnabled {
-                step("Tap Redo (the text is back)", screen: "Studio editor") { redo.tap(); usleep(700_000) }
+        var studioIsOpen = false
+        if runs(1) {
+            openSession(named: clips.session)
+            try openStudio(offset: clips.offset)
+            seekToStart()
+            addHeartRateTile()
+            pauseIfPlaying()
+            addTextFromTheBar("Hi")
+            let text = theOnlyTextChip()
+            XCTAssertTrue(text.waitForExistence(timeout: 5), "the text is on the canvas")
+            let panel = app.sliders["overlaySize"]
+            XCTAssertTrue(panel.waitForExistence(timeout: 5), "the new text is selected: its panel shows the Size slider")
+            let tile = app.staticTexts.matching(NSPredicate(format: "identifier == 'studioPreview' AND label CONTAINS 'BPM'"))
+                .firstMatch
+            XCTAssertTrue(tile.waitForExistence(timeout: 5), "the tile is on the preview")
+            let before = debug("tile")
+            step("Tap the heart-rate tile (the text is selected)", screen: "Studio editor") {
+                tapMiddle(of: tile)
+                usleep(600_000)
             }
-        } else {
-            check(false, "Undo is on after adding the tile and a text")
+            let after = debug("tile")
+            check(after == before, "the tap did not move the tile (\(before) → \(after))")
+            check(!panel.exists, "the text's panel went when the tile was tapped (the tile took the selection)")
+            // The last step before the tap was "add the text": if Undo takes the text back, the tap added none.
+            let undo = app.buttons["studioUndo"], redo = app.buttons["studioRedo"]
+            if undo.waitForExistence(timeout: 5), undo.isEnabled {
+                step("Tap Undo once", screen: "Studio editor") { undo.tap(); usleep(700_000) }
+                check(!text.exists, "Undo after the tap took back the text: the tap on the tile added no undo step")
+                check(debug("tile") == before, "Undo did not move the tile (\(debug("tile")))")
+                if redo.exists, redo.isEnabled {
+                    step("Tap Redo (the text is back)", screen: "Studio editor") { redo.tap(); usleep(700_000) }
+                }
+            } else {
+                check(false, "Undo is on after adding the tile and a text")
+            }
+            if !text.exists { addTextFromTheBar("Hi") }
+            XCTAssertTrue(text.waitForExistence(timeout: 5), "the text is on the canvas again")
+            if !panel.exists {
+                step("Tap the text (select it)", screen: "Studio editor", until: panel) { tapMiddle(of: text) }
+            }
+            step("Tap the heart-rate tile again (the text is selected)", screen: "Studio editor") {
+                tapMiddle(of: tile)
+                usleep(600_000)
+            }
+            print("EYETOUR studio tile \(debug("tile"))")
+            hold(1, "the Studio, paused at 0 s: a text \"Hi\" was selected and the test then tapped the heart-rate tile. "
+                 + "On the phone: tap the text, then tap the tile, as often as you like. — Does the tile get selected "
+                 + "at once (its four corner handles show, the text's go) without jumping or moving?")
+            studioIsOpen = true
         }
-        if !text.exists { addTextFromTheBar("Hi") }
-        XCTAssertTrue(text.waitForExistence(timeout: 5), "the text is on the canvas again")
-        if !panel.exists {
-            step("Tap the text (select it)", screen: "Studio editor", until: panel) { tapMiddle(of: text) }
-        }
-        step("Tap the heart-rate tile again (the text is selected)", screen: "Studio editor") {
-            tapMiddle(of: tile)
-            usleep(600_000)
-        }
-        print("EYETOUR studio tile \(debug("tile"))")
-        hold(1, "the Studio, paused at 0 s: a text \"Hi\" was selected and the test then tapped the heart-rate tile. "
-             + "On the phone: tap the text, then tap the tile, as often as you like. — Does the tile get selected "
-             + "at once (its four corner handles show, the text's go) without jumping or moving?")
 
         // 2. The Ring design (a gauge), then "Share with heart rate" on that clip from its post.
-        pauseIfPlaying()
-        setHeartRateTile(on: true, design: "ring")
-        print("EYETOUR studio tile \(debug("tile"))")
-        closeStudio()
-        try showTheSeededPost()
-        showAClipThatSharesWithHeartRate(preferred: clips.page)
-        let upright = try shareWithHeartRate("the upright clip")
-        print(String(format: "EYETOUR share upright: %.1f s to the preview; %@", upright.seconds, upright.facts))
-        check(!upright.facts.hasPrefix("no video"), "the shared file has a video track (\(upright.facts))")
-        hold(2, "the shared video of the upright clip, playing in the test's preview sheet (\(upright.facts)); the Clips "
-             + "post it came from is behind the sheet. On the phone: watch it, scrub it; drag the sheet down to half "
-             + "height by its grabber to see the post's tile above it (do not tap Done). — Is the tile in the shared "
-             + "video the post's tile (the Ring design, same place at the top, same stats and colours), does its number "
-             + "match the post's at the same second (it reads 90 at 0 s, 95 at 10 s, 100 at 20 s), does the ring's arc "
-             + "move in steps with the number, and is the picture no darker than the post's?")
-        closeSharePreview()
+        if runs(2) {
+            if !studioIsOpen {
+                // A resumed run left stop 1 out: nothing has opened the Studio yet.
+                openSession(named: clips.session)
+                try openStudio(offset: clips.offset)
+                seekToStart()
+            }
+            pauseIfPlaying()
+            setHeartRateTile(on: true, design: "ring")
+            print("EYETOUR studio tile \(debug("tile"))")
+            closeStudio()
+            try showTheSeededPost()
+            showAClipThatSharesWithHeartRate(preferred: clips.page)
+            let upright = try shareWithHeartRate("the upright clip")
+            print(String(format: "EYETOUR share upright: %.1f s to the preview; %@", upright.seconds, upright.facts))
+            check(!upright.facts.hasPrefix("no video"), "the shared file has a video track (\(upright.facts))")
+            hold(2, "the shared video of the upright clip, playing in the test's preview sheet (\(upright.facts)); the Clips "
+                 + "post it came from is behind the sheet. On the phone: watch it, scrub it; drag the sheet down to half "
+                 + "height by its grabber to see the post's tile above it (do not tap Done). — Is the tile in the shared "
+                 + "video the post's tile (the Ring design, same place at the top, same stats and colours), does its number "
+                 + "match the post's at the same second (it reads 90 at 0 s, 95 at 10 s, 100 at 20 s), does the ring's arc "
+                 + "move in steps with the number, and is the picture no darker than the post's?")
+            closeSharePreview()
+        }
 
         // 3. The landscape clip, with a design that has a zone bar, shared three times in a row.
-        if let widePage = clips.widePage {
+        if !runs(3) {
+            // Left out whole: stop 4 needs nothing of it.
+        } else if let widePage = clips.widePage {
             try reopenStudio(offset: clips.offset, session: clips.session)
             pauseIfPlaying()
             setHeartRateTile(on: true, design: "scorebug")
@@ -726,7 +740,11 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         } else if seededIDs["code"] == nil {
             print("EYETOUR SKIP 4 (the seed could not add its code photo)")
         } else {
-            try openARoutinesShareScanTab()
+            if try openARoutinesShareScanTab(stop: 4) {
+                XCTFail("stop 4: a code in front of the camera was read before \"Choose from Photos\" could be tapped. "
+                        + "Point the phone away from any code and run again with TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=4")
+                return
+            }
             let choose = app.buttons["routine.share.photos"]
             XCTAssertTrue(choose.waitForExistence(timeout: 10), "the Scan tab offers Choose from Photos")
             // From here the person's library may be on screen: no screenshot until the picker is known to be gone.
@@ -757,98 +775,140 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         startTour()
 
         // 5. A routine code, from a routine's share sheet.
-        try openARoutinesShareScanTab()
-        let routineCamera = requireTheCamera(stop: 5)
-        var routineName = TourCodes.routineName
-        if isDryRun {
-            // The simulator has no camera: prompt 335's canned scan goes through the same `found`.
-            routineName = "Scanned Leg Day"
-            let sample = app.buttons["routine.share.scan.sample"]
-            step("Tap Sample (a dry run's stand-in for the camera)", screen: "Gym Tracker — Routines") {
-                sample.tap()
-                usleep(800_000)
+        if runs(5) {
+            let readAtOnce = try openARoutinesShareScanTab(stop: 5)
+            let routineCamera = readAtOnce || requireTheCamera(stop: 5)
+            var routineName = TourCodes.routineName
+            if isDryRun {
+                // The simulator has no camera: prompt 335's canned scan goes through the same `found`.
+                routineName = "Scanned Leg Day"
+                let sample = app.buttons["routine.share.scan.sample"]
+                step("Tap Sample (a dry run's stand-in for the camera)", screen: "Gym Tracker — Routines") {
+                    sample.tap()
+                    usleep(800_000)
+                }
             }
+            let ask = "is the import preview for \"\(TourCodes.routineName)\" (Bodyweight Squat, Push-ups) showing over the Gym "
+                + "Tracker's Routines, not the App Library?"
+            if readAtOnce {
+                hold(5, "a routine's Share sheet was opened on its Scan tab and the code was READ AT ONCE: a code was already "
+                     + "in front of the camera, so the sheet has closed by itself. Nothing to point at. — With routine.png "
+                     + "as that code: " + ask)
+            } else {
+                hold(5, "a routine's Share sheet on its Scan tab, the REAL camera running" + (routineCamera ? "" : " (NOT running)")
+                     + ". On the phone: point it at routine.png on the Mac's screen. — Did the share sheet close by itself and "
+                     + ask)
+            }
+            try importTheScannedRoutine(named: routineName, stop: 5)
         }
-        hold(5, "a routine's Share sheet on its Scan tab, the REAL camera running" + (routineCamera ? "" : " (NOT running)")
-             + ". On the phone: point it at routine.png on the Mac's screen. — Did the share sheet close by itself and "
-             + "is the import preview for \"\(TourCodes.routineName)\" (Bodyweight Squat, Push-ups) showing over the Gym "
-             + "Tracker's Routines, not the App Library?")
-        try importTheScannedRoutine(named: routineName, stop: 5)
 
         // 6. A lineup code, from a lineup's share sheet.
-        openModule("festival", title: "Festival")
-        let lineup = app.buttons["festival.lineup.snappet-test-festival"]
-        let menu = app.buttons["festival.share.menu"]
-        XCTAssertTrue(lineup.waitForExistence(timeout: 15), "Festival lists the seeded lineup")
-        step("Tap the seeded lineup", screen: "Festival schedule", until: menu, timeout: 15) { lineup.tap() }
-        let scanItem = app.buttons["Scan a code"]
-        step("Tap ⋯ (share)", screen: "Festival share menu", until: scanItem) { menu.tap() }
-        let festivalPhotos = app.buttons["festival.share.photos"]
-        let festivalPicker = app.segmentedControls["festival.share.modePicker"]
-        step("Tap \"Scan a code\"", screen: "Share lineup", until: festivalPicker, timeout: 15) {
-            usleep(500_000)   // the menu is still opening
-            scanItem.tap()
-        }
-        if !festivalPhotos.waitForExistence(timeout: 3) {
-            // Seen on the simulator: the first "Scan a code" of a launch opens the sheet on My Code.
-            note("stop 6: \"Scan a code\" opened the share sheet on My Code, not on Scan; the test tapped Scan itself")
-            step("Tap Scan (the sheet opened on My Code)", screen: "Share lineup — Scan", until: festivalPhotos, timeout: 15) {
-                festivalPicker.buttons["Scan"].tap()
+        if runs(6) {
+            openModule("festival", title: "Festival")
+            let lineup = app.buttons["festival.lineup.snappet-test-festival"]
+            let menu = app.buttons["festival.share.menu"]
+            XCTAssertTrue(lineup.waitForExistence(timeout: 15), "Festival lists the seeded lineup")
+            step("Tap the seeded lineup", screen: "Festival schedule", until: menu, timeout: 15) { lineup.tap() }
+            let scanItem = app.buttons["Scan a code"]
+            step("Tap ⋯ (share)", screen: "Festival share menu", until: scanItem) { menu.tap() }
+            let festivalPhotos = app.buttons["festival.share.photos"]
+            let festivalPicker = app.segmentedControls["festival.share.modePicker"]
+            let festivalConfirm = app.buttons["festival.import.confirm"]
+            step("Tap \"Scan a code\"", screen: "Share lineup") {
+                usleep(500_000)   // the menu is still opening
+                scanItem.tap()
             }
-        }
-        let festivalCamera = requireTheCamera(stop: 6)
-        hold(6, "Festival, the seeded lineup's Share sheet on its Scan tab, the REAL camera running"
-             + (festivalCamera ? "" : " (NOT running)") + ". On the phone: point it at festival.png on the Mac's screen. — "
-             + "Did the share sheet close by itself and is the import confirm \"Add a lineup\" for \"\(TourCodes.festivalName)\" "
-             + "(a lineup · 2 sets · from the code, no download) showing?")
-        if isDryRun {
-            closeAScannerSheet("Done")
-        } else {
-            let confirm = app.buttons["festival.import.confirm"]
-            let installed = app.buttons["festival.lineup.\(TourCodes.festivalPackID)"]
-            if !confirm.waitForExistence(timeout: 10), !installed.exists {
-                XCTFail("stop 6: no import confirm after the scan (no \"festival.import.confirm\" button), and "
-                        + "\"\(TourCodes.festivalName)\" is not installed. Share sheet still up: \(festivalPhotos.exists)")
-                return
+            var festivalReadAtOnce = try scannerOrLanding(stop: 6, scanner: festivalPicker, landing: festivalConfirm,
+                                                          landingName: "the import confirm")
+            if !festivalReadAtOnce, !festivalPhotos.waitForExistence(timeout: 3) {
+                if festivalConfirm.exists || !festivalPicker.exists {
+                    // The sheet went while the test looked for its Scan tab: a code in view was read.
+                    festivalReadAtOnce = try scannerOrLanding(stop: 6, scanner: festivalPhotos, landing: festivalConfirm,
+                                                              landingName: "the import confirm")
+                } else {
+                    // Seen on the simulator: the first "Scan a code" of a launch opens the sheet on My Code.
+                    note("stop 6: \"Scan a code\" opened the share sheet on My Code, not on Scan; the test tapped Scan itself")
+                    step("Tap Scan (the sheet opened on My Code)", screen: "Share lineup — Scan") {
+                        festivalPicker.buttons["Scan"].tap()
+                    }
+                    festivalReadAtOnce = try scannerOrLanding(stop: 6, scanner: festivalPhotos, landing: festivalConfirm,
+                                                              landingName: "the import confirm")
+                }
             }
-            if confirm.exists {
-                check(app.staticTexts[TourCodes.festivalName].exists, "the import confirm names the scanned lineup")
-                step("Tap the import button", screen: "Festival") { confirm.tap(); usleep(800_000) }
+            let festivalCamera = festivalReadAtOnce || requireTheCamera(stop: 6)
+            let festivalAsk = "is the import confirm \"Add a lineup\" for \"\(TourCodes.festivalName)\" "
+                + "(a lineup · 2 sets · from the code, no download) showing?"
+            if festivalReadAtOnce {
+                hold(6, "Festival, the seeded lineup's Share sheet was opened on its Scan tab and the code was READ AT ONCE: a "
+                     + "code was already in front of the camera, so the sheet has closed by itself. Nothing to point at. — "
+                     + "With festival.png as that code: " + festivalAsk)
+            } else {
+                hold(6, "Festival, the seeded lineup's Share sheet on its Scan tab, the REAL camera running"
+                     + (festivalCamera ? "" : " (NOT running)") + ". On the phone: point it at festival.png on the Mac's screen. — "
+                     + "Did the share sheet close by itself and " + festivalAsk)
             }
-            let name = app.staticTexts[TourCodes.festivalName]
-            check(installed.waitForExistence(timeout: 10) || name.waitForExistence(timeout: 5),
-                  "\"\(TourCodes.festivalName)\" is installed after the import")
+            if isDryRun {
+                closeAScannerSheet("Done")
+            } else {
+                let confirm = festivalConfirm
+                let installed = app.buttons["festival.lineup.\(TourCodes.festivalPackID)"]
+                if !confirm.waitForExistence(timeout: 10), !installed.exists {
+                    XCTFail("stop 6: no import confirm after the scan (no \"festival.import.confirm\" button), and "
+                            + "\"\(TourCodes.festivalName)\" is not installed. Share sheet still up: \(festivalPhotos.exists)")
+                    return
+                }
+                if confirm.exists {
+                    check(app.staticTexts[TourCodes.festivalName].exists, "the import confirm names the scanned lineup")
+                    step("Tap the import button", screen: "Festival") { confirm.tap(); usleep(800_000) }
+                }
+                let name = app.staticTexts[TourCodes.festivalName]
+                check(installed.waitForExistence(timeout: 10) || name.waitForExistence(timeout: 5),
+                      "\"\(TourCodes.festivalName)\" is installed after the import")
+            }
         }
 
         // 7. A climb code, in Kilter's scanner.
-        openModule("kilter", title: "Kilter Board")
-        let more = app.buttons["kilter.more"]
-        let scan = app.buttons["kilter.scan"]
-        XCTAssertTrue(more.waitForExistence(timeout: 15), "Kilter shows its More menu")
-        step("Tap More", screen: "Kilter More menu", until: scan) { more.tap() }
-        let kilterPhotos = app.buttons["kilter.scanner.photos"]
-        step("Tap \"Scan QR code\"", screen: "Scan climb", until: kilterPhotos, timeout: 15) {
-            usleep(500_000)   // the menu is still opening
-            scan.tap()
-        }
-        let kilterCamera = requireTheCamera(stop: 7)
-        hold(7, "Kilter's \"Scan climb\" sheet, the REAL camera running" + (kilterCamera ? "" : " (NOT running)")
-             + ". On the phone: point it at kilter.png on the Mac's screen. — Did the sheet close by itself and is the "
-             + "alert \"Climb not in your catalog\" showing (a test launch has no catalog, so that is the right landing)?")
-        if isDryRun {
-            closeAScannerSheet("Cancel")
-        } else {
-            let alert = app.alerts["Climb not in your catalog"]
-            if alert.waitForExistence(timeout: 10) {
-                let said = alert.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator: " | ")
-                print("EYETOUR kilter alert: \(said)")
-                check(said.contains(TourCodes.kilterClimbID), "the alert names the scanned climb's id")
-                step("Tap OK", screen: "Kilter") { alert.buttons["OK"].tap() }
+        if runs(7) {
+            openModule("kilter", title: "Kilter Board")
+            let more = app.buttons["kilter.more"]
+            let scan = app.buttons["kilter.scan"]
+            XCTAssertTrue(more.waitForExistence(timeout: 15), "Kilter shows its More menu")
+            step("Tap More", screen: "Kilter More menu", until: scan) { more.tap() }
+            let kilterPhotos = app.buttons["kilter.scanner.photos"]
+            let kilterAlert = app.alerts["Climb not in your catalog"]
+            step("Tap \"Scan QR code\"", screen: "Scan climb") {
+                usleep(500_000)   // the menu is still opening
+                scan.tap()
+            }
+            let kilterReadAtOnce = try scannerOrLanding(stop: 7, scanner: kilterPhotos, landing: kilterAlert,
+                                                        landingName: "the \"Climb not in your catalog\" alert")
+            let kilterCamera = kilterReadAtOnce || requireTheCamera(stop: 7)
+            let kilterAsk = "is the alert \"Climb not in your catalog\" showing (a test launch has no catalog, so that is "
+                + "the right landing)?"
+            if kilterReadAtOnce {
+                hold(7, "Kilter's \"Scan climb\" sheet was opened and the code was READ AT ONCE: a code was already in front "
+                     + "of the camera, so the sheet has closed by itself. Nothing to point at; do not tap OK. — With kilter.png "
+                     + "as that code: " + kilterAsk)
             } else {
-                // Answered and closed by the person already, or the scan never landed: say which it looks like.
-                check(!kilterPhotos.exists, "stop 7: the scanner sheet is gone after the scan")
-                check(false, "stop 7: the \"Climb not in your catalog\" alert was not showing after the go "
-                      + "(fine only if it was closed on the phone before answering)")
+                hold(7, "Kilter's \"Scan climb\" sheet, the REAL camera running" + (kilterCamera ? "" : " (NOT running)")
+                     + ". On the phone: point it at kilter.png on the Mac's screen. — Did the sheet close by itself and "
+                     + kilterAsk)
+            }
+            if isDryRun {
+                closeAScannerSheet("Cancel")
+            } else {
+                let alert = kilterAlert
+                if alert.waitForExistence(timeout: 10) {
+                    let said = alert.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator: " | ")
+                    print("EYETOUR kilter alert: \(said)")
+                    check(said.contains(TourCodes.kilterClimbID), "the alert names the scanned climb's id")
+                    step("Tap OK", screen: "Kilter") { alert.buttons["OK"].tap() }
+                } else {
+                    // Answered and closed by the person already, or the scan never landed: say which it looks like.
+                    check(!kilterPhotos.exists, "stop 7: the scanner sheet is gone after the scan")
+                    check(false, "stop 7: the \"Climb not in your catalog\" alert was not showing after the go "
+                          + "(fine only if it was closed on the phone before answering)")
+                }
             }
         }
         finishTour()
@@ -1031,8 +1091,10 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         step("Tap \(title)", screen: title) { card.tap(); usleep(800_000) }
     }
 
-    /// Gym Tracker → Routines → the first routine → Share → the Scan tab.
-    private func openARoutinesShareScanTab() throws {
+    /// Gym Tracker → Routines → the first routine → Share → the Scan tab. True when a code already in
+    /// front of the camera was read at once (the sheet is gone and the import preview is up).
+    @discardableResult
+    private func openARoutinesShareScanTab(stop: Int) throws -> Bool {
         openModule("workout-log", title: "Gym Tracker")
         let routines = app.segmentedControls.buttons["Routines"]
         XCTAssertTrue(routines.waitForExistence(timeout: 15), "the Gym Tracker shows its sections")
@@ -1043,7 +1105,43 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         let picker = app.segmentedControls["routine.share.modePicker"]
         step("Tap Share (the QR button)", screen: "Share routine — My Code", until: picker, timeout: 15) { share.tap() }
         let photos = app.buttons["routine.share.photos"]
-        step("Tap Scan", screen: "Share routine — Scan", until: photos, timeout: 15) { picker.buttons["Scan"].tap() }
+        step("Tap Scan", screen: "Share routine — Scan") { picker.buttons["Scan"].tap() }
+        return try scannerOrLanding(stop: stop, scanner: photos, landing: app.buttons["routine.import.confirm"],
+                                    landingName: "the import preview")
+    }
+
+    /// After a scanner was opened: waits until the scanner (`scanner`, something only it shows) or what a
+    /// read code lands on (`landing`) is on screen (prompt 338). A code that is already in front of the
+    /// camera is read within a second, and the sheet closes before the test has seen it: that is not a
+    /// failure. Returns true for it, with an `EYETOUR NOTE`; false when the scanner is up and stays up
+    /// for two seconds. Fails the stop when neither shows.
+    private func scannerOrLanding(stop: Int, scanner: XCUIElement, landing: XCUIElement, landingName: String,
+                                  timeout: TimeInterval = 15) throws -> Bool {
+        var found = DeviceTourRules.ScannerArrival.waiting
+        let deadline = Date().addingTimeInterval(timeout)
+        while found == .waiting, Date() < deadline {
+            found = DeviceTourRules.arrival(scannerUp: scanner.exists, landingUp: landing.exists)
+            if found == .waiting { usleep(300_000) }
+        }
+        // The scanner is up: a code in view would be read now. Give it two seconds before asking the person.
+        let settle = Date().addingTimeInterval(2)
+        while found == .scanner, Date() < settle {
+            usleep(300_000)
+            if landing.exists { found = .readAtOnce }
+        }
+        switch found {
+        case .scanner:
+            return false
+        case .readAtOnce:
+            note("stop \(stop): a code was already in front of the camera when the scanner opened and was read at "
+                 + "once; \(landingName) is showing")
+            observed("Wait: \(landingName) is up (the code was read at once)", screen: currentScreen)
+            return true
+        case .waiting:
+            XCTFail("stop \(stop): \(Int(timeout)) s after opening the scanner neither the scanner nor \(landingName) "
+                    + "is on screen")
+            throw TourStop.cannotGoOn
+        }
     }
 
     /// True when the scanner on screen runs the camera. The scanner draws "Camera access" (never asked) or
@@ -1230,7 +1328,19 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     private func startTour() {
         let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
         for n in 1 ... 9 { try? FileManager.default.removeItem(at: tmp.appendingPathComponent("eyetour-go-\(n)")) }
-        tourFrom = Int(ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR_FROM"] ?? "") ?? 1
+        tourFrom = DeviceTourRules.firstStop(ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR_FROM"])
+    }
+
+    /// False when the person answered `stop` in an earlier run (`TEST_RUNNER_SNAPPET_EYE_TOUR_FROM`,
+    /// `DeviceTourRules.isAnswered`): the third tour then leaves the stop out whole, its set-up, its
+    /// hold and what follows the hold (prompt 338). What follows a scan stop needs the person's scan,
+    /// which a new launch does not have; and no stop of that tour needs an earlier one's result.
+    /// (The 319f and 319g tours build each stop on the one before and nothing in them needs what the
+    /// person did, so they run an answered stop's steps and only its hold passes at once.)
+    private func runs(_ stop: Int) -> Bool {
+        guard DeviceTourRules.isAnswered(stop: stop, from: tourFrom) else { return true }
+        print("EYETOUR SKIP \(stop) (answered before: TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=\(tourFrom))")
+        return false
     }
 
     /// The person may have played the preview at a stop; the button's label says which ("Pause" while playing).
@@ -1287,7 +1397,8 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         if name.contains("testGuided"), !asked {
             throw XCTSkip("opt-in: TEST_RUNNER_SNAPPET_EYE_TOUR=1; holds for a person at each stop")
         }
-        if isFollowUpsStudioTour, (Int(environment["SNAPPET_EYE_TOUR_FROM"] ?? "") ?? 1) > 4 {
+        if isFollowUpsStudioTour,
+           DeviceTourRules.isAnswered(part: 1 ... 4, from: DeviceTourRules.firstStop(environment["SNAPPET_EYE_TOUR_FROM"])) {
             throw XCTSkip("stops 1–4 were answered before (TEST_RUNNER_SNAPPET_EYE_TOUR_FROM)")
         }
         try super.setUpWithError()
@@ -1298,7 +1409,10 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     private func hold(_ stop: Int, _ what: String) {
         observed("Stop \(stop) — \(what)", screen: currentScreen)
         print("EYETOUR STOP \(stop) \(what)")
-        guard stop >= tourFrom else { print("EYETOUR GO \(stop) (answered before)"); return }
+        guard !DeviceTourRules.isAnswered(stop: stop, from: tourFrom) else {
+            print("EYETOUR GO \(stop) (answered before)")
+            return
+        }
         // A dry run on the simulator has no person to wait for (prompt 336).
         guard !isDryRun else { print("EYETOUR GO \(stop) (dry run)"); return }
         let go = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("eyetour-go-\(stop)")

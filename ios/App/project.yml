@@ -223,6 +223,9 @@ targets:
         # "Copy Studio golden frames" script above); the test bundle needs no copy of its own.
         excludes:
           - "GoldenFrames"
+      # The device tests' pure rules (prompt 338): the UI test target cannot be imported, so the one
+      # file is compiled into both test targets and `DeviceTourRulesTests` runs it on the simulator.
+      - path: SnappetUITests/DeviceTourRules.swift
     dependencies:
       - target: Snappet
     settings:
