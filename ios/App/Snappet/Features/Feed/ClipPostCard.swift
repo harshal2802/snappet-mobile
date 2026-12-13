@@ -151,7 +151,16 @@ struct ClipPostCard: View {
         // Share-a-clip (prompt 87): the system share sheet for the exported clip; delete the temp export
         // once the sheet completes (shared or cancelled) so it doesn't accumulate in tmp.
         .sheet(item: $shareItem) { item in
+            #if DEBUG
+            // A guided phone tour looks at the shared video in the app, not in the system share sheet (prompt 336).
+            if ClipSharePreviewSeam.isOn {
+                ClipSharePreviewSeam(url: item.url)
+            } else {
+                ShareSheet(items: [item.url], onComplete: { _, _ in try? FileManager.default.removeItem(at: item.url) })
+            }
+            #else
             ShareSheet(items: [item.url], onComplete: { _, _ in try? FileManager.default.removeItem(at: item.url) })
+            #endif
         }
         .overlay {
             if preparingShare {

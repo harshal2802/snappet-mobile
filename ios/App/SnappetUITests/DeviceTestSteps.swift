@@ -110,8 +110,14 @@ class DeviceStepTestCase: XCTestCase {
         shoot(action: what, screen: screen)
     }
 
+    /// Set while something of the person's own may be on the screen inside Snappet (prompt 336: the system
+    /// photo picker, which shows their library): no screenshot is taken, also not the one at a failure.
+    /// The value says why, for the step's note. `nil` again once that screen is known to be gone.
+    var noScreenshotsWhile: String?
+
     /// Why a screenshot must not be taken now, or `nil` when it may.
     private var unsafeToPhotograph: String? {
+        if let noScreenshotsWhile { return noScreenshotsWhile }
         if frontLost { return "another app in front" }
         let target = stepApp ?? XCUIApplication()
         if stepApp != nil, target.state != .runningForeground { return "another app in front" }

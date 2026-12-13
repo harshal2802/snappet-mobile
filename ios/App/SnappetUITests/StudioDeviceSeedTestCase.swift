@@ -5,7 +5,9 @@ import XCTest
 ///
 /// `setUpWithError` skips on the simulator and without `TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1`, launches
 /// with `-uiTestSeedStudioDevicePhotos` plus `extraArguments`, waits until the seed has written its
-/// videos, and reads their identifiers (`seededIDs`). `tearDownWithError` takes the end screenshot
+/// videos, and reads their identifiers (`seededIDs`). (Prompt 336: a test may launch without the Photos
+/// seed, `argumentsWithoutThePhotosSeed`, and a guided tour may be run dry on the simulator,
+/// `simulatorDryRunArguments`.) `tearDownWithError` takes the end screenshot
 /// (`DeviceStepTestCase`) and then deletes the videos: in the same launch through the seed's delete
 /// button (prompt 320's owned-asset rule allows exactly those), or, if that cannot be reached, with
 /// the fallback clean-up launch (only assets carrying the seed's 2001 date). The person's settings
@@ -20,14 +22,38 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
     /// Arguments added to the seed argument (e.g. `-uiTestStudioDeviceReels`).
     var extraArguments: [String] { [] }
     var expectedAssetCount: Int { 3 }
+    /// Assets the seed may add on top of `expectedAssetCount` (prompt 336: the tour's code photo, which
+    /// the seed leaves out when it cannot be made).
+    var optionalAssetCount: Int { 0 }
+
+    /// Prompt 336: a test of this class that needs no test videos (the tour's camera scans) gives its
+    /// whole launch arguments here, which must put the app on the test store. Nothing is written into
+    /// Photos and nothing is deleted after. `nil`: the Photos seed.
+    var argumentsWithoutThePhotosSeed: [String]? { nil }
+
+    /// Prompt 336: with `TEST_RUNNER_SNAPPET_EYE_TOUR_DRY=1` a tour's driving code runs on the simulator,
+    /// on these launch arguments (a simulator seed in place of the Photos seed), with no person and no
+    /// holds. `nil`: the test is device only.
+    var simulatorDryRunArguments: [String]? { nil }
+    /// True in a simulator dry run: no Photos seed, no holds, no camera.
+    private(set) var isDryRun = false
 
     override func setUpWithError() throws {
         try super.setUpWithError()
         #if targetEnvironment(simulator)
-        throw XCTSkip("writes test videos into Photos — device only")
+        guard ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR_DRY"] == "1",
+              let arguments = simulatorDryRunArguments else {
+            throw XCTSkip("writes test videos into Photos — device only")
+        }
+        isDryRun = true
+        launchWithoutThePhotosSeed(arguments)
         #else
         guard ProcessInfo.processInfo.environment["SNAPPET_DEVICE_STUDIO"] == "1" else {
             throw XCTSkip("opt-in: set TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1; writes test videos into Photos and deletes them after")
+        }
+        if let arguments = argumentsWithoutThePhotosSeed {
+            launchWithoutThePhotosSeed(arguments)
+            return
         }
         continueAfterFailure = false
         app = XCUIApplication()
@@ -47,9 +73,21 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
             let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
             return parts.count == 2 ? (parts[0], parts[1]) : nil
         })
-        XCTAssertEqual(seededIDs.count, expectedAssetCount, "the test-owned assets: \(seededIDs)")
+        XCTAssertTrue((expectedAssetCount ... expectedAssetCount + optionalAssetCount).contains(seededIDs.count),
+                      "the test-owned assets: \(seededIDs)")
         print("STUDIO-DEVICE seeded \(seededIDs)")
         #endif
+    }
+
+    /// A launch on the test store that writes nothing into Photos (`launchOnTestStore` still refuses a
+    /// launch that is not isolated from the person's data). The clean-up has nothing to delete.
+    private func launchWithoutThePhotosSeed(_ arguments: [String]) {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments += arguments
+        app.launchOnTestStore()
+        stepApp = app
+        launched(screen: "Home")
     }
 
     /// The end shot first, then the clean-up, also after a failure.

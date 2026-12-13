@@ -541,6 +541,562 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
              + "and do the other two clips still draw the Ring tile?")
     }
 
+    // MARK: The guided follow-ups tour (prompt 336)
+
+    /// The codes the person points the phone at in `testGuidedFollowUpsTour2Scans`, as the app's share
+    /// sheets would draw them (the https form of `SharedRoutine.encoded`, `SharedLineup.encoded` and
+    /// `KilterClimbLink.encoded`). The test target cannot import the app, so they are text here:
+    /// `SnappetTests/GuidedTourSeamTests` builds the three values with the app's encoders, checks that
+    /// these strings read back as them (and that this file holds the same strings), and writes the PNGs
+    /// for the Mac's screen (`testWritesTheCodePictures`).
+    enum TourCodes {
+        /// "Tour Leg Day": Bodyweight Squat 3 × 12, Push-ups 3 × 10.
+        static let routine = "https://harshal2802.github.io/Snappet/open/routine/v1/q1bKU7JSCskvLVLwSU1XcEmsVNJRSlWyiq5WqgBKOOWnVJanZqZnlMQHF5YmlgAli4DChkZARomSlZmBjlKxkpVxrQ5EeUBpcUZpQTFMlQGaqthaAA"
+        /// "Tour Friend Fest": a whole lineup (one day, one stage, two sets) of a festival no seed installs.
+        static let festival = "https://harshal2802.github.io/Snappet/open/festival/v1/bZBNa8MwDED_itHZATfp2izXjl5GGVvGLqMH4SjDLLGHrQ5GyH-fnPZQSm_SQ09fEzA08B5OUe2jI9-pPSUGDd_Q9Dgk0vADzQRDsMgueCk-oFWtjUReysR4QibBpSm3hdkWKyPYdUJG56lgaV1U1Uagx5HuDzuxfen7RNySDb5L0BgNHf5J8DlBYvyic3hpcUCXh4twxhjZpXxIa9GrZ5musxUF1dXmsXoojVl2veR1bcysr7zXN7ULw0CW3S_dyLn4Sl6Xa5GP8zFveHt5pot77yl9iCPyB8W0PHI1z_8"
+        /// A climb id no catalog has, at 40°.
+        static let kilter = "https://harshal2802.github.io/Snappet/open/kilter/climb/0336C0DE0336C0DE0336C0DE0336C0DE?angle=40"
+        static let routineName = "Tour Leg Day"
+        static let festivalName = "Tour Friend Fest"
+        static let festivalPackID = "mine-tour-336"
+        static let kilterClimbID = "0336C0DE0336C0DE0336C0DE0336C0DE"
+    }
+
+    private var isFollowUpsStudioTour: Bool { name.contains("testGuidedFollowUpsTour1Studio") }
+    private var isFollowUpsScansTour: Bool { name.contains("testGuidedFollowUpsTour2Scans") }
+    /// Stop 4 opens the system photo picker, which shows the person's library on the phone's screen
+    /// (the test takes no picture of it and picks nothing): only when asked for.
+    private var wantsPhotoPick: Bool { ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR_PHOTO_PICK"] == "1" }
+
+    override var extraArguments: [String] {
+        guard isFollowUpsStudioTour else { return [] }
+        // The landscape clip, the in-app preview of a shared video, and (asked for) the code photo.
+        return ["-uiTestStudioDeviceTour", "-uiTestClipSharePreview"]
+            + (wantsPhotoPick ? ["-uiTestStudioDeviceCodePhoto"] : [])
+    }
+    override var expectedAssetCount: Int { isFollowUpsStudioTour ? 4 : 3 }
+    override var optionalAssetCount: Int { isFollowUpsStudioTour && wantsPhotoPick ? 1 : 0 }
+    /// The camera stops need no test videos: the plain test store, with Festival's seeded lineup.
+    override var argumentsWithoutThePhotosSeed: [String]? {
+        isFollowUpsScansTour ? ["-uiTestFreshStore", "-uiTestSeedFestivalPlan"] : nil
+    }
+    /// The dry run on the simulator: prompt 306's generated clips stand in for the Photos seed, and the
+    /// routine's canned scan for the camera.
+    override var simulatorDryRunArguments: [String]? {
+        if isFollowUpsStudioTour { return ["-uiTestSeedStudioHRTiming", "-uiTestClipSharePreview"] }
+        if isFollowUpsScansTour { return ["-uiTestFreshStore", "-uiTestSeedFestivalPlan", "-uiTestRoutineScanSample"] }
+        return nil
+    }
+
+    /// The session, its upright unbaked clip and where that clip and the landscape clip are in the
+    /// post's carousel (clips in the order they were filmed). On the phone: the Photos seed with
+    /// `-uiTestStudioDeviceTour` (save +60, sibling +120, wide +170, replace +200). In a dry run:
+    /// prompt 306's seed (D +30 baked, A +60, C +120 baked, B +200 baked), which has no landscape clip.
+    private struct TourClips {
+        let session: String
+        let offset: Int
+        let page: Int
+        let widePage: Int?
+    }
+    private var tourClips: TourClips {
+        isDryRun ? TourClips(session: "HR Timing Check", offset: 60, page: 2, widePage: nil)
+            : TourClips(session: sessionName, offset: 60, page: 1, widePage: 3)
+    }
+
+    /// Part 1 of the third tour, on the Photos seed (stops 1–4): what #522 (prompt 333) and #523
+    /// (prompt 334) changed, held like the earlier tours (same opt-ins, go files and
+    /// `TEST_RUNNER_SNAPPET_EYE_TOUR_FROM`).
+    ///
+    /// 1. The Studio: a text selected, then the heart-rate tile tapped. Before the hold the test reads
+    ///    that the tile did not move and that Undo takes back the text (so the tap added no step).
+    /// 2. "Share with heart rate" on the upright clip from its Clips post, the tile set to the Ring
+    ///    design in the Studio first. The shared file plays in the test's preview
+    ///    (`-uiTestClipSharePreview`, `ClipSharePreviewSeam`) over the post it came from.
+    /// 3. The same on the seed's landscape clip with the Broadcast design, shared three times in a row.
+    /// 4. Only with `TEST_RUNNER_SNAPPET_EYE_TOUR_PHOTO_PICK=1`: "Choose from Photos" in a routine's
+    ///    Share → Scan tab; the person picks the code photo the seed added (the test deletes it after).
+    ///
+    /// Not here: an HDR clip, an iCloud-only clip and a clip filmed sideways (the seed draws its videos in
+    /// code), a clip with sound, the system share sheet itself, and the app's memory over the shares.
+    func testGuidedFollowUpsTour1Studio() throws {
+        startTour()
+        let clips = tourClips
+
+        // 1. A tap on the tile with a text selected (prompt 333, finding 4).
+        openSession(named: clips.session)
+        try openStudio(offset: clips.offset)
+        seekToStart()
+        addHeartRateTile()
+        pauseIfPlaying()
+        addTextFromTheBar("Hi")
+        let text = theOnlyTextChip()
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "the text is on the canvas")
+        let panel = app.sliders["overlaySize"]
+        XCTAssertTrue(panel.waitForExistence(timeout: 5), "the new text is selected: its panel shows the Size slider")
+        let tile = app.staticTexts.matching(NSPredicate(format: "identifier == 'studioPreview' AND label CONTAINS 'BPM'"))
+            .firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5), "the tile is on the preview")
+        let before = debug("tile")
+        step("Tap the heart-rate tile (the text is selected)", screen: "Studio editor") {
+            tapMiddle(of: tile)
+            usleep(600_000)
+        }
+        let after = debug("tile")
+        check(after == before, "the tap did not move the tile (\(before) → \(after))")
+        check(!panel.exists, "the text's panel went when the tile was tapped (the tile took the selection)")
+        // The last step before the tap was "add the text": if Undo takes the text back, the tap added none.
+        let undo = app.buttons["studioUndo"], redo = app.buttons["studioRedo"]
+        if undo.waitForExistence(timeout: 5), undo.isEnabled {
+            step("Tap Undo once", screen: "Studio editor") { undo.tap(); usleep(700_000) }
+            check(!text.exists, "Undo after the tap took back the text: the tap on the tile added no undo step")
+            check(debug("tile") == before, "Undo did not move the tile (\(debug("tile")))")
+            if redo.exists, redo.isEnabled {
+                step("Tap Redo (the text is back)", screen: "Studio editor") { redo.tap(); usleep(700_000) }
+            }
+        } else {
+            check(false, "Undo is on after adding the tile and a text")
+        }
+        if !text.exists { addTextFromTheBar("Hi") }
+        XCTAssertTrue(text.waitForExistence(timeout: 5), "the text is on the canvas again")
+        if !panel.exists {
+            step("Tap the text (select it)", screen: "Studio editor", until: panel) { tapMiddle(of: text) }
+        }
+        step("Tap the heart-rate tile again (the text is selected)", screen: "Studio editor") {
+            tapMiddle(of: tile)
+            usleep(600_000)
+        }
+        print("EYETOUR studio tile \(debug("tile"))")
+        hold(1, "the Studio, paused at 0 s: a text \"Hi\" was selected and the test then tapped the heart-rate tile. "
+             + "On the phone: tap the text, then tap the tile, as often as you like. — Does the tile get selected "
+             + "at once (its four corner handles show, the text's go) without jumping or moving?")
+
+        // 2. The Ring design (a gauge), then "Share with heart rate" on that clip from its post.
+        pauseIfPlaying()
+        setHeartRateTile(on: true, design: "ring")
+        print("EYETOUR studio tile \(debug("tile"))")
+        closeStudio()
+        try showTheSeededPost()
+        showAClipThatSharesWithHeartRate(preferred: clips.page)
+        let upright = try shareWithHeartRate("the upright clip")
+        print(String(format: "EYETOUR share upright: %.1f s to the preview; %@", upright.seconds, upright.facts))
+        check(!upright.facts.hasPrefix("no video"), "the shared file has a video track (\(upright.facts))")
+        hold(2, "the shared video of the upright clip, playing in the test's preview sheet (\(upright.facts)); the Clips "
+             + "post it came from is behind the sheet. On the phone: watch it, scrub it; drag the sheet down to half "
+             + "height by its grabber to see the post's tile above it (do not tap Done). — Is the tile in the shared "
+             + "video the post's tile (the Ring design, same place at the top, same stats and colours), does its number "
+             + "match the post's at the same second (it reads 90 at 0 s, 95 at 10 s, 100 at 20 s), does the ring's arc "
+             + "move in steps with the number, and is the picture no darker than the post's?")
+        closeSharePreview()
+
+        // 3. The landscape clip, with a design that has a zone bar, shared three times in a row.
+        if let widePage = clips.widePage {
+            try reopenStudio(offset: clips.offset, session: clips.session)
+            pauseIfPlaying()
+            setHeartRateTile(on: true, design: "scorebug")
+            print("EYETOUR studio tile \(debug("tile"))")
+            closeStudio()
+            try showTheSeededPost()
+            showClip(widePage)
+            var times: [Double] = []
+            var facts = ""
+            for round in 1 ... 3 {
+                let shared = try shareWithHeartRate("the landscape clip, share \(round) of 3")
+                times.append(shared.seconds)
+                facts = shared.facts
+                if round < 3 { closeSharePreview() }
+            }
+            let timesText = times.map { String(format: "%.1f s", $0) }.joined(separator: ", ")
+            print("EYETOUR share landscape: \(timesText) to the preview; \(facts)")
+            check(facts.hasPrefix("320 × 180"), "the landscape clip's shared file is upright landscape at its own size (\(facts))")
+            check((times.last ?? 0) < max(10, 3 * (times.first ?? 0)),
+                  "the third share was not much slower than the first (\(timesText))")
+            hold(3, "the shared video of the LANDSCAPE clip in the preview sheet (\(facts)); it was shared three times "
+                 + "in a row (\(timesText)). The post is behind the sheet, showing its third clip. — Is the video "
+                 + "landscape and upright (not turned or stretched), with the Broadcast band across its width where the "
+                 + "post draws it (the seed's feed look puts it at the top), does its zone bar change in steps as the "
+                 + "number climbs (145 at 0 s to about 165 at the end), and did the app stay quick over the three shares?")
+            closeSharePreview()
+        } else {
+            print("EYETOUR SKIP 3 (a dry run: the simulator seed has no landscape clip)")
+        }
+
+        // 4. Choose from Photos, with the code photo the seed added (prompt 335).
+        if isDryRun || !wantsPhotoPick {
+            print("EYETOUR SKIP 4 (opt-in: TEST_RUNNER_SNAPPET_EYE_TOUR_PHOTO_PICK=1; the photo picker shows the person's library)")
+        } else if seededIDs["code"] == nil {
+            print("EYETOUR SKIP 4 (the seed could not add its code photo)")
+        } else {
+            try openARoutinesShareScanTab()
+            let choose = app.buttons["routine.share.photos"]
+            XCTAssertTrue(choose.waitForExistence(timeout: 10), "the Scan tab offers Choose from Photos")
+            // From here the person's library may be on screen: no screenshot until the picker is known to be gone.
+            noScreenshotsWhile = "the photo picker (the person's library)"
+            guard guardFront(before: "tap Choose from Photos") else { return }
+            choose.tap()
+            hold(4, "the system photo picker, opened from a routine's Share → Scan tab. On the phone: pick the NEWEST "
+                 + "picture, a QR code on white that the test added just now (it deletes it at the end). — Is the "
+                 + "import preview for \"Tour Photo Routine\" showing over the Gym Tracker's Routines?")
+            try importTheScannedRoutine(named: "Tour Photo Routine", stop: 4)
+        }
+        finishTour()
+    }
+
+    /// Part 2 of the third tour (stops 5–7): the three scanners prompt 335 changed, on the REAL camera.
+    /// No test videos: the test store with Festival's seeded lineup, nothing written to Photos. At each
+    /// stop the test opens the scanner and holds while the person points the phone at a code on the
+    /// Mac's screen (`TourCodes`); after the go it checks the landing.
+    ///
+    /// 5. A routine → Share → Scan, `routine.png` → the import preview over Routines; then imports it.
+    /// 6. Festival, the seeded lineup → ⋯ → Scan a code, `festival.png` → the import confirm; then imports it.
+    /// 7. Kilter → More → Scan QR code, `kilter.png` → "Climb not in your catalog" (a test launch's
+    ///    catalog folder is empty).
+    ///
+    /// The camera must already be allowed for Snappet: the test does not answer that prompt, and a stop
+    /// whose scanner shows the permission view fails with that as its message.
+    func testGuidedFollowUpsTour2Scans() throws {
+        startTour()
+
+        // 5. A routine code, from a routine's share sheet.
+        try openARoutinesShareScanTab()
+        let routineCamera = requireTheCamera(stop: 5)
+        var routineName = TourCodes.routineName
+        if isDryRun {
+            // The simulator has no camera: prompt 335's canned scan goes through the same `found`.
+            routineName = "Scanned Leg Day"
+            let sample = app.buttons["routine.share.scan.sample"]
+            step("Tap Sample (a dry run's stand-in for the camera)", screen: "Gym Tracker — Routines") {
+                sample.tap()
+                usleep(800_000)
+            }
+        }
+        hold(5, "a routine's Share sheet on its Scan tab, the REAL camera running" + (routineCamera ? "" : " (NOT running)")
+             + ". On the phone: point it at routine.png on the Mac's screen. — Did the share sheet close by itself and "
+             + "is the import preview for \"\(TourCodes.routineName)\" (Bodyweight Squat, Push-ups) showing over the Gym "
+             + "Tracker's Routines, not the App Library?")
+        try importTheScannedRoutine(named: routineName, stop: 5)
+
+        // 6. A lineup code, from a lineup's share sheet.
+        openModule("festival", title: "Festival")
+        let lineup = app.buttons["festival.lineup.snappet-test-festival"]
+        let menu = app.buttons["festival.share.menu"]
+        XCTAssertTrue(lineup.waitForExistence(timeout: 15), "Festival lists the seeded lineup")
+        step("Tap the seeded lineup", screen: "Festival schedule", until: menu, timeout: 15) { lineup.tap() }
+        let scanItem = app.buttons["Scan a code"]
+        step("Tap ⋯ (share)", screen: "Festival share menu", until: scanItem) { menu.tap() }
+        let festivalPhotos = app.buttons["festival.share.photos"]
+        let festivalPicker = app.segmentedControls["festival.share.modePicker"]
+        step("Tap \"Scan a code\"", screen: "Share lineup", until: festivalPicker, timeout: 15) {
+            usleep(500_000)   // the menu is still opening
+            scanItem.tap()
+        }
+        if !festivalPhotos.waitForExistence(timeout: 3) {
+            // Seen on the simulator: the first "Scan a code" of a launch opens the sheet on My Code.
+            note("stop 6: \"Scan a code\" opened the share sheet on My Code, not on Scan; the test tapped Scan itself")
+            step("Tap Scan (the sheet opened on My Code)", screen: "Share lineup — Scan", until: festivalPhotos, timeout: 15) {
+                festivalPicker.buttons["Scan"].tap()
+            }
+        }
+        let festivalCamera = requireTheCamera(stop: 6)
+        hold(6, "Festival, the seeded lineup's Share sheet on its Scan tab, the REAL camera running"
+             + (festivalCamera ? "" : " (NOT running)") + ". On the phone: point it at festival.png on the Mac's screen. — "
+             + "Did the share sheet close by itself and is the import confirm \"Add a lineup\" for \"\(TourCodes.festivalName)\" "
+             + "(a lineup · 2 sets · from the code, no download) showing?")
+        if isDryRun {
+            closeAScannerSheet("Done")
+        } else {
+            let confirm = app.buttons["festival.import.confirm"]
+            let installed = app.buttons["festival.lineup.\(TourCodes.festivalPackID)"]
+            if !confirm.waitForExistence(timeout: 10), !installed.exists {
+                XCTFail("stop 6: no import confirm after the scan (no \"festival.import.confirm\" button), and "
+                        + "\"\(TourCodes.festivalName)\" is not installed. Share sheet still up: \(festivalPhotos.exists)")
+                return
+            }
+            if confirm.exists {
+                check(app.staticTexts[TourCodes.festivalName].exists, "the import confirm names the scanned lineup")
+                step("Tap the import button", screen: "Festival") { confirm.tap(); usleep(800_000) }
+            }
+            let name = app.staticTexts[TourCodes.festivalName]
+            check(installed.waitForExistence(timeout: 10) || name.waitForExistence(timeout: 5),
+                  "\"\(TourCodes.festivalName)\" is installed after the import")
+        }
+
+        // 7. A climb code, in Kilter's scanner.
+        openModule("kilter", title: "Kilter Board")
+        let more = app.buttons["kilter.more"]
+        let scan = app.buttons["kilter.scan"]
+        XCTAssertTrue(more.waitForExistence(timeout: 15), "Kilter shows its More menu")
+        step("Tap More", screen: "Kilter More menu", until: scan) { more.tap() }
+        let kilterPhotos = app.buttons["kilter.scanner.photos"]
+        step("Tap \"Scan QR code\"", screen: "Scan climb", until: kilterPhotos, timeout: 15) {
+            usleep(500_000)   // the menu is still opening
+            scan.tap()
+        }
+        let kilterCamera = requireTheCamera(stop: 7)
+        hold(7, "Kilter's \"Scan climb\" sheet, the REAL camera running" + (kilterCamera ? "" : " (NOT running)")
+             + ". On the phone: point it at kilter.png on the Mac's screen. — Did the sheet close by itself and is the "
+             + "alert \"Climb not in your catalog\" showing (a test launch has no catalog, so that is the right landing)?")
+        if isDryRun {
+            closeAScannerSheet("Cancel")
+        } else {
+            let alert = app.alerts["Climb not in your catalog"]
+            if alert.waitForExistence(timeout: 10) {
+                let said = alert.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator: " | ")
+                print("EYETOUR kilter alert: \(said)")
+                check(said.contains(TourCodes.kilterClimbID), "the alert names the scanned climb's id")
+                step("Tap OK", screen: "Kilter") { alert.buttons["OK"].tap() }
+            } else {
+                // Answered and closed by the person already, or the scan never landed: say which it looks like.
+                check(!kilterPhotos.exists, "stop 7: the scanner sheet is gone after the scan")
+                check(false, "stop 7: the \"Climb not in your catalog\" alert was not showing after the go "
+                      + "(fine only if it was closed on the phone before answering)")
+            }
+        }
+        finishTour()
+    }
+
+    // MARK: The follow-ups tour's steps
+
+    private var failedChecks: [String] = []
+
+    /// A reading the tour makes itself. A failed one is printed and kept, and fails the test at its end
+    /// (`finishTour`): the person's remaining stops still run.
+    private func check(_ passed: Bool, _ what: String) {
+        print("EYETOUR CHECK \(passed ? "ok" : "FAILED") — \(what)")
+        if !passed { failedChecks.append(what) }
+    }
+
+    private func finishTour() {
+        for (index, what) in notes.enumerated() { print("EYETOUR NOTE \(index + 1) of \(notes.count) — \(what)") }
+        XCTAssertTrue(failedChecks.isEmpty, "the tour's own readings that failed: \(failedChecks.joined(separator: "; "))")
+    }
+
+    /// Drags the post's carousel until its counter reads "<wanted>/…".
+    private func showClip(_ wanted: Int) {
+        let feed = app.scrollViews["clips.feed"]
+        let counter = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+/[0-9]+")).firstMatch
+        let current: () -> Int? = { counter.exists ? Int(String(counter.label.split(separator: "/").first ?? "")) : nil }
+        for _ in 0 ..< 8 {
+            guard let now = current(), now != wanted else { break }
+            guard guardFront(before: "drag the carousel"), let page = visiblePage(in: feed) else { break }
+            let f = page.frame
+            let forward = now < wanted
+            step("Drag the carousel \(forward ? "left" : "right") (clip \(now) → \(wanted))", screen: "Clips feed") {
+                let from = app.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: f.minX + f.width * (forward ? 0.85 : 0.15), dy: f.midY))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: f.width * (forward ? -0.7 : 0.7), dy: 0)),
+                           withVelocity: .default, thenHoldForDuration: 0.1)
+                usleep(800_000)
+            }
+        }
+        XCTAssertEqual(current(), wanted, "the carousel shows clip \(wanted) of the post (its counter reads "
+                       + "\"\(counter.exists ? counter.label : "nothing")\")")
+    }
+
+    /// Drags the feed until `element` is clear of the tab bar (the post's action row sits under its clip).
+    private func bringIntoTheFeed(_ element: XCUIElement) {
+        let feed = app.scrollViews["clips.feed"]
+        for _ in 0 ..< 4 {
+            guard element.exists else { return }
+            let tabBar = app.tabBars.firstMatch
+            let bottom = min(feed.frame.maxY, tabBar.exists ? tabBar.frame.minY : feed.frame.maxY) - 12
+            let over = element.frame.maxY - bottom
+            guard over > 0, guardFront(before: "drag the feed") else { return }
+            let distance = min(260, over + 40)
+            step("Drag the feed up \(Int(distance)) points (the post's buttons)", screen: "Clips feed") {
+                let from = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -distance)),
+                           withVelocity: .slow, thenHoldForDuration: 0.3)
+                usleep(600_000)
+            }
+        }
+    }
+
+    /// The post's share button on the clip that is showing, which must offer "Share with heart rate";
+    /// waits for the test's preview of the shared file (`ClipSharePreviewSeam`). Returns the seconds from
+    /// the tap to the preview and the file's facts ("540 × 960 px · 40.0 s · no sound").
+    private func shareWithHeartRate(_ what: String) throws -> (seconds: Double, facts: String) {
+        guard let share = shareButtonOfThePostOnScreen() else {
+            XCTFail("\(what): the post on screen has no share button")
+            throw TourStop.cannotGoOn
+        }
+        bringIntoTheFeed(share)
+        guard share.label == "Share with heart rate" else {
+            XCTFail("\(what): the post offers \"\(share.label)\", not \"Share with heart rate\" (a baked clip, a reel, "
+                    + "or a clip with no heart rate is showing)")
+            throw TourStop.cannotGoOn
+        }
+        let done = app.buttons["clips.share.preview.done"]
+        let alert = app.alerts.firstMatch
+        let systemSheet = app.otherElements["ActivityListView"]
+        var seconds = 0.0
+        step("Tap Share with heart rate (\(what))", screen: "Shared video preview") {
+            let started = Date()
+            share.tap()
+            let deadline = started.addingTimeInterval(240)
+            while Date() < deadline, !done.exists, !alert.exists, !systemSheet.exists { usleep(200_000) }
+            seconds = Date().timeIntervalSince(started)
+        }
+        if alert.exists {
+            let said = alert.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator: " | ")
+            XCTFail("\(what): the share was not prepared — \(said)")
+            throw TourStop.cannotGoOn
+        }
+        if systemSheet.exists {
+            XCTFail("\(what): the system share sheet opened, not the test's preview (launch argument -uiTestClipSharePreview)")
+            throw TourStop.cannotGoOn
+        }
+        guard done.exists else {
+            XCTFail(String(format: "%@: no shared video after %.0f s (no preview, no alert)", what, seconds))
+            throw TourStop.cannotGoOn
+        }
+        let facts = app.staticTexts["clips.share.preview.facts"]
+        let read = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND label != 'reading…'"),
+                                             object: facts)
+        _ = XCTWaiter().wait(for: [read], timeout: 15)
+        return (seconds, facts.exists ? facts.label : "facts not read")
+    }
+
+    private enum TourStop: Error { case cannotGoOn }
+
+    /// The feed may hold more than one post (its Activities level splits a session), each with a share
+    /// button: the one that belongs to the carousel on screen is the nearest one under it.
+    private func shareButtonOfThePostOnScreen() -> XCUIElement? {
+        let feed = app.scrollViews["clips.feed"]
+        guard let page = visiblePage(in: feed) else { return nil }
+        let top = page.frame.maxY - 20
+        _ = app.buttons.matching(identifier: "clips.post.share").firstMatch.waitForExistence(timeout: 10)
+        return app.buttons.matching(identifier: "clips.post.share").allElementsBoundByIndex
+            .filter { $0.exists && $0.frame.minY >= top }
+            .min { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// Shows `preferred` in the carousel; if that clip does not offer "Share with heart rate" (a baked
+    /// clip of the simulator's seed), tries the post's other clips. Fails when none offers it.
+    private func showAClipThatSharesWithHeartRate(preferred: Int) {
+        let counter = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]+/[0-9]+")).firstMatch
+        let count = counter.exists ? Int(String(counter.label.split(separator: "/").last ?? "")) ?? 1 : 1
+        for page in [preferred] + (1 ... max(1, count)).filter({ $0 != preferred }) {
+            if count > 1 { showClip(min(page, count)) }
+            if shareButtonOfThePostOnScreen()?.label == "Share with heart rate" { return }
+        }
+        XCTFail("no clip of the post on screen offers \"Share with heart rate\"")
+    }
+
+    private var notes: [String] = []
+
+    /// Something the tour saw that is not what it checks, kept for its end (`finishTour` prints them).
+    private func note(_ what: String) {
+        print("EYETOUR NOTE — \(what)")
+        notes.append(what)
+    }
+
+    /// Done on the preview sheet, if it is still up (the person may have closed it at a stop).
+    private func closeSharePreview() {
+        let done = app.buttons["clips.share.preview.done"]
+        guard done.exists else { return }
+        step("Tap Done on the shared video's preview", screen: "Clips feed") {
+            done.tap()
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: done)
+            _ = XCTWaiter().wait(for: [gone], timeout: 10)
+            usleep(500_000)
+        }
+    }
+
+    /// The Apps tab, back out of whatever mini-app its stack shows to the App Library, then the mini-app.
+    private func openModule(_ id: String, title: String) {
+        let anyCard = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'moduleCard.'")).firstMatch
+        step("Tap the Apps tab", screen: currentScreen) {
+            app.tabBars.buttons["Apps"].tap()
+            usleep(600_000)
+        }
+        for _ in 0 ..< 5 where !anyCard.exists {
+            let back = app.navigationBars.buttons.element(boundBy: 0)
+            guard back.exists else { break }
+            step("Tap Back (towards the App Library)", screen: currentScreen) { back.tap(); usleep(800_000) }
+        }
+        XCTAssertTrue(anyCard.waitForExistence(timeout: 10), "the App Library is showing (to open \(title))")
+        let card = app.buttons["moduleCard.\(id)"]
+        // Its frame, not `isHittable` (which throws on the phone for an element scrolled off screen).
+        let inView = { () -> Bool in
+            guard card.exists else { return false }
+            let tabBar = self.app.tabBars.firstMatch
+            let bottom = tabBar.exists ? tabBar.frame.minY : self.app.frame.maxY
+            return card.frame.midY > 120 && card.frame.midY < bottom - 20
+        }
+        for _ in 0 ..< 10 where !inView() {
+            guard guardFront(before: "scroll the App Library") else { return }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(inView(), "the App Library shows \(title)'s card")
+        step("Tap \(title)", screen: title) { card.tap(); usleep(800_000) }
+    }
+
+    /// Gym Tracker → Routines → the first routine → Share → the Scan tab.
+    private func openARoutinesShareScanTab() throws {
+        openModule("workout-log", title: "Gym Tracker")
+        let routines = app.segmentedControls.buttons["Routines"]
+        XCTAssertTrue(routines.waitForExistence(timeout: 15), "the Gym Tracker shows its sections")
+        let row = app.buttons.matching(identifier: "routineRow").firstMatch
+        step("Tap Routines", screen: "Gym Tracker — Routines", until: row, timeout: 15) { routines.tap() }
+        let share = app.buttons["routine.share"]
+        step("Tap the first routine", screen: "Routine detail", until: share, timeout: 15) { row.tap() }
+        let picker = app.segmentedControls["routine.share.modePicker"]
+        step("Tap Share (the QR button)", screen: "Share routine — My Code", until: picker, timeout: 15) { share.tap() }
+        let photos = app.buttons["routine.share.photos"]
+        step("Tap Scan", screen: "Share routine — Scan", until: photos, timeout: 15) { picker.buttons["Scan"].tap() }
+    }
+
+    /// True when the scanner on screen runs the camera. The scanner draws "Camera access" (never asked) or
+    /// "Camera is off" (denied) in its place; the test does not answer for the person, so on the phone
+    /// that fails the stop, with what to do. In a dry run the simulator has no camera: noted, and false.
+    @discardableResult
+    private func requireTheCamera(stop: Int) -> Bool {
+        let noCamera = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label IN {'Camera access', 'Camera is off'}")).firstMatch
+        guard noCamera.waitForExistence(timeout: 3) else { return true }
+        if isDryRun {
+            print("EYETOUR DRY \(stop): the scanner shows \"\(noCamera.label)\" (the simulator has no camera)")
+        } else {
+            XCTFail("stop \(stop): the scanner shows \"\(noCamera.label)\" instead of the camera. Allow the camera for "
+                    + "Snappet in Settings (the test does not answer that prompt), then run again with "
+                    + "TEST_RUNNER_SNAPPET_EYE_TOUR_FROM=\(stop)")
+        }
+        return false
+    }
+
+    /// After a routine was scanned (or picked from Photos): the import preview must be up over the Gym
+    /// Tracker's Routines; import it and find it in the list. The person may have tapped "Add to my
+    /// routines" already: then only the list is checked.
+    private func importTheScannedRoutine(named name: String, stop: Int) throws {
+        let confirm = app.buttons["routine.import.confirm"]
+        let listed = app.buttons.matching(identifier: "routineRow")
+            .matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        if !confirm.waitForExistence(timeout: 10), !listed.exists {
+            let sheetUp = app.segmentedControls["routine.share.modePicker"].exists
+            let library = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'moduleCard.'")).firstMatch.exists
+            XCTFail("stop \(stop): no import preview after the scan (no \"Add to my routines\" button) and no "
+                    + "\"\(name)\" in Routines. Share sheet still up: \(sheetUp); on the App Library: \(library)")
+            throw TourStop.cannotGoOn
+        }
+        // The picker, if stop 4 opened one, is gone once the preview (or the list) shows.
+        noScreenshotsWhile = nil
+        if confirm.exists {
+            observed("Wait: the import preview is up", screen: "Import routine")
+            check(app.staticTexts[name].exists, "stop \(stop): the import preview is \"\(name)\"'s")
+            step("Tap \"Add to my routines\"", screen: "Gym Tracker — Routines") { confirm.tap(); usleep(800_000) }
+        }
+        check(listed.waitForExistence(timeout: 15), "stop \(stop): \"\(name)\" is in Routines after the import")
+        check(app.buttons["routines.add"].exists, "stop \(stop): the scan ended on the Gym Tracker's Routines")
+        check(!app.buttons["moduleCard.workout-log"].exists, "stop \(stop): the Gym Tracker stayed in the stack (not the App Library)")
+    }
+
+    /// A dry run closes the scanner it could not use.
+    private func closeAScannerSheet(_ button: String) {
+        let close = app.buttons[button].firstMatch
+        guard close.exists else { return }
+        step("Tap \(button) (a dry run: nothing was scanned)", screen: currentScreen) { close.tap(); usleep(800_000) }
+    }
+
     /// The Clips tab, scrolled until the seeded post's carousel is on screen (frames, not `isHittable`).
     private func showTheSeededPost() throws {
         let feed = app.scrollViews["clips.feed"]
@@ -598,14 +1154,14 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     }
 
     /// Back to the session the Gym Tracker tab left open (or open it again), then the clip.
-    private func reopenStudio(offset: Int) throws {
+    private func reopenStudio(offset: Int, session: String? = nil) throws {
         let thumb = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == 'mediaThumb' AND label == %@", "Video at +\(offset)s")).firstMatch
         step("Tap the Apps tab (back to the session)", screen: "Session detail") {
             app.tabBars.buttons["Apps"].tap()
             _ = thumb.waitForExistence(timeout: 5)
         }
-        if !thumb.exists { openSession(named: sessionName) }
+        if !thumb.exists { openSession(named: session ?? sessionName) }
         try openStudio(offset: offset)
     }
 
@@ -722,9 +1278,17 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     private var tourFrom = 1
 
     /// A tour holds for a person, so it must never start its seed unasked: skip before the launch.
+    /// (Prompt 336: on the simulator `TEST_RUNNER_SNAPPET_EYE_TOUR_DRY=1` asks for a tour's dry run,
+    /// and a tour whose stops were all answered before is skipped whole.)
     override func setUpWithError() throws {
-        if name.contains("testGuided"), ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR"] != "1" {
+        let environment = ProcessInfo.processInfo.environment
+        let asked = environment["SNAPPET_EYE_TOUR"] == "1"
+            || (!TestStoreGuard.isRealDevice && environment["SNAPPET_EYE_TOUR_DRY"] == "1")
+        if name.contains("testGuided"), !asked {
             throw XCTSkip("opt-in: TEST_RUNNER_SNAPPET_EYE_TOUR=1; holds for a person at each stop")
+        }
+        if isFollowUpsStudioTour, (Int(environment["SNAPPET_EYE_TOUR_FROM"] ?? "") ?? 1) > 4 {
+            throw XCTSkip("stops 1–4 were answered before (TEST_RUNNER_SNAPPET_EYE_TOUR_FROM)")
         }
         try super.setUpWithError()
     }
@@ -735,6 +1299,8 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
         observed("Stop \(stop) — \(what)", screen: currentScreen)
         print("EYETOUR STOP \(stop) \(what)")
         guard stop >= tourFrom else { print("EYETOUR GO \(stop) (answered before)"); return }
+        // A dry run on the simulator has no person to wait for (prompt 336).
+        guard !isDryRun else { print("EYETOUR GO \(stop) (dry run)"); return }
         let go = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("eyetour-go-\(stop)")
         let deadline = Date().addingTimeInterval(20 * 60)
         while Date() < deadline, !FileManager.default.fileExists(atPath: go.path) { usleep(500_000) }
