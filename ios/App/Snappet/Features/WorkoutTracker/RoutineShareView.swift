@@ -12,7 +12,8 @@ import UIKit
 /// (link/file), so a 12-exercise routine that's too dense to scan is still shareable (README §10 Q4).
 struct RoutineShareView: View {
     let routine: Routine
-    /// Called with a routine scanned in the "Scan" tab — the host routes it to the import-confirm preview.
+    /// Called with a routine read in the "Scan" tab, just before this sheet closes. The host must NOT present
+    /// anything from it: it keeps the value and opens the import preview in this sheet's `onDismiss` (prompt 335).
     let onScan: (SharedRoutine) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -48,8 +49,11 @@ struct RoutineShareView: View {
                         prompt: "Point at a Snappet routine QR code.",
                         foreignHint: "That isn't a Snappet routine code.",
                         decode: { SharedRoutine(decoding: $0) },
-                        onScan: { decoded in onScan(decoded); dismiss() })
+                        onScan: { decoded in Haptics.success(); found(decoded) })
                         .accessibilityIdentifier("routine.scanner")
+                    // A screenshot of a routine code works here too (prompt 335; every scanner, prompt 201).
+                    PhotoCodePickerRow(idPrefix: "routine.share", tint: SnappetColor.workout,
+                                       decode: { SharedRoutine(decoding: $0) }, onFound: found)
                 }
                 Spacer(minLength: 0)
             }
@@ -58,10 +62,38 @@ struct RoutineShareView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                // UI-test seam (prompt 335): the simulator has no camera, so a canned code goes through the same
+                // `found` a camera scan calls. Only on a UI-test launch that asks for it.
+                if mode == .scan, Self.showsScanSample(ProcessInfo.processInfo.arguments) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Sample") {
+                            if let sample = SharedRoutine(decoding: Self.uiTestSampleCode) { found(sample) }
+                        }
+                        .accessibilityIdentifier("routine.share.scan.sample")
+                    }
+                }
             }
             .presentationDetents([.large])
         }
     }
+
+    /// A routine read by the Scan tab (camera, photo, or the UI-test seam): hand it to the host and close. The host
+    /// keeps it until this sheet has gone, then opens the import preview (`RoutineDetailView`, prompt 335).
+    private func found(_ scanned: SharedRoutine) {
+        onScan(scanned)
+        dismiss()
+    }
+
+    /// Launch argument that shows the canned-scan button in the Scan tab (UI tests only).
+    static let uiTestScanSampleArgument = "-uiTestRoutineScanSample"
+    /// Pure: the button shows only on the in-memory test store AND with its own argument.
+    static func showsScanSample(_ arguments: [String]) -> Bool {
+        UITestStore.isFreshStore(arguments) && arguments.contains(uiTestScanSampleArgument)
+    }
+    /// The code the seam feeds in: a real encoded routine, so the seam runs the real decoder.
+    static let uiTestSampleCode = SharedRoutine(
+        name: "Scanned Leg Day", detail: nil,
+        exercises: [RoutineExercise(exerciseId: "barbell_squat", sets: 3, reps: "5", restSeconds: 90)]).encoded
 
     @ViewBuilder private var myCode: some View {
         let shared = shared

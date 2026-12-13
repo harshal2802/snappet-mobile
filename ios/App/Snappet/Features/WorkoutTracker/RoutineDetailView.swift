@@ -19,6 +19,10 @@ struct RoutineDetailView: View {
     @Environment(SnappetCore.self) private var core
     @State private var editing = false
     @State private var sharing = false
+    /// A routine read in the share sheet's Scan tab, kept while that sheet closes (prompt 335). The sheet's
+    /// `onDismiss` hands it on: an import preview presented in the same update as the sheet's dismissal is dropped
+    /// on a phone (the Festival scan rule, decisions 2026-07-19).
+    @State private var scannedRoutine: SharedRoutine?
     @State private var scheduling = false
 
     /// The disciplines present, in canonical order — drives the "mixed rhythm" summary chips.
@@ -118,14 +122,16 @@ struct RoutineDetailView: View {
                 RoutineScheduleSync.replan(context: context, reminders: app.routineReminders)
             }
         }
-        .sheet(isPresented: $sharing) {
-            // Scanning a routine here routes it through the same router one-shot the snappet:// link path
-            // uses, so WorkoutHomeView shows the one import-confirm preview (one import brain). Pop this
-            // detail off first so the preview surfaces on the tracker root (where the import sheet lives).
-            RoutineShareView(routine: routine, onScan: { scanned in
-                router.popToRoot()
-                router.pendingRoutineImport = scanned
-            })
+        .sheet(isPresented: $sharing, onDismiss: {
+            // A routine scanned here goes through the same router one-shot the snappet:// link uses, so
+            // WorkoutHomeView shows the one import preview (one import brain). Only now, with the share sheet
+            // gone, and back on the Gym Tracker's first screen WITHOUT emptying the stack under it (prompt 335).
+            guard let found = scannedRoutine else { return }
+            scannedRoutine = nil
+            router.pendingRoutineImport = found
+            router.showRoot(ofModule: WorkoutTrackerModule.id)
+        }) {
+            RoutineShareView(routine: routine, onScan: { scannedRoutine = $0 })
         }
     }
 }

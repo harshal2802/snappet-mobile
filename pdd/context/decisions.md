@@ -14684,3 +14684,48 @@ opacity, "1 kf" as the only trace, six steps for a fade).
   pixels). Measured: the dot's centre differs by at most 0.13 px between the preview and the file on frames
   0 to 5 and it moves 6.5 px a frame, so it is the encoder at a small white disc, not timing. The limits were
   not widened; two tests assert the dot's place on frames 0 to 5 (by the plan, and in the pictures).
+
+## 2026-12-12 — A code scanned from a share sheet is handed on after the sheet has gone, and the mini-app stays in the stack (prompt 335)
+
+**Report:** "an issue with importing a QR code." Read from the code and reproduced on the simulator: a routine
+code scanned in a routine's Share → Scan tab landed on the App Library with no import preview; the preview
+appeared the next time the Gym Tracker was opened.
+
+- **Cause.** `RoutineDetailView` called `SuiteRouter.popToRoot()`, which set `path = NavigationPath()`. The
+  routine's detail is a `navigationDestination` inside the shared Apps stack, so that emptied the stack
+  **including** the Gym Tracker's `ModuleRoute` at its base. `WorkoutHomeView`, the only consumer of
+  `pendingRoutineImport`, was gone.
+- **`popToRoot()` is removed; `showRoot(ofModule:)` replaces it.** Already inside that mini-app
+  (`rootModule == id`): `popToModuleRoot()` removes every screen above the first and keeps the first, with its
+  state and an open player. Anywhere else: `open(module:)`. `rootModule` is unchanged by the pop because the
+  base stays. Nothing may empty the Apps stack to "go back to a mini-app": there is no method for it now.
+- **The share sheet's host keeps the scanned value and acts in the sheet's `onDismiss`.** `RoutineShareView`
+  calls `onScan` and `dismiss()` in one update, so the old host presented the import preview while the share
+  sheet was still closing. That is the Festival scan rule of 2026-07-19 (a sheet presented in the same update
+  as another's dismissal is dropped on a phone, not on the simulator). `RoutineDetailView.scannedRoutine` is
+  promoted in `onDismiss`, like `WorkoutHomeView.scannedRoutine` for the Routines ＋ scanner.
+- **The same rule applied to three other hosts that broke it.** `FestivalScheduleView` and `FestivalRecapView`
+  (share sheet → Scan tab) set `pendingFestivalImport` and opened the module inside `onScan`;
+  `KilterRootView` pushed the climb (or raised the "not in your catalog" alert) inside the scanner's `onScan`,
+  the push-with-dismissal case prompt 124 already fixed for Create. Each now keeps the value in `@State` and
+  acts in `onDismiss`. Their stacks were never emptied (`open(module:)` keeps the root), so only the timing
+  changed.
+- **Rule for a new scanner host:** `onScan` only stores. Routing, pushing, presenting and alerts happen in the
+  presenting sheet's `onDismiss`.
+- **The share sheets' Scan tabs have "Choose from Photos" now** (`routine.share.photos`,
+  `festival.share.photos`). Prompt 201 said every in-app scanner; the two share sheets were missed because they
+  embed `SnappetScannerView` directly instead of a scan sheet. Same routing as a camera scan.
+- **A canned scan for the simulator.** `-uiTestRoutineScanSample` shows a "Sample" button in the routine share
+  sheet's Scan tab (the Festival seam's shape). It needs the in-memory test store as well
+  (`RoutineShareView.showsScanSample`, unit-tested), so a real launch cannot show it.
+- **Not changed, and why.**
+  - Household's invite scanner is a sheet on the join sheet and only sets the join sheet's `invite`: no second
+    presentation, nothing popped. It has no "Choose from Photos" (it has "paste an invite link"); left as is.
+  - Routines ＋ → Import from Photos presents the import preview after the photo is loaded and decoded, with no
+    `onDismiss` to wait on (`.photosPicker`). On a fast decode the preview could be asked for while the picker
+    is still closing. Not reproduced, not changed; to watch on a phone.
+  - A photo shared to Snappet goes through `AppActionInbox` → `RootShell.handle`, with no scanner sheet in
+    the app. If one of the app's own sheets is open at that moment the import preview has the same risk; that
+    is every incoming link, not this fix.
+- **Not verified here:** a camera scan on a phone, and that the preview is never dropped there. The simulator
+  does not reproduce the dropped-sheet race, before or after.

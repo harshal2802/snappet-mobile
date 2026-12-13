@@ -9,7 +9,8 @@ final class RoutineScheduleUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments += ["-uiTestFreshStore"]
+        // The second argument shows the canned-scan button in a routine's Share → Scan tab (prompt 335).
+        app.launchArguments += ["-uiTestFreshStore", "-uiTestRoutineScanSample"]
         app.launchOnTestStore()
     }
 
@@ -132,6 +133,48 @@ final class RoutineScheduleUITests: XCTestCase {
         XCTAssertTrue(include.waitForExistence(timeout: 4), "a scheduled routine can share its schedule")
         XCTAssertEqual(include.value as? String, "1", "on by default")
         snap("share-with-schedule")
+    }
+
+    /// Prompt 335: a routine code read in a routine's Share → Scan tab ends on the Gym Tracker's Routines with the
+    /// import preview showing. Before the fix the scan emptied the Apps stack: the person landed on the App
+    /// Library and the preview waited for the next time the Gym Tracker was opened. The canned-scan button stands
+    /// in for the camera (`-uiTestRoutineScanSample`).
+    func testScanningFromARoutinesShareSheetShowsTheImportPreview() {
+        app.tabBars.buttons["Apps"].tap()
+        XCTAssertTrue(app.buttons["moduleCard.workout-log"].waitForExistence(timeout: UITestWait.ceiling))
+        app.buttons["moduleCard.workout-log"].tap()
+        app.segmentedControls.buttons["Routines"].tap()
+        let row = app.buttons.matching(identifier: "routineRow").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: UITestWait.ceiling))
+        row.tap()
+
+        let share = app.buttons["routine.share"]
+        XCTAssertTrue(share.waitForExistence(timeout: UITestWait.ceiling))
+        share.tap()
+        let picker = app.segmentedControls["routine.share.modePicker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: UITestWait.ceiling))
+        picker.buttons["Scan"].tap()
+        XCTAssertTrue(app.buttons["routine.share.photos"].waitForExistence(timeout: UITestWait.ceiling),
+                      "the share sheet's Scan tab offers Choose from Photos")
+        snap("share-scan-tab")
+
+        let sample = app.buttons["routine.share.scan.sample"]
+        XCTAssertTrue(sample.waitForExistence(timeout: UITestWait.ceiling))
+        sample.tap()
+
+        XCTAssertTrue(app.buttons["routine.import.confirm"].waitForExistence(timeout: UITestWait.ceiling),
+                      "the import preview shows once the share sheet has gone")
+        XCTAssertTrue(app.staticTexts["Scanned Leg Day"].exists, "the preview is the scanned routine's")
+        snap("share-scan-import-preview")
+
+        // Import it: the Gym Tracker is still there, on Routines, with the new routine in the list.
+        app.buttons["routine.import.confirm"].tap()
+        XCTAssertTrue(app.buttons["routines.add"].waitForExistence(timeout: UITestWait.ceiling),
+                      "the scan ends on the Gym Tracker's Routines, not on the App Library")
+        XCTAssertFalse(app.buttons["moduleCard.workout-log"].exists, "the Gym Tracker stayed in the stack")
+        let imported = app.buttons.matching(identifier: "routineRow")
+            .matching(NSPredicate(format: "label CONTAINS 'Scanned Leg Day'")).firstMatch
+        XCTAssertTrue(imported.waitForExistence(timeout: UITestWait.ceiling), "the imported routine is listed")
     }
 
     /// Prompt 144: several sessions a day — "Every 2 hours, 8 AM–8 PM" previews 7 times a day, saves into

@@ -21,7 +21,8 @@ struct FestivalShareView: View {
     let starredSetIDs: Set<UUID>
     /// Where the sheet opens: from the schedule's ⋯ "Share my plan" vs "Share this lineup" vs "Scan".
     var start: Start = .plan
-    /// Called with a lineup/plan scanned in the "Scan" tab — the host routes it to import-confirm.
+    /// Called with a lineup/plan read in the "Scan" tab, just before this sheet closes. The host keeps it and
+    /// routes it to import-confirm in this sheet's `onDismiss` (prompt 335), never in this call.
     let onScan: (SharedLineup) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -85,6 +86,10 @@ struct FestivalShareView: View {
                         decode: { SharedLineup(decoding: $0) },
                         onScan: { decoded in onScan(decoded); dismiss() })
                         .accessibilityIdentifier("festival.scanner")
+                    // A screenshot of a lineup code works here too (prompt 335; every scanner, prompt 201).
+                    PhotoCodePickerRow(idPrefix: "festival.share", tint: SnappetColor.brand,
+                                       decode: { SharedLineup(decoding: $0) },
+                                       onFound: { decoded in onScan(decoded); dismiss() })
                 }
                 Spacer(minLength: 0)
             }

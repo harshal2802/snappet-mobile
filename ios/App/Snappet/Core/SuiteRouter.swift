@@ -109,7 +109,24 @@ final class SuiteRouter {
         path.append(value)
         if let entering { rootModule = entering }
     }
-    func popToRoot() { path = NavigationPath() }
+
+    /// Back to the open mini-app's first screen, keeping that screen (prompt 335). Nothing to do at the App
+    /// Library or on a mini-app's first screen. `rootModule` does not change: the base of the stack stays.
+    func popToModuleRoot() {
+        guard path.count > 1 else { return }
+        path.removeLast(path.count - 1)
+    }
+
+    /// Show mini-app `id`'s first screen from anywhere (prompt 335). Already inside it: pop the screens above it and
+    /// keep the first screen as it is (its state, its open player). Anywhere else: `open(module:)`.
+    ///
+    /// The old `popToRoot()` emptied the whole Apps stack, so its one caller (a routine code scanned from a routine's
+    /// share sheet) landed on the App Library with the screen that shows the import preview gone.
+    func showRoot(ofModule id: String) {
+        guard rootModule == id, !path.isEmpty else { open(module: id); return }
+        tab = .apps
+        popToModuleRoot()
+    }
 
     /// Deep-link entry, usable from anywhere in the shell: jump to the Apps tab and **replace**
     /// the stack with the module's root (replacing — not appending — so repeated entries can't

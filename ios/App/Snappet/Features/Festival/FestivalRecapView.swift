@@ -27,6 +27,8 @@ struct FestivalRecapView: View {
     @State private var sessions: [FestivalSessionSnapshot] = []
     @State private var clipsBySession: [UUID: [SessionHighlightInput.Clip]] = [:]
     @State private var showingShare = false
+    /// A code read in the share sheet's Scan tab, kept while that sheet closes (prompt 335).
+    @State private var scannedShare: SharedLineup?
 
     init(lineup: FestivalLineup, pack: FestivalPack) {
         self.lineup = lineup
@@ -83,14 +85,17 @@ struct FestivalRecapView: View {
                 .accessibilityIdentifier("festival.recap.share")
             }
         }
-        .sheet(isPresented: $showingShare) {
+        .sheet(isPresented: $showingShare, onDismiss: {
+            // Hand a scanned code to the Festival root only once this sheet has gone (prompt 335).
+            guard let shared = scannedShare else { return }
+            scannedShare = nil
+            router.pendingFestivalImport = shared
+            router.open(module: FestivalModule.id)
+        }) {
             FestivalShareView(pack: lineup.originalPack() ?? pack, edits: lineup.edits,
                               lineupName: lineup.name,
                               starredSetIDs: Set(stars.map(\.setID)), start: .plan,
-                              onScan: { shared in
-                                  router.pendingFestivalImport = shared
-                                  router.open(module: FestivalModule.id)
-                              })
+                              onScan: { scannedShare = $0 })
         }
         .task { await load() }
         .navigationDestination(for: FestivalReelRoute.self) { _ in
