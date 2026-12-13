@@ -48,6 +48,9 @@ struct FestivalScheduleView: View {
     @State private var showingReview = false
     /// The share sheet (festival prompt 05, wireframe frame 12) + which tab it opens on.
     @State private var showingShare = false
+    /// A code read in the share sheet's Scan tab, kept while that sheet closes; its `onDismiss` hands it to the
+    /// Festival root (prompt 335, the one-mutation two-sheet race).
+    @State private var scannedShare: SharedLineup?
     @State private var shareStart: FestivalShareView.Start = .plan
 
     @AppStorage(FestivalNotifications.leadStorageKey)
@@ -229,17 +232,18 @@ struct FestivalScheduleView: View {
                 FestivalForYouView(lineup: lineup, pack: pack)
             }
         }
-        .sheet(isPresented: $showingShare) {
+        .sheet(isPresented: $showingShare, onDismiss: {
+            // An in-app scan routes through the shell one-shot: pop to the Festival root, which owns the
+            // import-confirm + installer. Only once this sheet has gone (prompt 335).
+            guard let shared = scannedShare else { return }
+            scannedShare = nil
+            router.pendingFestivalImport = shared
+            router.open(module: FestivalModule.id)
+        }) {
             if let pack {
                 FestivalShareView(pack: lineup.originalPack() ?? pack, edits: lineup.edits,
                                   lineupName: lineup.name, starredSetIDs: starredIDs,
-                                  start: shareStart,
-                                  // An in-app scan routes through the shell one-shot: pop to the
-                                  // Festival root, which owns the import-confirm + installer.
-                                  onScan: { shared in
-                                      router.pendingFestivalImport = shared
-                                      router.open(module: FestivalModule.id)
-                                  })
+                                  start: shareStart, onScan: { scannedShare = $0 })
             }
         }
     }

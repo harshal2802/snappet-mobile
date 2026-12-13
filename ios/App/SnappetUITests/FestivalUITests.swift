@@ -438,6 +438,8 @@ import XCTest
                       || app.descendants(matching: .any)["festival.scanner"].waitForExistence(timeout: 4)
                       || app.staticTexts["Camera access"].waitForExistence(timeout: 4),
                       "the Scan tab shows the shared scanner (or its permission prompt)")
+        XCTAssertTrue(app.buttons["festival.share.photos"].waitForExistence(timeout: UITestWait.ceiling),
+                      "the share sheet's Scan tab offers Choose from Photos (prompt 335)")
         snap("festival-share-scan")
     }
     /// End-to-end guard that the in-app scanner routes a decoded value into the import-confirm sheet

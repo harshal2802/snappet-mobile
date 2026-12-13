@@ -64,11 +64,93 @@ final class RoutineImportRouteTests: XCTestCase {
 
     func testRouterOpenReplacesStackWithModuleRoot() {
         // open(module:) replaces (not appends) so repeated imports can't pile a stale stack — the same
-        // entry the Kilter climb path uses; popToRoot (the routine-detail scan path) clears it too.
+        // entry the Kilter climb path uses.
         let router = SuiteRouter()
         router.push(SessionRoute(id: UUID()))
         router.open(module: WorkoutTrackerModule.id)
-        router.popToRoot()
         XCTAssertEqual(router.tab, .apps)
+        XCTAssertEqual(router.path.count, 1)
+        XCTAssertEqual(router.rootModule, WorkoutTrackerModule.id)
+    }
+
+    // MARK: - A code scanned from a routine's share sheet (prompt 335)
+
+    /// The path a person is on when they scan from a routine's Share → Scan tab: the Gym Tracker with the
+    /// routine's detail pushed on it. `SessionRoute` stands for the pushed detail (a `Routine` needs a store).
+    private func routerOnARoutineDetail() -> SuiteRouter {
+        let router = SuiteRouter(initialTab: .apps)
+        router.push(ModuleRoute(id: WorkoutTrackerModule.id))
+        router.push(SessionRoute(id: UUID()))
+        return router
+    }
+
+    func testScanFromARoutineDetailKeepsTheGymTrackerUnderTheImportPreview() {
+        let router = routerOnARoutineDetail()
+        router.pendingRoutineImport = sampleRoutine()
+        router.showRoot(ofModule: WorkoutTrackerModule.id)
+
+        // The bug: the stack was emptied, so the screen that shows the preview was gone (App Library).
+        XCTAssertEqual(router.path.count, 1, "only the routine's detail is popped; the Gym Tracker stays")
+        XCTAssertEqual(router.rootModule, WorkoutTrackerModule.id)
+        XCTAssertEqual(router.tab, .apps)
+        XCTAssertNotNil(router.pendingRoutineImport, "the intent is still there for WorkoutHomeView to consume")
+    }
+
+    func testShowRootPopsEveryScreenAboveTheFirst() {
+        let router = routerOnARoutineDetail()
+        router.push(SessionRoute(id: UUID()))
+        router.push(SessionRoute(id: UUID()))
+        router.showRoot(ofModule: WorkoutTrackerModule.id)
+        XCTAssertEqual(router.path.count, 1)
+        XCTAssertEqual(router.rootModule, WorkoutTrackerModule.id)
+    }
+
+    func testShowRootOnTheFirstScreenChangesNothingAndKeepsThePlayerFlag() {
+        let router = SuiteRouter(initialTab: .apps)
+        router.push(ModuleRoute(id: WorkoutTrackerModule.id))
+        router.workoutPlayerOpen = true
+        router.showRoot(ofModule: WorkoutTrackerModule.id)
+        XCTAssertEqual(router.path.count, 1)
+        XCTAssertTrue(router.workoutPlayerOpen, "nothing was replaced, so an open player is still open")
+    }
+
+    func testShowRootFromAnotherAppOrTheLibraryOpensTheModule() {
+        // In another mini-app: replace the stack with the asked one.
+        let other = SuiteRouter(initialTab: .apps)
+        other.push(ModuleRoute(id: "kilter"))
+        other.push(SessionRoute(id: UUID()))
+        other.showRoot(ofModule: WorkoutTrackerModule.id)
+        XCTAssertEqual(other.path.count, 1)
+        XCTAssertEqual(other.rootModule, WorkoutTrackerModule.id)
+
+        // At the App Library, on another tab.
+        let library = SuiteRouter(initialTab: .home)
+        library.showRoot(ofModule: WorkoutTrackerModule.id)
+        XCTAssertEqual(library.tab, .apps)
+        XCTAssertEqual(library.path.count, 1)
+        XCTAssertEqual(library.rootModule, WorkoutTrackerModule.id)
+    }
+
+    func testPopToModuleRootNeverEmptiesTheStack() {
+        let router = routerOnARoutineDetail()
+        router.popToModuleRoot()
+        XCTAssertEqual(router.path.count, 1)
+        router.popToModuleRoot()
+        XCTAssertEqual(router.path.count, 1, "on the first screen there is nothing to pop")
+        XCTAssertEqual(router.rootModule, WorkoutTrackerModule.id)
+
+        let library = SuiteRouter()
+        library.popToModuleRoot()
+        XCTAssertTrue(library.path.isEmpty)
+        XCTAssertNil(library.rootModule)
+    }
+
+    func testTheCannedScanButtonNeedsTheTestStoreAndItsOwnArgument() {
+        let own = RoutineShareView.uiTestScanSampleArgument
+        XCTAssertTrue(RoutineShareView.showsScanSample(["Snappet", "-uiTestFreshStore", own]))
+        XCTAssertFalse(RoutineShareView.showsScanSample(["Snappet", own]), "never on the real store")
+        XCTAssertFalse(RoutineShareView.showsScanSample(["Snappet", "-uiTestFreshStore"]))
+        XCTAssertFalse(RoutineShareView.showsScanSample(["Snappet"]))
+        XCTAssertEqual(SharedRoutine(decoding: RoutineShareView.uiTestSampleCode)?.name, "Scanned Leg Day")
     }
 }

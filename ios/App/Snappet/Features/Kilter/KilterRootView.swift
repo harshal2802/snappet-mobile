@@ -135,6 +135,9 @@ struct KilterRootView: View {
     /// shown live as "N climbs" so the user sees how their search/filters narrow the catalog.
     @State private var count = 0
     @State private var showingScanner = false
+    /// A climb link the scanner read, kept while its sheet closes; the sheet's `onDismiss` opens it (prompt 335).
+    /// A push or the "not in your catalog" alert in the same update as the dismissal can be dropped (prompt 124).
+    @State private var scannedClimb: KilterClimbLink?
     /// A shared climb that arrived (QR scan or `snappet://` URL, #75) but isn't on this device —
     /// drives the graceful "not in your catalog" alert instead of a dead detail screen. Works over
     /// the catalog gate too (no catalog installed yet is just the empty-catalog case of "missing").
@@ -384,10 +387,12 @@ struct KilterRootView: View {
             Text(n == 0 ? "“\(climb.name)” is removed from Mine. It can't be undone."
                  : "“\(climb.name)” is removed from Mine. Its \(n) logged ascent\(n == 1 ? "" : "s") stay in History.")
         }
-        .sheet(isPresented: $showingScanner) {
+        .sheet(isPresented: $showingScanner, onDismiss: {
             // Same routing decision as the URL-scheme path (`open(link:)`) — the scanner used to
-            // push blindly, dead-ending on a climb the local catalog doesn't have (#75).
-            KilterScannerView { link in open(link: link) }
+            // push blindly, dead-ending on a climb the local catalog doesn't have (#75). Once the sheet has gone.
+            if let link = scannedClimb { scannedClimb = nil; open(link: link) }
+        }) {
+            KilterScannerView { link in scannedClimb = link }
         }
         .sheet(isPresented: $showingBoardSetup) { boardSetupSheet }
         // Two or more boards in range → ask which (prompt 205).
