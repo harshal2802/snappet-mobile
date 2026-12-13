@@ -34,24 +34,24 @@ struct FestivalScheduleView: View {
     @State private var showingForYou = false
     /// The dance session the open attendance rides — resolved when the sheet opens/claims.
     @State private var liveSession: WorkoutSession?
-    /// "Where are you now?" / "What's next?" (prompt 232) + its copy.
-    @State private var showingWhere = false
-    @State private var whereTitle = "Where are you now?"
-    @State private var whereSubtitle: String?
+    /// "Where are you now?" / "What's next?" (prompt 232), presented with its title and line. The sheet takes
+    /// them from this item, never from separate state its content alone reads (prompt 337: that state was
+    /// stale on the first presentation).
+    @State private var whereAsk: FestivalWhereSheet.Ask?
     /// Set by the live sheet's End this set / Switch, presented once that sheet has gone (the
     /// one-mutation two-sheet race — stash + promote in `onDismiss`).
-    @State private var pendingWhere = false
+    @State private var pendingWhere: FestivalWhereSheet.Ask?
     @State private var showingEditLineup = false
     /// Tag review sheet (festival prompt 03). The recap is a value-typed push (`FestivalRecapRoute`)
     /// — the `WeeklyReelRoute` pattern; an `isPresented` destination on this often-invalidated
     /// view (30 s TimelineView + @Query writes) failed to push under XCUITest.
     @State private var showingReview = false
-    /// The share sheet (festival prompt 05, wireframe frame 12) + which tab it opens on.
-    @State private var showingShare = false
+    /// The share sheet (festival prompt 05, wireframe frame 12), presented with the tab and subject it opens
+    /// on (prompt 337: one value, so the sheet cannot open with an earlier start).
+    @State private var share: FestivalShareView.Start?
     /// A code read in the share sheet's Scan tab, kept while that sheet closes; its `onDismiss` hands it to the
     /// Festival root (prompt 335, the one-mutation two-sheet race).
     @State private var scannedShare: SharedLineup?
-    @State private var shareStart: FestivalShareView.Start = .plan
 
     @AppStorage(FestivalNotifications.leadStorageKey)
     private var leadMinutes = FestivalNotifications.defaultLeadMinutes
@@ -131,13 +131,13 @@ struct FestivalScheduleView: View {
                     } label: { Label("Edit lineup", systemImage: "pencil") }
                     .accessibilityIdentifier("festival.editLineup")
                     Button {
-                        shareStart = .plan; showingShare = true
+                        share = .plan
                     } label: { Label("Share my plan", systemImage: "star") }
                     Button {
-                        shareStart = .lineup; showingShare = true
+                        share = .lineup
                     } label: { Label("Share this lineup", systemImage: "music.mic") }
                     Button {
-                        shareStart = .scan; showingShare = true
+                        share = .scan
                     } label: { Label("Scan a code", systemImage: "qrcode.viewfinder") }
                 } label: {
                     Label("Share", systemImage: "ellipsis.circle")
@@ -192,33 +192,29 @@ struct FestivalScheduleView: View {
             if let pack { rescheduleReminders(pack: pack) }
         }
         .sheet(isPresented: $showingLive, onDismiss: {
-            if pendingWhere { pendingWhere = false; showingWhere = true }
+            if let ask = pendingWhere { pendingWhere = nil; whereAsk = ask }
         }) {
             if let pack, let open = openAttendance {
                 FestivalLiveSheet(pack: pack,
                                   attendance: open,
                                   session: liveSession,
                                   onSwitch: {
-                                      whereTitle = "Where are you now?"
-                                      whereSubtitle = nil
-                                      pendingWhere = true
+                                      pendingWhere = .init(title: "Where are you now?")
                                   },
                                   onEndSet: {
                                       let artist = open.artist
                                       night(pack).endSet()
-                                      whereTitle = "What's next?"
-                                      whereSubtitle = "You left \(artist)"
-                                      pendingWhere = true
+                                      pendingWhere = .init(title: "What's next?", subtitle: "You left \(artist)")
                                   },
                                   onEnd: { endNight(in: pack) })
                     .presentationDetents([.medium, .large])
             }
         }
-        .sheet(isPresented: $showingWhere) {
+        .sheet(item: $whereAsk) { ask in
             if let pack {
                 FestivalWhereSheet(pack: pack, starred: starredIDs,
                                    currentSetID: openAttendance?.setID,
-                                   title: whereTitle, subtitle: whereSubtitle,
+                                   title: ask.title, subtitle: ask.subtitle,
                                    nightOn: night(pack).status().isOn,
                                    onPick: { pick($0, in: pack) })
                     .presentationDetents([.large])
@@ -232,18 +228,18 @@ struct FestivalScheduleView: View {
                 FestivalForYouView(lineup: lineup, pack: pack)
             }
         }
-        .sheet(isPresented: $showingShare, onDismiss: {
+        .sheet(item: $share, onDismiss: {
             // An in-app scan routes through the shell one-shot: pop to the Festival root, which owns the
             // import-confirm + installer. Only once this sheet has gone (prompt 335).
             guard let shared = scannedShare else { return }
             scannedShare = nil
             router.pendingFestivalImport = shared
             router.open(module: FestivalModule.id)
-        }) {
+        }) { start in
             if let pack {
                 FestivalShareView(pack: lineup.originalPack() ?? pack, edits: lineup.edits,
                                   lineupName: lineup.name, starredSetIDs: starredIDs,
-                                  start: shareStart, onScan: { scannedShare = $0 })
+                                  start: start, onScan: { scannedShare = $0 })
             }
         }
     }
@@ -457,7 +453,7 @@ struct FestivalScheduleView: View {
         let wasAsking: Bool = { if case .between = night(pack).status() { return true }; return false }()
         let ended = openAttendance.flatMap { pack.setsByID[$0.setID] }
         let asking = night(pack).reconcile()
-        if asking, !wasAsking, !showingLive, !showingWhere, !showingReview, !showingShare,
+        if asking, !wasAsking, !showingLive, whereAsk == nil, !showingReview, share == nil,
            !showingForYou, !showingEditLineup {
             askWhere(subtitle: ended.map {
                 "\($0.artist) ended at \(FestivalSchedule.timeLabel($0.end, offsetSeconds: pack.utcOffsetSeconds))"
@@ -466,9 +462,7 @@ struct FestivalScheduleView: View {
     }
 
     private func askWhere(subtitle: String?) {
-        whereTitle = "Where are you now?"
-        whereSubtitle = subtitle
-        showingWhere = true
+        whereAsk = .init(title: "Where are you now?", subtitle: subtitle)
     }
 
     private func pick(_ choice: FestivalWhereSheet.Choice, in pack: FestivalPack) {

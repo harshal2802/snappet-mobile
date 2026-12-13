@@ -14780,3 +14780,38 @@ appeared the next time the Gym Tracker was opened.
 - **Not covered:** HDR, an iCloud-only clip, a clip filmed sideways and a clip with sound in the share stops
   (the seed draws its videos in code); the app's memory over repeated shares (the test prints each share's
   seconds); a trimmed clip's share; Recap → Share my plan → Scan.
+
+## 2026-12-13 — A sheet that opens on a chosen tab, subject or title is presented with that value as its item (prompt 337)
+
+**Report:** Festival → a lineup → ⋯ → "Scan a code" opened the share sheet on My Code, on a phone and on the
+simulator, the first time in a launch (the tour of prompt 336 noted it).
+
+- **Cause, confirmed by failing simulator tests.** `FestivalScheduleView` set `@State shareStart` and
+  `@State showingShare` in one update, and `shareStart` was read only inside the sheet's content closure.
+  `body` did not depend on it, so the first presentation built `FestivalShareView` with the start from the
+  last `body` evaluation (`.plan`). One added read of `shareStart` in `body` made the tests pass, which is the
+  proof of the cause; it is not the fix. `FestivalShareView` copying `start` into `@State` in `init` was
+  right: it was handed the old value. "Share this lineup" had the same defect (opened on "My plan").
+- **Decision:** the sheet is presented with `.sheet(item:)` on the value itself.
+  `FestivalShareView.Start` is `Identifiable`; the schedule has one `share: Start?`.
+  - **Rejected:** reading the state in `body` (works, and the next person removes the unused line);
+    `onChange` / `id()` inside `FestivalShareView` (the sheet would open on the wrong tab and jump).
+- **The same defect in the Festival home card, also confirmed by a failing test:** `FestivalNightCard` set
+  `whereTitle` and `showingWhere` in one update; its first picker of a launch was titled "Where are you
+  now?" when opened from "I'm here now" / "Back on the floor" / "Pick where". The hosts of
+  `FestivalWhereSheet` now present it with `.sheet(item:)` on a `FestivalWhereSheet.Ask` (title + line).
+- **The schedule's where picker has the same shape and was changed the same way without a reproduction.**
+  From the live sheet the title is set in an earlier update than the presentation, and that path passes
+  before the fix. The automatic ask after a set ends sets the "ended at" line and presents in one update;
+  as the first picker of a launch that line would be lost. No simulator test: it needs a set to end while
+  the screen is open. `pendingWhere` is now the `Ask` kept while the live sheet closes; it is still promoted
+  in that sheet's `onDismiss`.
+- **Rule:** a sheet whose content depends on which button opened it (a start tab, a subject, a title) takes
+  that from the presenting item. Do not keep it in a second `@State` beside an `isPresented` flag and set
+  both in one update.
+- **Not changed:** the hand-off of a scanned code (`scannedShare`, in the share sheet's `onDismiss`, prompt
+  335); `FestivalRecapView` (always `.plan`); the tour's own tap on Scan (`StudioPhotosDeviceUITests`, stop
+  6), which now finds the Scan tab and neither taps nor notes.
+- **QR import checked in the same change** (owner's rule of 2026-12-13 for anything touching scan / share):
+  Festival's and the routines' canned-scan tests.
+- **Not verified here:** anything on a phone.

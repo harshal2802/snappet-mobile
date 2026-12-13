@@ -195,6 +195,9 @@ import XCTest
         endSet.tap()
         let rest = app.buttons["festival.where.break"]
         XCTAssertTrue(rest.waitForExistence(timeout: UITestWait.ceiling), "ending a set should ask what's next")
+        // Prompt 337: the picker carries the title and the line of the action that opened it.
+        XCTAssertTrue(app.navigationBars["What's next?"].exists, "End this set opens the picker as \"What's next?\"")
+        XCTAssertTrue(app.staticTexts["You left Overtone"].exists, "and says which set was left")
         XCTAssertTrue(app.buttons["festival.where.walking"].exists)
         rest.tap()
         let whereNow = app.buttons["festival.whereNow"]
@@ -206,6 +209,9 @@ import XCTest
         whereNow.tap()
         // The last row of a List — off-screen rows aren't in the tree until scrolled to.
         XCTAssertTrue(app.buttons["festival.where.break"].waitForExistence(timeout: UITestWait.ceiling))
+        // Prompt 337: opened from the bar, not from End this set — its own title, and no "You left" line.
+        XCTAssertTrue(app.navigationBars["Where are you now?"].exists, "the bar opens the picker as \"Where are you now?\"")
+        XCTAssertFalse(app.staticTexts["You left Overtone"].exists, "the line of the earlier End this set is gone")
         let endNight = app.buttons["festival.where.endNight"]
         var swipes = 0
         while !(endNight.exists && endNight.isHittable) && swipes < 5 { app.swipeUp(); swipes += 1 }
@@ -214,6 +220,47 @@ import XCTest
         XCTAssertTrue(imHere.waitForExistence(timeout: UITestWait.ceiling), "ending should surface the CTA again")
         XCTAssertTrue(imHere.label.contains("I'm here"),
                       "after ending, the claim CTA should reset from On the floor")
+    }
+
+    /// Prompt 337, a guard: End this set as the FIRST thing that opens the picker in a launch (no Switch before
+    /// it) gives "What's next?" with the "You left …" line. It passed before the fix too (the title is set in an
+    /// earlier update than the presentation); it keeps the picker's `.sheet(item:)` hand-off honest.
+    func testEndThisSetFirstOpensThePickerAsWhatsNext() {
+        let app = launch([FestivalSeed.argument])
+        openFestival(app)
+        let lineup = app.buttons["festival.lineup.snappet-test-festival"]
+        XCTAssertTrue(lineup.waitForExistence(timeout: UITestWait.ceiling), "the seeded lineup should list")
+        lineup.tap()
+        let imHere = app.buttons["festival.imHere"]
+        XCTAssertTrue(imHere.waitForExistence(timeout: UITestWait.ceiling), "a live set should offer I'm here")
+        imHere.tap()
+        let artist = app.staticTexts["festival.live.artist"]
+        XCTAssertTrue(artist.waitForExistence(timeout: UITestWait.ceiling), "the live sheet opens")
+        let left = artist.label
+        let endSet = app.buttons["festival.live.endSet"]
+        if !endSet.isHittable { app.swipeUp() }
+        endSet.tap()
+        XCTAssertTrue(app.buttons["festival.where.break"].waitForExistence(timeout: UITestWait.ceiling),
+                      "ending a set should ask what's next")
+        XCTAssertTrue(app.navigationBars["What's next?"].exists, "End this set opens the picker as \"What's next?\"")
+        XCTAssertTrue(app.staticTexts["You left \(left)"].exists, "and says which set was left")
+    }
+
+    /// Prompt 337: the Festival home card's FIRST "I'm here now" of a launch opens the picker titled
+    /// "What's next?" (the card sets the title in the same tap that opens the sheet).
+    func testHomeCardImHereNowOpensThePickerAsWhatsNext() {
+        let app = launch([FestivalSeed.argument])
+        openFestival(app)
+        let start = app.buttons["festival.home.startNight"]
+        XCTAssertTrue(start.waitForExistence(timeout: UITestWait.ceiling), "a festival on today offers Start the night")
+        start.tap()
+        let pick = app.buttons["festival.home.where"]
+        XCTAssertTrue(pick.waitForExistence(timeout: UITestWait.ceiling))
+        pick.tap()
+        XCTAssertTrue(app.buttons["festival.where.cancel"].waitForExistence(timeout: UITestWait.ceiling),
+                      "the picker opens")
+        XCTAssertTrue(app.navigationBars["What's next?"].exists,
+                      "from \"I'm here now\" the picker is titled \"What's next?\"")
     }
 
     // MARK: - Flow H · edit times (prompt 232)
@@ -441,6 +488,74 @@ import XCTest
         XCTAssertTrue(app.buttons["festival.share.photos"].waitForExistence(timeout: UITestWait.ceiling),
                       "the share sheet's Scan tab offers Choose from Photos (prompt 335)")
         snap("festival-share-scan")
+    }
+
+    /// Opens the seeded lineup's ⋯ menu and taps one of its items (prompt 337).
+    private func openShareMenuItem(_ label: String, in app: XCUIApplication) {
+        let menu = app.buttons["festival.share.menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: UITestWait.ceiling), "the schedule should offer a share menu")
+        let item = app.buttons[label]
+        app.tap(menu, until: item)
+        let picker = app.segmentedControls["festival.share.modePicker"]
+        app.tap(item, until: picker)
+    }
+
+    private func openSeededPlanLineup() -> XCUIApplication {
+        let app = launch([FestivalSeed.planArgument])
+        openFestival(app)
+        let lineup = app.buttons["festival.lineup.snappet-test-festival"]
+        XCTAssertTrue(lineup.waitForExistence(timeout: UITestWait.ceiling), "the seeded lineup should list")
+        lineup.tap()
+        return app
+    }
+
+    /// Prompt 337: the FIRST ⋯ → "Scan a code" of a launch opens the share sheet on its Scan tab (it opened on
+    /// My Code), and the other two items after it still open on My Code with their own subject.
+    func testScanACodeOpensTheShareSheetOnItsScanTab() {
+        let app = openSeededPlanLineup()
+
+        openShareMenuItem("Scan a code", in: app)
+        XCTAssertTrue(app.buttons["festival.share.photos"].waitForExistence(timeout: 5),
+                      "\"Scan a code\" opens on the Scan tab: Choose from Photos is showing")
+        XCTAssertTrue(app.buttons["Scan"].isSelected, "the Scan segment is the selected one")
+        XCTAssertFalse(app.segmentedControls["festival.share.subjectPicker"].exists,
+                       "My Code's plan / lineup picker is not showing")
+        XCTAssertTrue(app.descendants(matching: .any)["festival.scanner"].exists
+                      || app.staticTexts["Camera access"].exists,
+                      "the scanner (or its permission view) is showing")
+        snap("festival-scan-a-code")
+        app.buttons["Done"].tap()
+
+        // The same sheet, opened again in the same launch from the other two items.
+        openShareMenuItem("Share this lineup", in: app)
+        XCTAssertTrue(app.segmentedControls["festival.share.subjectPicker"].waitForExistence(timeout: 5),
+                      "\"Share this lineup\" opens on My Code")
+        XCTAssertTrue(app.buttons["My Code"].isSelected)
+        XCTAssertTrue(app.buttons["Whole lineup"].isSelected, "with the whole lineup as the subject")
+        XCTAssertFalse(app.buttons["festival.share.photos"].exists, "not on the Scan tab")
+        app.buttons["Done"].tap()
+
+        openShareMenuItem("Share my plan", in: app)
+        XCTAssertTrue(app.segmentedControls["festival.share.subjectPicker"].waitForExistence(timeout: 5),
+                      "\"Share my plan\" opens on My Code")
+        XCTAssertTrue(app.buttons["My Code"].isSelected)
+        XCTAssertTrue(app.buttons["My plan"].isSelected, "with the plan as the subject")
+        XCTAssertTrue(app.images["festival.share.qr"].waitForExistence(timeout: UITestWait.ceiling),
+                      "and the plan's code")
+    }
+
+    /// Prompt 337: the FIRST ⋯ → "Share this lineup" of a launch opens with the whole lineup as the subject
+    /// (it opened on "My plan").
+    func testShareThisLineupOpensOnTheWholeLineup() {
+        let app = openSeededPlanLineup()
+
+        openShareMenuItem("Share this lineup", in: app)
+        XCTAssertTrue(app.segmentedControls["festival.share.subjectPicker"].waitForExistence(timeout: 5),
+                      "\"Share this lineup\" opens on My Code")
+        XCTAssertTrue(app.buttons["Whole lineup"].isSelected, "with the whole lineup as the subject")
+        XCTAssertFalse(app.buttons["My plan"].isSelected)
+        XCTAssertTrue(app.images["festival.share.qr"].waitForExistence(timeout: UITestWait.ceiling),
+                      "and the lineup's code")
     }
     /// End-to-end guard that the in-app scanner routes a decoded value into the import-confirm sheet
     /// (festival prompt 05) — the only sim-drivable coverage of scan → import, via the canned-scan seam

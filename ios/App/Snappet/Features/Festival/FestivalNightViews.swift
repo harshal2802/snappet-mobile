@@ -132,8 +132,8 @@ struct FestivalNightCard: View {
     @Query private var stretches: [FestivalNightStretch]
     @Query private var stars: [FestivalStar]
     @State private var pack: FestivalPack?
-    @State private var showingWhere = false
-    @State private var whereTitle = "Where are you now?"
+    /// The where picker, presented with its title (prompt 337: the sheet takes it from this item).
+    @State private var whereAsk: FestivalWhereSheet.Ask?
 
     init(lineup: FestivalLineup) {
         self.lineup = lineup
@@ -155,12 +155,12 @@ struct FestivalNightCard: View {
             }
         }
         .task(id: lineup.editsData) { pack = lineup.pack() }
-        .sheet(isPresented: $showingWhere) {
+        .sheet(item: $whereAsk) { ask in
             if let pack {
                 let controller = controller(pack)
                 FestivalWhereSheet(pack: pack, starred: Set(stars.map(\.setID)),
                                    currentSetID: controller.openAttendance?.setID,
-                                   title: whereTitle, subtitle: nil,
+                                   title: ask.title, subtitle: ask.subtitle,
                                    nightOn: controller.status().isOn,
                                    onPick: { apply($0, controller: controller) })
                     .presentationDetents([.large])
@@ -257,8 +257,7 @@ struct FestivalNightCard: View {
                          secondaryAction: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Button {
-                whereTitle = primary == "Change where I am" ? "Where are you now?" : "What's next?"
-                showingWhere = true
+                whereAsk = .init(title: primary == "Change where I am" ? "Where are you now?" : "What's next?")
             } label: {
                 Text(primary)
             }
