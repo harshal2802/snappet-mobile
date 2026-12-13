@@ -29,8 +29,11 @@ import UIKit
 ///
 /// Clean-up: the test taps `studioDevice.deleteTestAssets` at its end (`deleteTestAssetsNow`, same
 /// launch, owned assets only, one iOS prompt, Recently Deleted). If the run ended before that, the
-/// launch `-uiTestStudioDeviceCleanup` (with the seed argument) deletes the recorded assets whose
-/// creation date is inside the seed's 2001 session, and names any other it leaves.
+/// launch `-uiTestStudioDeviceCleanup` (with the seed argument) deletes the recorded assets the seed
+/// provably made (`mayDeleteLeftover`: the seed's 2001 date, made in the last day, or the seed's own
+/// code photo by its content), and names any other it leaves. The record is a file in the app's
+/// `tmp/`, so it stays across launches and runs; `deleteTestAssetsNow` says when it still names assets
+/// of an earlier run (prompt 338), and the test then runs the clean-up launch as well.
 ///
 /// On the simulator the seed does nothing but report `unsupported`.
 enum StudioDevicePhotosSeed {
@@ -52,8 +55,10 @@ enum StudioDevicePhotosSeed {
 
     /// With the seed argument (prompt 336): a PNG of a routine's QR code as one more test-owned asset,
     /// for "Choose from Photos" in a routine's Share → Scan tab. Reported as `code=<id>`. Dated now, so
-    /// it is the newest picture in the picker; the fallback clean-up deletes it as a recorded asset made
-    /// in the last day. If it cannot be made the seed goes on without it (the tour leaves that stop out).
+    /// it is the newest picture in the picker: it does NOT carry the seed's 2001 date. The clean-up
+    /// launch deletes it as a recorded asset made in the last day, and after that day as a recorded
+    /// picture that reads as this seed's own code (`isTheSeedsCode`, prompt 338). If it cannot be made
+    /// the seed goes on without it (the tour leaves that stop out).
     static let codePhotoArgument = "-uiTestStudioDeviceCodePhoto"
     static var wantsCodePhoto: Bool { isActive && ProcessInfo.processInfo.arguments.contains(codePhotoArgument) }
     /// The routine in that photo's code.
@@ -430,8 +435,42 @@ enum StudioDevicePhotosSeed {
 
     // MARK: Clean-up
 
+    /// The words added to "cleaned <n>" when the record still names assets this launch did not make.
+    /// Keep in step with `DeviceTourRules.earlierRunWords` (the UI test target cannot import the app).
+    static let earlierRunWords = "recorded by an earlier run"
+
+    /// Pure: the result of `deleteTestAssetsNow`. `earlier`: identifiers still in the record after it,
+    /// which this launch did not make and so may not delete (an earlier run's clean-up did not finish).
+    static func cleanedWord(deleted: Int, earlier: Int) -> String {
+        earlier > 0 ? "cleaned \(deleted), \(earlier) \(earlierRunWords)" : "cleaned \(deleted)"
+    }
+
+    /// Pure: may the clean-up launch delete this asset? A new launch owns nothing, so the record alone
+    /// is not enough: the asset must be in the record AND show that the seed made it, by one of
+    /// - a creation date inside the seed's 2001 sessions (the seed set that date);
+    /// - having been made in the last day (the new video of a "Replace original", the code photo);
+    /// - being a picture that reads as the seed's own code (the code photo is dated "now", so after a
+    ///   day only its content says whose it is; prompt 338).
+    /// Anything else stays in Photos and is named in the result.
+    static func mayDeleteLeftover(recorded: Bool, creationDate: Date?, readsAsTheSeedsCode: Bool,
+                                  now: Date = Date()) -> Bool {
+        guard recorded else { return false }
+        if let creationDate {
+            if seedWindow.contains(creationDate) { return true }
+            if creationDate > now.addingTimeInterval(-86_400), creationDate <= now { return true }
+        }
+        return readsAsTheSeedsCode
+    }
+
+    /// True when these picture bytes hold exactly one code and it is `codePhotoRoutine`'s.
+    static func isTheSeedsCode(_ data: Data) async -> Bool {
+        let read = await QRImageDecoder.payloads(in: data)
+        return read.count == 1 && read.first.flatMap { SharedRoutine(decoding: $0) } == codePhotoRoutine
+    }
+
     /// The end of a test, in the SAME launch that made the assets: deletes every recorded asset this
-    /// launch owns (`TestLaunchAssets`), in one change (iOS asks once). Sets `Status.word`.
+    /// launch owns (`TestLaunchAssets`), in one change (iOS asks once). Sets `Status.word`; when the
+    /// record names more than that (an earlier run's leftovers) the word says so (`cleanedWord`).
     @MainActor
     static func deleteTestAssetsNow() {
         let status = Status.shared
@@ -441,7 +480,7 @@ enum StudioDevicePhotosSeed {
             do {
                 let count = try await deleteAssets(ids)
                 forget(ids)
-                status.word = "cleaned \(count)"
+                status.word = cleanedWord(deleted: count, earlier: ownedIdentifiers().count)
             } catch {
                 status.word = "failed: \(error.localizedDescription)"
             }
@@ -464,29 +503,28 @@ enum StudioDevicePhotosSeed {
         init(_ result: PHFetchResult<PHAsset>) { self.result = result }
     }
 
-    /// The fallback clean-up launch (`-uiTestStudioDeviceCleanup`), for a run that ended before
-    /// `deleteTestAssetsNow`. A new launch owns nothing, so this is stricter than the owned list: it
-    /// deletes only recorded assets whose creation date is inside the seed's 2001 sessions (the seed
-    /// set that date), and the new video of a recorded "Replace original" if it was made in the last
-    /// day. Any other recorded asset is left in Photos and named in the result.
+    /// The clean-up launch (`-uiTestStudioDeviceCleanup`), for a run that ended before
+    /// `deleteTestAssetsNow` or whose delete iOS's prompt was not answered for. A new launch owns
+    /// nothing, so this is stricter than the owned list: of the recorded assets it deletes only those
+    /// `mayDeleteLeftover` allows. Any other recorded asset is left in Photos and named in the result.
+    /// A recorded identifier with no asset (deleted by hand) is dropped from the record.
     private static func deleteLeftoverAssets() async throws -> String {
         try requireAccess()
         let ids = ownedIdentifiers()
         guard !ids.isEmpty else { return "cleaned 0" }
-        let window = seedWindow
         let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        var assets: [PHAsset] = []
+        found.enumerateObjects { asset, _, _ in assets.append(asset) }
         var seeded: [PHAsset] = []
         var left: [String] = []
-        found.enumerateObjects { asset, _, _ in
-            if let date = asset.creationDate, window.contains(date) {
-                seeded.append(asset)
-            } else if let date = asset.creationDate, date > Date().addingTimeInterval(-86_400) {
-                // Recorded, so made by this seed or by a "Replace original" on a seeded launch
-                // (`createdByBake`), and made in the last day.
-                seeded.append(asset)
-            } else {
-                left.append(asset.localIdentifier)
+        for asset in assets {
+            var delete = mayDeleteLeftover(recorded: true, creationDate: asset.creationDate, readsAsTheSeedsCode: false)
+            // Only then is a picture's content read: a recorded picture that the dates do not explain.
+            if !delete, asset.mediaType == .image, let data = await imageData(of: asset) {
+                let isCode = await isTheSeedsCode(data)
+                delete = mayDeleteLeftover(recorded: true, creationDate: asset.creationDate, readsAsTheSeedsCode: isCode)
             }
+            if delete { seeded.append(asset) } else { left.append(asset.localIdentifier) }
         }
         if !seeded.isEmpty {
             let box = AssetsBox(seeded)
@@ -497,6 +535,21 @@ enum StudioDevicePhotosSeed {
         forget(ids.filter { !left.contains($0) })
         return left.isEmpty ? "cleaned \(seeded.count)"
             : "cleaned \(seeded.count), left \(left.joined(separator: ","))"
+    }
+
+    /// The original bytes of a recorded picture, from the phone only (nothing is downloaded).
+    private static func imageData(of asset: PHAsset) async -> Data? {
+        let options = PHImageRequestOptions()
+        options.isNetworkAccessAllowed = false
+        options.deliveryMode = .highQualityFormat
+        options.version = .original
+        let box = AssetsBox([asset])
+        return await withCheckedContinuation { continuation in
+            // Photos calls a data request's handler exactly once.
+            PHImageManager.default().requestImageDataAndOrientation(for: box.assets[0], options: options) { data, _, _, _ in
+                continuation.resume(returning: data)
+            }
+        }
     }
 
     // MARK: Photos' "Revert to Original", for a test-owned asset
