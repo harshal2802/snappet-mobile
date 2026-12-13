@@ -1,10 +1,17 @@
 import XCTest
 
-/// Prompt 319: deletes test videos a device run left in Photos (a run that was stopped before its own
-/// clean-up). Launches with `-uiTestSeedStudioDevicePhotos -uiTestStudioDeviceCleanup`: the app seeds
-/// nothing and deletes the assets in its record (`tmp/studio-device-owned-assets.txt`) that carry the
-/// seed's 2001 date (or made in the last day), then names any other it left. Answers iOS's one Delete
-/// prompt. Opt-in, device only, with the `SnappetDevice` scheme.
+/// Prompt 319: deletes test assets a device run left in Photos (a run that was stopped before its own
+/// clean-up, or whose clean-up iOS's prompt was not answered for). Launches with
+/// `-uiTestSeedStudioDevicePhotos -uiTestStudioDeviceCleanup`: the app seeds nothing and deletes the
+/// assets in its record (`tmp/studio-device-owned-assets.txt`, which stays across launches and runs)
+/// that the seed provably made: those with the seed's 2001 date, those made in the last day, and the
+/// seed's own code photo whatever its age (prompt 338). It names any other it left. Answers iOS's one
+/// Delete prompt. Opt-in, device only, with the `SnappetDevice` scheme:
+///
+///     TEST_RUNNER_SNAPPET_DEVICE_STUDIO=1 xcodebuild test-without-building -scheme SnappetDevice \
+///       -destination 'id=<udid>' -only-testing:SnappetUITests/StudioDeviceCleanUpUITests/testDeleteLeftoverTestVideos
+///
+/// Prints `STUDIO-DEVICE clean-up launch: cleaned <n>` (and `STUDIO-DEVICE clean-up only: deleted <n>`).
 final class StudioDeviceCleanUpUITests: DeviceStepTestCase {
 
     func testDeleteLeftoverTestVideos() throws {
@@ -33,6 +40,7 @@ final class StudioDeviceCleanUpUITests: DeviceStepTestCase {
             usleep(500_000)
         }
         print("STUDIO-DEVICE clean-up launch: \(result)")
+        if let count = DeviceTourRules.cleanedCount(result) { print("STUDIO-DEVICE clean-up only: deleted \(count)") }
         observed("Clean-up — \(result)", screen: "Home")
         XCTAssertTrue(result.hasPrefix("cleaned"), result)
         #endif

@@ -14815,3 +14815,51 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
 - **QR import checked in the same change** (owner's rule of 2026-12-13 for anything touching scan / share):
   Festival's and the routines' canned-scan tests.
 - **Not verified here:** anything on a phone.
+
+## 2026-12-13 — The third tour's test code after its first phone run: the delete prompt for "items", a resumed tour, a code read at once (prompt 338)
+
+- **Found on the phone (2026-12-13):** the tour's 7 stops were answered yes and its own readings were ok, but
+  (1) the clean-up refused iOS's `Allow “Snappet” to delete 5 items?` (four test videos and the code photo
+  together; the recogniser knew only "video", "photo", "librar"), in the test's launch and in the clean-up
+  launch, so the test's assets stayed in Photos until the person tapped Delete; (2) a run resumed with
+  `EYE_TOUR_FROM=6` ran stop 5's import with no scan to import; (3) a code already in front of the camera was
+  read before the test saw the scanner, and the step failed with "did not appear".
+- **Decision 1, the recogniser is a pure function with its wordings as tests.**
+  `DeviceTourRules.isSnappetsPhotosPrompt`: the old rule, plus exactly `Allow “Snappet” to delete <n> items?`
+  (or `this item`), the whole title. "items" anywhere else in an alert is not enough, and another app's delete
+  prompt is still refused. **A new wording iOS shows goes into `DeviceTourRulesTests` with the fix**, not into
+  a looser rule.
+- **Decision 2, the UI tests' pure rules live in one file compiled into both test targets.**
+  `SnappetUITests/DeviceTourRules.swift` (Foundation only) is also a source of `SnappetTests` (`project.yml`),
+  because the UI test target cannot be imported. Not a copy kept in step by a test, as `TourCodes` is: these
+  are functions, and a copy could differ in behaviour without any string differing.
+- **Decision 3, the clean-up launch deletes the code photo by what it is, not by its date.** The code photo is
+  dated now (it must be the picker's newest), so it has no 2001 date, and the clean-up launch knew it only as
+  "recorded and made in the last day". `StudioDevicePhotosSeed.mayDeleteLeftover` (pure) now allows a recorded
+  asset when it has the seed's 2001 date, or was made in the last day, or is a picture that reads as the
+  seed's own code (`isTheSeedsCode`). The record is always required: nothing outside it is deleted, and a
+  picture's bytes are read only for a recorded asset that the dates do not explain.
+  - **Rejected: dating the code photo 2001.** The person picks "the newest picture" at stop 4; which order the
+    system picker uses was not checked on a phone, and a 2001 date could put the picture at the far end.
+  - **Rejected: looking through Photos for unrecorded assets with the 2001 date.** A test launch does not read
+    the person's library (prompt 320's rule for media discovery). If the record is lost, leftovers are found by
+    hand: videos dated 3–6 February 2001, and a QR code on white dated the day of the run.
+- **Decision 4, a run that finds an earlier run's record runs the clean-up launch too.** The record
+  (`tmp/studio-device-owned-assets.txt`) stays across launches (seen on the phone: the clean-up launch asked
+  about the same 5 assets) and, as far as the code says, across runs (not in prompt 332's sweep; an install
+  over the app keeps its container). But the delete button deletes only what its own launch made (prompt 320),
+  so an earlier run's leftovers stayed until someone ran `StudioDeviceCleanUpUITests`. The button's result now
+  says `cleaned <n>, <m> recorded by an earlier run` and the test follows with the clean-up launch. A recorded
+  identifier whose asset is gone (deleted by hand) is dropped from the record there, with no iOS prompt.
+- **Decision 5, the third tour leaves an answered stop out whole; the first two tours do not.** In the third
+  tour no stop needs an earlier one's result (stop 2 now opens the Studio itself when stop 1 was left out), and
+  what follows a scan stop needs the person's scan. In 319f and 319g each stop builds on the one before (the
+  tile, the text, the save) and nothing needs what the person did, so an answered stop's steps still run and
+  only its hold passes at once. One rule decides both (`DeviceTourRules.isAnswered`).
+- **Decision 6, a code read at once is a pass with a note, not a failure.** After opening a scanner the test
+  waits for the scanner or its landing (`scannerOrLanding`). On the landing it prints an `EYETOUR NOTE`, skips
+  the camera check, and the hold's text says the code was read at once; the person still answers. At stop 4
+  (Choose from Photos) it fails the stop instead, with what to do: the picker can no longer be opened.
+- **Not executed anywhere:** the "items" prompt being answered on a phone; the clean-up launch after a run that
+  left a record; reading a recorded picture from Photos (`imageData`); a code read at once at any stop; a
+  resumed run on a phone. The dry run on the simulator covers the driving code only (see the prompt's Verify).

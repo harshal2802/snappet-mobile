@@ -10,8 +10,10 @@ import XCTest
 /// `simulatorDryRunArguments`.) `tearDownWithError` takes the end screenshot
 /// (`DeviceStepTestCase`) and then deletes the videos: in the same launch through the seed's delete
 /// button (prompt 320's owned-asset rule allows exactly those), or, if that cannot be reached, with
-/// the fallback clean-up launch (only assets carrying the seed's 2001 date). The person's settings
-/// are put back at the end of the bundle by prompt 320's `PrefsRestoreAtEnd`.
+/// the fallback clean-up launch (only assets in the seed's record that the seed provably made: its
+/// 2001 date, made in the last day, or the seed's own code photo). Prompt 338: when the delete button
+/// reports that the record still names assets of an EARLIER run, the clean-up launch runs as well. The
+/// person's settings are put back at the end of the bundle by prompt 320's `PrefsRestoreAtEnd`.
 class StudioDeviceSeedTestCase: DeviceStepTestCase {
     var app: XCUIApplication!
     var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
@@ -131,9 +133,19 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
     func deleteTestAssets() {
         // The clean-up must run to its end whatever failed before it: a failure in here must not stop it.
         continueAfterFailure = true
-        if deleteInThisLaunch() { return }
-        deleteInACleanUpLaunch()
+        switch deleteInThisLaunch() {
+        case .cleaned: return
+        case .cleanedButAnEarlierRunIsRecorded:
+            // This launch may delete only what it made (prompt 320). What an earlier run left is in the
+            // seed's record; the clean-up launch deletes what of it the seed provably made (prompt 338).
+            print("STUDIO-DEVICE an earlier run's test assets are still recorded: running the clean-up launch too")
+            deleteInACleanUpLaunch()
+        case .notCleaned:
+            deleteInACleanUpLaunch()
+        }
     }
+
+    private enum SameLaunchCleanUp { case cleaned, cleanedButAnEarlierRunIsRecorded, notCleaned }
 
     /// The seed's status word, read from whichever delete button (or the marker) exists; "" when none does.
     /// Never fails: an element that is gone (behind iOS's own prompt) is read as "".
@@ -142,8 +154,8 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
         return element.exists ? element.label : ""
     }
 
-    private func deleteInThisLaunch() -> Bool {
-        guard app.state == .runningForeground else { return false }
+    private func deleteInThisLaunch() -> SameLaunchCleanUp {
+        guard app.state == .runningForeground else { return .notCleaned }
         // An alert of the app's own may be up after a failure; close it with its last button.
         for _ in 0 ..< 3 where app.alerts.firstMatch.exists {
             let alert = app.alerts.firstMatch
@@ -152,7 +164,7 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
         }
         let buttons = app.descendants(matching: .any).matching(identifier: "studioDevice.deleteTestAssets")
         guard let button = buttons.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }),
-              guardFront(before: "tap the test's delete button") else { return false }
+              guardFront(before: "tap the test's delete button") else { return .notCleaned }
         button.tap()
         let deadline = Date().addingTimeInterval(60)
         var result = ""
@@ -164,10 +176,13 @@ class StudioDeviceSeedTestCase: DeviceStepTestCase {
         }
         print("STUDIO-DEVICE clean-up in the test's launch: \(result.isEmpty ? "no answer" : result)")
         observed("Clean-up — \(result.isEmpty ? "no answer" : result)", screen: currentScreen)
-        return result.hasPrefix("cleaned")
+        guard result.hasPrefix("cleaned") else { return .notCleaned }
+        return DeviceTourRules.namesAnEarlierRun(result) ? .cleanedButAnEarlierRunIsRecorded : .cleaned
     }
 
-    /// The fallback clean-up launch: deletes the recorded assets that carry the seed's 2001 date.
+    /// The clean-up launch (the fallback, and after a run that left assets behind): the app deletes the
+    /// assets in the seed's record that the seed provably made (`StudioDevicePhotosSeed.mayDeleteLeftover`:
+    /// the seed's 2001 date, made in the last day, or the seed's own code photo) and names any other.
     private func deleteInACleanUpLaunch() {
         let cleaner = XCUIApplication()
         cleaner.launchArguments = ["-uiTestSeedStudioDevicePhotos", "-uiTestStudioDeviceCleanup"]
