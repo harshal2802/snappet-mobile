@@ -14885,3 +14885,18 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   from `QRCodeImage`'s image, and the Festival and routine canned-scan UI tests. A scan of the new image by a
   phone's camera is on the prompt's phone list.
 
+
+## 2026-12-14 — Kilter's and Household's codes get their own read-back and canned-scan tests (prompt 339)
+
+- **Why now:** before `studio-v2` goes to `main` the owner asked that the Kilter and Household codes work too.
+  Prompt 335 changed Kilter's scan hand-off and prompt 337 the drawing of every code; neither surface had a
+  test that drew its own code and read it back, or ran its scanner's path without a camera.
+- **Decision:** the tests draw what the sheets draw (Kilter the https form, Household `invite.url`, the
+  `snappet://` form), read it with the app's decoder, parse it with the scanner's decoder and route it. Each
+  scanner gets a canned-scan button on the pattern of `-uiTestRoutineScanSample`: `-uiTestKilterScanSample`,
+  `-uiTestHouseholdScanSample`, shown only on the in-memory test store with that argument.
+- **Left as it is:** the Household invite's code carries the `snappet://` form, not the https form the other
+  three codes carry since prompt 200. Both forms parse and route (tested). Changing what an invite's code
+  carries is a product change and not part of a test prompt.
+- **Not run:** a real camera on either code; another kind of code scanned inside Household's join scanner.
+- **Noted, not changed:** Household's join scanner has no "Choose from Photos" row.

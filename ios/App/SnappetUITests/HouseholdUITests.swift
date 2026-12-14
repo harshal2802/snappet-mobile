@@ -9,7 +9,7 @@ final class HouseholdUITests: XCTestCase {
         super.setUp()
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments += ["-uiTestFreshStore"]
+        app.launchArguments += ["-uiTestFreshStore", "-uiTestHouseholdScanSample"]
         app.launchOnTestStore()
     }
 
@@ -97,6 +97,45 @@ final class HouseholdUITests: XCTestCase {
         link.tap()
         link.typeText("https://example.com/not-an-invite")
         XCTAssertFalse(app.buttons["household.join.useLink"].isEnabled, "only a household invite link works")
+        app.buttons["household.join.close"].tap()
+    }
+
+    /// Prompt 339: an invite read by the join sheet's scanner closes the scanner and shows the join question for
+    /// that household. The canned-scan button stands in for the camera (`-uiTestHouseholdScanSample`). Join itself
+    /// needs the other phone (the two-simulator `HouseholdE2ETests`).
+    func testScanningAnInviteShowsTheJoinQuestion() {
+        openHousehold()
+        app.segmentedControls["household.section"].buttons["Household"].tap()
+        XCTAssertTrue(app.buttons["household.members.join"].waitForExistence(timeout: 4))
+        app.buttons["household.members.join"].tap()
+        XCTAssertTrue(app.buttons["household.join.scan"].waitForExistence(timeout: 4))
+        app.buttons["household.join.scan"].tap()
+        let sample = app.buttons["household.join.scan.sample"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 6))
+        sample.tap()
+
+        XCTAssertTrue(app.staticTexts["Join Sample House?"].waitForExistence(timeout: 6),
+                      "the join question names the scanned household")
+        XCTAssertTrue(app.buttons["household.join.confirm"].exists)
+        XCTAssertFalse(sample.exists, "the scanner has closed")
+        XCTAssertFalse(app.buttons["household.join.confirm"].isEnabled, "Join waits for your name")
+        app.buttons["household.join.close"].tap()
+        XCTAssertTrue(app.buttons["household.members.join"].waitForExistence(timeout: 4))
+    }
+
+    /// Prompt 339: a pasted invite link (what "Copy invite link" copies) reaches the same join question.
+    func testAPastedInviteLinkShowsTheJoinQuestion() {
+        openHousehold()
+        app.segmentedControls["household.section"].buttons["Household"].tap()
+        app.buttons["household.members.join"].tap()
+        let link = app.textFields["household.join.link"]
+        XCTAssertTrue(link.waitForExistence(timeout: 4))
+        link.tap()
+        link.typeText("snappet://household/join?v=1&h=5a3b1c00-0000-4000-8000-000000000339&n=Typed%20House"
+                      + "&t=OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk&e=4102444800")
+        XCTAssertTrue(app.buttons["household.join.useLink"].isEnabled)
+        app.buttons["household.join.useLink"].tap()
+        XCTAssertTrue(app.staticTexts["Join Typed House?"].waitForExistence(timeout: 6))
         app.buttons["household.join.close"].tap()
     }
 

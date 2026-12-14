@@ -38,9 +38,9 @@ final class KilterUITests: XCTestCase {
     /// Launch into the App Library and open the Kilter mini-app. With `installCatalog` the synthetic
     /// fixture is installed first (so there are climbs to browse); without it, the module comes up in
     /// its empty / opt-in state.
-    private func openKilter(installCatalog: Bool = true) -> XCUIApplication {
+    private func openKilter(installCatalog: Bool = true, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["apps", "-uiTestFreshStore"]
+        app.launchArguments += ["apps", "-uiTestFreshStore"] + extra
         if installCatalog { app.launchArguments += ["-uiTestInstallKilterCatalog"] }
         app.launchOnTestStore()
         app.tabBars.buttons["Apps"].tap()
@@ -89,6 +89,42 @@ final class KilterUITests: XCTestCase {
         app.buttons["kilter.history"].tap()
         XCTAssertTrue(app.hasLoggedHistoryRow(),
                       "A logged climb should appear in History (as its session card or ascent row)")
+    }
+
+    /// More → Scan QR code, with the canned-scan button standing in for the camera (`-uiTestKilterScanSample`).
+    private func scanTheSampleCode(_ app: XCUIApplication) {
+        let more = app.buttons["kilter.more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 15), "Kilter shows its More menu")
+        more.tap()
+        let scan = app.buttons["kilter.scan"]
+        XCTAssertTrue(scan.waitForExistence(timeout: 6))
+        scan.tap()
+        XCTAssertTrue(app.buttons["kilter.scanner.photos"].waitForExistence(timeout: 8),
+                      "the climb scanner offers Choose from Photos")
+        let sample = app.buttons["kilter.scan.sample"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 6))
+        sample.tap()
+    }
+
+    /// Prompt 339: a climb code read by Kilter's scanner opens that climb once the scanner sheet has gone
+    /// (the hand-off of prompt 335), at the angle the code carries.
+    func testScanningAClimbCodeOpensThatClimb() {
+        let app = openKilter(extra: ["-uiTestKilterScanSample"])
+        XCTAssertTrue(app.buttons["kilter.climbRow"].firstMatch.waitForExistence(timeout: 8))
+        scanTheSampleCode(app)
+        XCTAssertTrue(app.navigationBars["Test Problem Alpha"].waitForExistence(timeout: 8),
+                      "the scanned climb's own screen opens")
+        XCTAssertTrue(app.buttons["kilter.log.sent"].waitForExistence(timeout: 6), "it is the climb's detail screen")
+        XCTAssertFalse(app.buttons["kilter.scanner.photos"].exists, "the scanner has closed")
+    }
+
+    /// Prompt 339: the same code on a phone without that climb ends on the explanation, not on a dead screen.
+    func testScanningAClimbThatIsNotInTheCatalogSaysSo() {
+        let app = openKilter(installCatalog: false, extra: ["-uiTestKilterScanSample"])
+        scanTheSampleCode(app)
+        XCTAssertTrue(app.alerts["Climb not in your catalog"].waitForExistence(timeout: 8))
+        app.alerts.buttons["OK"].tap()
+        XCTAssertTrue(app.buttons["kilter.more"].waitForExistence(timeout: 6), "back on Kilter's own screen")
     }
 
     /// Saving a climb makes it show under the Saved filter.
