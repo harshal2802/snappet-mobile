@@ -42,48 +42,12 @@ struct HouseholdJoinSheet: View {
             if myName.isEmpty, store.myName != "You" { myName = store.myName }
         }
         .sheet(isPresented: $scanning) {
-            NavigationStack {
-                SnappetScannerView(prompt: "Point at the invite code on the other phone",
-                                   foreignHint: "That isn't a household invite.",
-                                   decode: { HouseholdInvite(string: $0) },
-                                   onScan: { scanned in
-                                       invite = scanned
-                                       scanning = false
-                                   })
-                .padding()
-                .navigationTitle("Scan invite")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } }
-                    // UI-test seam (prompt 339): the simulator has no camera, so a canned invite goes through the
-                    // real parser and the same two lines a scan runs. Only on the in-memory test store with its
-                    // own argument.
-                    if Self.showsScanSample(ProcessInfo.processInfo.arguments) {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button("Sample") {
-                                if let scanned = HouseholdInvite(string: Self.uiTestSampleCode) {
-                                    invite = scanned
-                                    scanning = false
-                                }
-                            }
-                            .accessibilityIdentifier("household.join.scan.sample")
-                        }
-                    }
-                }
+            HouseholdInviteScanView { scanned in
+                invite = scanned
+                scanning = false
             }
         }
     }
-
-    /// Launch argument that shows the canned-scan button (UI tests only).
-    static let uiTestScanSampleArgument = "-uiTestHouseholdScanSample"
-    /// Pure: the button shows only on the in-memory test store AND with its own argument.
-    static func showsScanSample(_ arguments: [String]) -> Bool {
-        UITestStore.isFreshStore(arguments) && arguments.contains(uiTestScanSampleArgument)
-    }
-    /// The code the seam feeds in: what the invite sheet draws (`invite.url`), for a made-up household.
-    static let uiTestSampleCode = HouseholdInvite(
-        householdID: UUID(uuidString: "5A3B1C00-0000-4000-8000-000000000339")!, name: "Sample House",
-        token: Data(repeating: 0x39, count: 32), expires: Date(timeIntervalSince1970: 4_102_444_800)).url.absoluteString
 
     private var isJoined: Bool { if case .joined = service.joinState { return true } else { return false } }
 
@@ -172,4 +136,61 @@ struct HouseholdJoinSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding()
     }
+}
+
+/// The join sheet's scanner (its own sheet, over the join sheet): the camera, and since prompt 340 **Choose from
+/// Photos**, so a screenshot of an invite code works as in every other scanner (prompt 201). An invite goes to
+/// `onScan` (the join sheet closes this one and asks its question); another kind of Snappet code is handed on to
+/// where it belongs by the shared scanner parts.
+struct HouseholdInviteScanView: View {
+    let onScan: (HouseholdInvite) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(SuiteRouter.self) private var router
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 14) {
+                SnappetScannerView(prompt: "Point at the invite code on the other phone",
+                                   foreignHint: "That isn't a household invite.",
+                                   decode: { HouseholdInvite(string: $0) },
+                                   onScan: onScan)
+                    .accessibilityIdentifier("household.join.scanner")
+                PhotoCodePickerRow(idPrefix: "household.join.scanner", tint: SnappetColor.brand,
+                                   decode: { HouseholdInvite(string: $0) },
+                                   onFound: onScan)
+            }
+            .padding(.vertical, 12)
+            .navigationTitle("Scan invite")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                // UI-test seam (prompts 339 / 340): the simulator has no camera, so canned codes go through the
+                // real parser and the same paths a scan runs. Only on the in-memory test store with its own argument.
+                if Self.showsScanSample(ProcessInfo.processInfo.arguments) {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button("Sample") {
+                            if let scanned = HouseholdInvite(string: Self.uiTestSampleCode) { onScan(scanned) }
+                        }
+                        .accessibilityIdentifier("household.join.scan.sample")
+                        // Another kind of Snappet code (a routine): what the scanner does with one.
+                        Button("Other") {
+                            SnappetLinkHandoff.open(RoutineShareView.uiTestSampleCode, router: router, dismiss: dismiss)
+                        }
+                        .accessibilityIdentifier("household.join.scan.other")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Launch argument that shows the canned-scan buttons (UI tests only).
+    static let uiTestScanSampleArgument = "-uiTestHouseholdScanSample"
+    /// Pure: the buttons show only on the in-memory test store AND with their own argument.
+    static func showsScanSample(_ arguments: [String]) -> Bool {
+        UITestStore.isFreshStore(arguments) && arguments.contains(uiTestScanSampleArgument)
+    }
+    /// The code the seam feeds in: what the invite sheet draws (`invite.url`), for a made-up household.
+    static let uiTestSampleCode = HouseholdInvite(
+        householdID: UUID(uuidString: "5A3B1C00-0000-4000-8000-000000000339")!, name: "Sample House",
+        token: Data(repeating: 0x39, count: 32), expires: Date(timeIntervalSince1970: 4_102_444_800)).url.absoluteString
 }

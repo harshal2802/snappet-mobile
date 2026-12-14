@@ -106,12 +106,12 @@ final class KilterHouseholdQRTests: XCTestCase {
     }
 
     func testTheHouseholdSeamsCodeIsAnInvite() {
-        let sample = HouseholdInvite(string: HouseholdJoinSheet.uiTestSampleCode)
+        let sample = HouseholdInvite(string: HouseholdInviteScanView.uiTestSampleCode)
         XCTAssertEqual(sample?.name, "Sample House")
         XCTAssertEqual(sample?.isExpired(), false)
-        let own = HouseholdJoinSheet.uiTestScanSampleArgument
-        XCTAssertTrue(HouseholdJoinSheet.showsScanSample(["Snappet", "-uiTestFreshStore", own]))
-        XCTAssertFalse(HouseholdJoinSheet.showsScanSample(["Snappet", own]), "never on the real store")
-        XCTAssertFalse(HouseholdJoinSheet.showsScanSample(["Snappet", "-uiTestFreshStore"]))
+        let own = HouseholdInviteScanView.uiTestScanSampleArgument
+        XCTAssertTrue(HouseholdInviteScanView.showsScanSample(["Snappet", "-uiTestFreshStore", own]))
+        XCTAssertFalse(HouseholdInviteScanView.showsScanSample(["Snappet", own]), "never on the real store")
+        XCTAssertFalse(HouseholdInviteScanView.showsScanSample(["Snappet", "-uiTestFreshStore"]))
     }
 }
