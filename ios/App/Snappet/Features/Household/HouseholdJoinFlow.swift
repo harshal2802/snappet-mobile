@@ -53,10 +53,37 @@ struct HouseholdJoinSheet: View {
                 .padding()
                 .navigationTitle("Scan invite")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } }
+                    // UI-test seam (prompt 339): the simulator has no camera, so a canned invite goes through the
+                    // real parser and the same two lines a scan runs. Only on the in-memory test store with its
+                    // own argument.
+                    if Self.showsScanSample(ProcessInfo.processInfo.arguments) {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("Sample") {
+                                if let scanned = HouseholdInvite(string: Self.uiTestSampleCode) {
+                                    invite = scanned
+                                    scanning = false
+                                }
+                            }
+                            .accessibilityIdentifier("household.join.scan.sample")
+                        }
+                    }
+                }
             }
         }
     }
+
+    /// Launch argument that shows the canned-scan button (UI tests only).
+    static let uiTestScanSampleArgument = "-uiTestHouseholdScanSample"
+    /// Pure: the button shows only on the in-memory test store AND with its own argument.
+    static func showsScanSample(_ arguments: [String]) -> Bool {
+        UITestStore.isFreshStore(arguments) && arguments.contains(uiTestScanSampleArgument)
+    }
+    /// The code the seam feeds in: what the invite sheet draws (`invite.url`), for a made-up household.
+    static let uiTestSampleCode = HouseholdInvite(
+        householdID: UUID(uuidString: "5A3B1C00-0000-4000-8000-000000000339")!, name: "Sample House",
+        token: Data(repeating: 0x39, count: 32), expires: Date(timeIntervalSince1970: 4_102_444_800)).url.absoluteString
 
     private var isJoined: Bool { if case .joined = service.joinState { return true } else { return false } }
 

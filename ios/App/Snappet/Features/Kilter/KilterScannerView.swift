@@ -27,7 +27,30 @@ struct KilterScannerView: View {
             .padding(.vertical, 12)
                 .navigationTitle("Scan climb")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    // UI-test seam (prompt 339): the simulator has no camera, so a canned code goes through the
+                    // real decoder and the real `onScan` path. Only on the in-memory test store with its own argument.
+                    if Self.showsScanSample(ProcessInfo.processInfo.arguments) {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("Sample") {
+                                if let link = KilterClimbLink(decoding: Self.uiTestSampleCode) { onScan(link); dismiss() }
+                            }
+                            .accessibilityIdentifier("kilter.scan.sample")
+                        }
+                    }
+                }
         }
     }
+
+    /// Launch argument that shows the canned-scan button (UI tests only).
+    static let uiTestScanSampleArgument = "-uiTestKilterScanSample"
+    /// Pure: the button shows only on the in-memory test store AND with its own argument.
+    static func showsScanSample(_ arguments: [String]) -> Bool {
+        UITestStore.isFreshStore(arguments) && arguments.contains(uiTestScanSampleArgument)
+    }
+    /// The code the seam feeds in: what a climb's share sheet draws (the https form), for the test catalog's
+    /// first climb at 40°.
+    static let uiTestSampleCode = SnappetWebLink.webForm(
+        KilterClimbLink(uuid: "11111111-1111-4111-8111-111111111111", angle: 40).encoded)
 }
