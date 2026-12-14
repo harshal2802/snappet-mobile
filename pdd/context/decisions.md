@@ -14900,3 +14900,16 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   carries is a product change and not part of a test prompt.
 - **Not run:** a real camera on either code; another kind of code scanned inside Household's join scanner.
 - **Noted, not changed:** Household's join scanner has no "Choose from Photos" row.
+
+## 2026-12-14 — Household's join scanner gets Choose from Photos (prompt 340)
+
+- **Asked for by the owner** after prompt 339 noted it as the one scanner without the row.
+- **Decision:** the scanner sheet's content is its own view, `HouseholdInviteScanView`, with the shared
+  `PhotoCodePickerRow` under the camera. Nothing Household-specific reads a picture.
+- **Another kind of code in a sheet over a sheet** (open in prompt 339): run with a second canned button, a
+  routine code handed on as the scanner hands it on. The scanner closes, the link opens the Gym Tracker, and
+  the join sheet goes with the Household screen it belonged to; the import preview is uncovered. No fix needed.
+- **Known limit, accepted:** an invite lives five minutes and works once, so a screenshot is useful only
+  inside that time. The join step already names an expired or used invite.
+- **Checked in the same change** (the 2026-12-13 rule): prompt 339's read-back tests and the Kilter and
+  Household UI suites, 21 tests, 0 failures. Not run: a real picture picked in the photo picker here.

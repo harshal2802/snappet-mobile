@@ -123,6 +123,27 @@ final class HouseholdUITests: XCTestCase {
         XCTAssertTrue(app.buttons["household.members.join"].waitForExistence(timeout: 4))
     }
 
+    /// Prompt 340: the join scanner offers Choose from Photos, and another kind of Snappet code read there (a
+    /// routine) is opened where it belongs with nothing of Household left on top of it.
+    func testTheJoinScannerOffersPhotosAndHandsOnAnotherKindOfCode() {
+        openHousehold()
+        app.segmentedControls["household.section"].buttons["Household"].tap()
+        app.buttons["household.members.join"].tap()
+        XCTAssertTrue(app.buttons["household.join.scan"].waitForExistence(timeout: 4))
+        app.buttons["household.join.scan"].tap()
+        XCTAssertTrue(app.buttons["household.join.scanner.photos"].waitForExistence(timeout: 6),
+                      "the join scanner offers Choose from Photos")
+
+        let other = app.buttons["household.join.scan.other"]
+        XCTAssertTrue(other.waitForExistence(timeout: 6))
+        other.tap()
+        let confirm = app.buttons["routine.import.confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), "the routine's import preview opens")
+        XCTAssertTrue(app.staticTexts["Scanned Leg Day"].exists)
+        XCTAssertFalse(app.buttons["household.join.close"].exists, "the join sheet is not left open")
+        XCTAssertTrue(confirm.isHittable, "nothing covers the preview")
+    }
+
     /// Prompt 339: a pasted invite link (what "Copy invite link" copies) reaches the same join question.
     func testAPastedInviteLinkShowsTheJoinQuestion() {
         openHousehold()
