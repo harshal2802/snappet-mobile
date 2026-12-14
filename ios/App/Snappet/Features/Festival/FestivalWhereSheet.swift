@@ -12,6 +12,14 @@ struct FestivalWhereSheet: View {
         case endNight
     }
 
+    /// What the picker is opened with. A host presents the sheet with `.sheet(item:)` on one of these, so the
+    /// title and the line always belong to the action that opened it (prompt 337).
+    struct Ask: Identifiable, Equatable {
+        let title: String
+        var subtitle: String? = nil
+        var id: String { "\(title)|\(subtitle ?? "")" }
+    }
+
     let pack: FestivalPack
     let starred: Set<UUID>
     /// The set you're at (left out of the lists).

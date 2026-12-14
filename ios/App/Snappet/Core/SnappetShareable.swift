@@ -34,6 +34,12 @@ extension KilterClimbLink: SnappetShareable {}
 /// call; on the GPU-less CI simulator showing one festival share code kept the app busy for 20–60 s (prompt 267).
 /// Now one CPU context is shared (a black-and-white bitmap needs no GPU, and setting one up is the slow part
 /// without a real GPU), and a code already drawn comes from a small cache.
+///
+/// Prompt 337: that was not enough. The enlarged image was still a Core Image render (the module bitmap scaled
+/// 12× inside Core Image), and on the GPU-less CI simulator the app's main thread stayed busy for 20 s to several
+/// minutes each time a share sheet showed a code, a cached one too: a UI test that opened a share sheet twice timed
+/// out. Core Image now renders the modules only and Core Graphics enlarges them; on the same runner the code shows
+/// with no wait. Not measured on a phone, where the old render was not seen to be slow.
 enum QRCodeImage {
     /// `CIContext` is thread-safe and meant to be reused (Core Image docs), as is `NSCache`.
     nonisolated(unsafe) private static let context = CIContext(options: [.useSoftwareRenderer: true])
@@ -53,9 +59,17 @@ enum QRCodeImage {
         filter.message = Data(string.utf8)
         filter.correctionLevel = correctionLevel
         guard let output = filter.outputImage else { return nil }
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        guard let cg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
-        let image = UIImage(cgImage: cg)
+        // Core Image renders only the generator's own output, one pixel per module (a few dozen pixels a side).
+        // The enlargement is Core Graphics with no interpolation, into a plain bitmap (prompt 337, see above).
+        guard let modules = context.createCGImage(output, from: output.extent) else { return nil }
+        let side = output.extent.width * scale
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { ctx in
+            ctx.cgContext.interpolationQuality = .none
+            UIImage(cgImage: modules).draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
         cache.setObject(image, forKey: key)
         return image
     }

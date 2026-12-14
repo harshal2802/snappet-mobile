@@ -29,7 +29,12 @@ struct FestivalShareView: View {
     @State private var mode: Mode
     @State private var subject: Subject
 
-    enum Start { case plan, lineup, scan }
+    /// `Identifiable` so a host presents the sheet with `.sheet(item:)` on the start itself (prompt 337): a start
+    /// kept in separate `@State` that only the sheet's content read was stale on the first presentation.
+    enum Start: Identifiable {
+        case plan, lineup, scan
+        var id: Self { self }
+    }
 
     init(pack: FestivalPack, edits: FestivalLineupEdits? = nil, lineupName: String,
          starredSetIDs: Set<UUID>, start: Start = .plan, onScan: @escaping (SharedLineup) -> Void) {

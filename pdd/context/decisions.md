@@ -14781,6 +14781,41 @@ appeared the next time the Gym Tracker was opened.
   (the seed draws its videos in code); the app's memory over repeated shares (the test prints each share's
   seconds); a trimmed clip's share; Recap → Share my plan → Scan.
 
+## 2026-12-13 — A sheet that opens on a chosen tab, subject or title is presented with that value as its item (prompt 337)
+
+**Report:** Festival → a lineup → ⋯ → "Scan a code" opened the share sheet on My Code, on a phone and on the
+simulator, the first time in a launch (the tour of prompt 336 noted it).
+
+- **Cause, confirmed by failing simulator tests.** `FestivalScheduleView` set `@State shareStart` and
+  `@State showingShare` in one update, and `shareStart` was read only inside the sheet's content closure.
+  `body` did not depend on it, so the first presentation built `FestivalShareView` with the start from the
+  last `body` evaluation (`.plan`). One added read of `shareStart` in `body` made the tests pass, which is the
+  proof of the cause; it is not the fix. `FestivalShareView` copying `start` into `@State` in `init` was
+  right: it was handed the old value. "Share this lineup" had the same defect (opened on "My plan").
+- **Decision:** the sheet is presented with `.sheet(item:)` on the value itself.
+  `FestivalShareView.Start` is `Identifiable`; the schedule has one `share: Start?`.
+  - **Rejected:** reading the state in `body` (works, and the next person removes the unused line);
+    `onChange` / `id()` inside `FestivalShareView` (the sheet would open on the wrong tab and jump).
+- **The same defect in the Festival home card, also confirmed by a failing test:** `FestivalNightCard` set
+  `whereTitle` and `showingWhere` in one update; its first picker of a launch was titled "Where are you
+  now?" when opened from "I'm here now" / "Back on the floor" / "Pick where". The hosts of
+  `FestivalWhereSheet` now present it with `.sheet(item:)` on a `FestivalWhereSheet.Ask` (title + line).
+- **The schedule's where picker has the same shape and was changed the same way without a reproduction.**
+  From the live sheet the title is set in an earlier update than the presentation, and that path passes
+  before the fix. The automatic ask after a set ends sets the "ended at" line and presents in one update;
+  as the first picker of a launch that line would be lost. No simulator test: it needs a set to end while
+  the screen is open. `pendingWhere` is now the `Ask` kept while the live sheet closes; it is still promoted
+  in that sheet's `onDismiss`.
+- **Rule:** a sheet whose content depends on which button opened it (a start tab, a subject, a title) takes
+  that from the presenting item. Do not keep it in a second `@State` beside an `isPresented` flag and set
+  both in one update.
+- **Not changed:** the hand-off of a scanned code (`scannedShare`, in the share sheet's `onDismiss`, prompt
+  335); `FestivalRecapView` (always `.plan`); the tour's own tap on Scan (`StudioPhotosDeviceUITests`, stop
+  6), which now finds the Scan tab and neither taps nor notes.
+- **QR import checked in the same change** (owner's rule of 2026-12-13 for anything touching scan / share):
+  Festival's and the routines' canned-scan tests.
+- **Not verified here:** anything on a phone.
+
 ## 2026-12-13 — The third tour's test code after its first phone run: the delete prompt for "items", a resumed tour, a code read at once (prompt 338)
 
 - **Found on the phone (2026-12-13):** the tour's 7 stops were answered yes and its own readings were ok, but
@@ -14828,3 +14863,25 @@ appeared the next time the Gym Tracker was opened.
 - **Not executed anywhere:** the "items" prompt being answered on a phone; the clean-up launch after a run that
   left a record; reading a recorded picture from Photos (`imageData`); a code read at once at any stop; a
   resumed run on a phone. The dry run on the simulator covers the driving code only (see the prompt's Verify).
+
+## 2026-12-13 — A QR code is enlarged by Core Graphics, not by Core Image (prompt 337, after its first CI run)
+
+- **Seen:** on the CI simulator (iOS 26.4.1, no GPU) the app's main thread stayed busy for 20 s to several
+  minutes each time a share sheet showed a code. A UI test that opened Festival's share sheet a second time
+  in one launch timed out ("Timed out while evaluating UI query"). Not seen on this Mac's simulator.
+- **Established by CI runs of a temporary test class with parts switched off** (branch
+  `studio/337-ci-diag`, not merged): it is the QR image (without it the path takes 40 s, with it minutes); it
+  does not depend on the Scan tab or on `.sheet(item:)` vs `isPresented`; it predates the PR (22 s in prompt
+  335's run; prompt 267's shared software `CIContext` + cache was the earlier attempt); a cached image stalls
+  again when shown again; an undeferred Core Image render does not help.
+- **Decision:** `QRCodeImage.make` has Core Image render only the generator's output (one pixel per module)
+  and enlarges it with Core Graphics, no interpolation, into a plain opaque bitmap. Same pixel size as
+  before. On the runner the wait is gone, the first one included.
+  - **Rejected:** making the test open the sheet once per launch (it would hide an app that stops answering
+    for minutes on that machine, and the first open already cost 22 s per test); a longer timeout.
+- **Not established:** what Core Image was doing in that time, and whether a phone ever paid any of it.
+- **Rule:** nothing shown on screen is a Core Image-scaled image; render small, enlarge with Core Graphics.
+- **Checked in the same change** (the 2026-12-13 rule for scan / share): the unit tests that read a code back
+  from `QRCodeImage`'s image, and the Festival and routine canned-scan UI tests. A scan of the new image by a
+  phone's camera is on the prompt's phone list.
+

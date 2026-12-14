@@ -91,6 +91,21 @@ final class RoutineQRScheduleTests: XCTestCase {
         XCTAssertEqual(routine.schedule?.repeatRule, schedule.repeatRule)
     }
 
+    /// Prompt 337: the code is a plain bitmap, each module enlarged `scale` times with hard edges (Core Image
+    /// renders the modules only), and it still reads back.
+    func testTheCodeImageIsAPlainEnlargedBitmapThatReadsBack() async throws {
+        let text = "https://example.com/" + String(repeating: "a", count: 300)
+        let one = try XCTUnwrap(QRCodeImage.make(for: text, scale: 1))
+        let twelve = try XCTUnwrap(QRCodeImage.make(for: text, scale: 12))
+        XCTAssertEqual(twelve.scale, 1)
+        XCTAssertEqual(twelve.size.width, one.size.width * 12)
+        XCTAssertEqual(twelve.size.height, twelve.size.width)
+        let cg = try XCTUnwrap(twelve.cgImage, "a bitmap, not a Core Image render")
+        XCTAssertEqual(cg.width, Int(one.size.width) * 12)
+        let payloads = await QRImageDecoder.payloads(in: png(twelve))
+        XCTAssertEqual(payloads, [text])
+    }
+
     func testPhotoWithoutACodeSaysSo() async {
         let blank = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 400)).image { ctx in
             UIColor.gray.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 400))
