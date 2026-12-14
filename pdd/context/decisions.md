@@ -14863,3 +14863,25 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
 - **Not executed anywhere:** the "items" prompt being answered on a phone; the clean-up launch after a run that
   left a record; reading a recorded picture from Photos (`imageData`); a code read at once at any stop; a
   resumed run on a phone. The dry run on the simulator covers the driving code only (see the prompt's Verify).
+
+## 2026-12-13 — A QR code is enlarged by Core Graphics, not by Core Image (prompt 337, after its first CI run)
+
+- **Seen:** on the CI simulator (iOS 26.4.1, no GPU) the app's main thread stayed busy for 20 s to several
+  minutes each time a share sheet showed a code. A UI test that opened Festival's share sheet a second time
+  in one launch timed out ("Timed out while evaluating UI query"). Not seen on this Mac's simulator.
+- **Established by CI runs of a temporary test class with parts switched off** (branch
+  `studio/337-ci-diag`, not merged): it is the QR image (without it the path takes 40 s, with it minutes); it
+  does not depend on the Scan tab or on `.sheet(item:)` vs `isPresented`; it predates the PR (22 s in prompt
+  335's run; prompt 267's shared software `CIContext` + cache was the earlier attempt); a cached image stalls
+  again when shown again; an undeferred Core Image render does not help.
+- **Decision:** `QRCodeImage.make` has Core Image render only the generator's output (one pixel per module)
+  and enlarges it with Core Graphics, no interpolation, into a plain opaque bitmap. Same pixel size as
+  before. On the runner the wait is gone, the first one included.
+  - **Rejected:** making the test open the sheet once per launch (it would hide an app that stops answering
+    for minutes on that machine, and the first open already cost 22 s per test); a longer timeout.
+- **Not established:** what Core Image was doing in that time, and whether a phone ever paid any of it.
+- **Rule:** nothing shown on screen is a Core Image-scaled image; render small, enlarge with Core Graphics.
+- **Checked in the same change** (the 2026-12-13 rule for scan / share): the unit tests that read a code back
+  from `QRCodeImage`'s image, and the Festival and routine canned-scan UI tests. A scan of the new image by a
+  phone's camera is on the prompt's phone list.
+

@@ -67,7 +67,8 @@ Present with the value, not beside it: `.sheet(item:)`.
 
 - `ios/App/Snappet/Features/Festival/FestivalScheduleView.swift`, `FestivalShareView.swift`,
   `FestivalNightViews.swift`, `FestivalWhereSheet.swift`
-- `ios/App/SnappetUITests/FestivalUITests.swift`
+- `ios/App/Snappet/Core/SnappetShareable.swift` (`QRCodeImage.make`, after the first CI run — see below)
+- `ios/App/SnappetUITests/FestivalUITests.swift`, `ios/App/SnappetTests/RoutineQRScheduleTests.swift`
 - `pdd/context/decisions.md`, `docs/knowledge-graph/data.js` (two descriptions)
 
 Not touched: `StudioPhotosDeviceUITests.swift` (the tour). Its stop 6 taps Scan only when
@@ -113,6 +114,52 @@ Simulator: a new iPhone 17 Pro on iOS 26.5 made for this work (the shared one wa
   ran whole.
 - `scripts/ci-ui-shard.py --check`: ok (109 classes, 339 tests).
 
+## After the first CI run: a share sheet showing a code kept the app busy on the runner
+
+The PR's first CI run failed `testScanACodeOpensTheShareSheetOnItsScanTab` three times (204–225 s each,
+"Failed to get matching snapshots: Timed out while evaluating UI query"). The Scan part had passed each time;
+the app stopped answering after the test's next step, ⋯ → "Share this lineup" (the menu half closed, no sheet,
+in the run's screen recording).
+
+**Cause, found by three CI runs of a temporary test class on a separate branch** (`studio/337-ci-diag`, not
+merged; each test opens the share sheet twice, with launch arguments switching parts off). On the runner's
+simulator (iOS 26.4.1, no GPU):
+
+- It is the QR image, not the Scan tab and not `.sheet(item:)`. plan → Done → lineup hangs with no Scan tab
+  involved; scan → scan and lineup → scan pass. With the QR image left out the same path takes 40 s; with the
+  old `isPresented` presentation and the image it takes 205 s.
+- It is older than this PR. Prompt 335's CI run shows 22 s between "Share my plan" and the code
+  (`testShareSheetRendersAPlanCodeAndOffersScan`); prompt 267 had already met it and added a shared software
+  `CIContext` and a cache. No test before this one opened the sheet twice in a launch.
+- The cache did not help: the same code shown twice stalls the second time too. Asking Core Image for an
+  undeferred render did not help either (2 of 4 runs still timed out; the others took 180 s).
+- What fixes it: Core Image renders only the generator's output (one pixel per module) and Core Graphics
+  enlarges it into a plain bitmap. With that, plan → lineup takes 53 s and lineup → lineup 44 s on the runner,
+  with no wait at either sheet; the 22 s first wait is gone too.
+
+So `QRCodeImage.make` (`ios/App/Snappet/Core/SnappetShareable.swift`) now does that. The image has the same
+pixel size as before (modules × `scale`, scale 1), black on white. It is the one renderer for every code in
+the app (routine, climb, Festival, household invite, the tour's code photo), so the unit tests that read a
+code back from the image and the canned-scan UI tests were rerun (numbers below), and
+`RoutineQRScheduleTests.testTheCodeImageIsAPlainEnlargedBitmapThatReadsBack` was added.
+
+Why the enlarged Core Image render is that slow on the runner, and not on this Mac's simulator, was not
+established: the runs show which change removes the wait, not what Core Image was doing. Nothing here says
+the old render was slow on a phone.
+
+The test itself was not weakened: it still opens the sheet three times in one launch.
+
+**Tests after this change** (with `origin/studio-v2` at 1a413115 merged in; a temporary iPhone 17 Pro
+simulator, iOS 26.5):
+
+- UI, 20 tests, 0 failures, 0 skipped: all of `FestivalUITests` (15) and all of `RoutineScheduleUITests` (5).
+- `SnappetTests` (the whole unit suite): 4096 tests, 0 failures, 13 skipped, with the new
+  `testTheCodeImageIsAPlainEnlargedBitmapThatReadsBack`. The first attempt again did not start ("the test
+  runner hung before establishing connection", 0 tests run, straight after the UI run); the second ran whole.
+- On the CI runner, from the temporary class with this renderer switched on by a launch argument: plan → Done
+  → lineup 53 s, lineup → Done → lineup 44 s, both passed first time. The PR's own CI run with this commit is
+  the check of the real test there.
+
 ## Not verified
 
 - Anything on a phone. The defect and the fix were seen on the simulator only in this prompt.
@@ -121,6 +168,9 @@ Simulator: a new iPhone 17 Pro on iOS 26.5 made for this work (the shared one wa
 - A camera scan. The simulator has no camera; QR import is covered by the canned-scan tests, which run the
   same decoder and the same `onScan` → `onDismiss` path.
 - Recap → Share my plan → Scan: not changed, no test.
+- The new code image on a phone's screen, scanned by another phone (phone test list, 9). The unit tests read
+  it back with Vision from a PNG; no camera was involved.
+- Kilter's and Household's share sheets have no UI test run here; they use the same `QRCodeImage.make`.
 - The whole UI suite was not run.
 
 ## Phone test list
@@ -138,3 +188,6 @@ Simulator: a new iPhone 17 Pro on iOS 26.5 made for this work (the shared one wa
    Expect: the picker's title is "What's next?".
 8. In a lineup: I'm here → End this set. Expect: "What's next?" with "You left <artist>". Then the bar's
    "Where are you now?": that title, and no "You left" line.
+9. The codes are drawn a new way (same look expected). Show a routine's code (Gym Tracker → a routine → QR
+   button), a Festival plan's code and a Kilter climb's code, and scan each with another phone's Snappet or
+   camera. Expect: each reads as before, sharp edges, no blur.
