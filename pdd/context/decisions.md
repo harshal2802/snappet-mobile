@@ -14913,3 +14913,19 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   inside that time. The join step already names an expired or used invite.
 - **Checked in the same change** (the 2026-12-13 rule): prompt 339's read-back tests and the Kilter and
   Household UI suites, 21 tests, 0 failures. Not run: a real picture picked in the photo picker here.
+
+## 2026-12-17 — A fourth guided tour: Kilter's and Household's codes picked from Photos on a phone (prompt 341)
+
+- **Why:** prompts 339 and 340 left "Choose from Photos" with a real picture as phone checks; the owner asked
+  that the test runs them.
+- **Decision 1, the person still picks.** As at the third tour's stop 4: the test opens the picker and holds;
+  the person taps the picture. The test takes no picture of the picker and taps nothing in it, so it never
+  touches or shows the person's library.
+  - **Rejected:** the test tapping the newest cell itself (it would act inside the person's library, and which
+    cell is "newest" depends on the picker's layout).
+- **Decision 2, a seed of two pictures only** (`-uiTestStudioDeviceCodes`): no videos, no session. Each picture
+  is captioned above its code so two codes on white can be told apart. The caption sits in a taller top margin;
+  the code keeps its white border and reads back (unit-tested).
+- **Decision 3, the clean-up knows the three codes.** `isTheSeedsCode` is true for the routine's, the climb's
+  and the invite's code, each compared with the seed's own value; any other code is not the seed's.
+- **Decision 4, the tour stops at the join question.** Joining needs a second phone; the invite is made up.
