@@ -209,6 +209,39 @@ final class DeviceTourRulesTests: XCTestCase {
         XCTAssertFalse(noPicture, "bytes that are no picture")
     }
 
+    /// Prompt 341: the captioned Kilter and Household pictures read back as exactly their own code (the caption
+    /// does not disturb the reading), parse in their own scanner, and count as the seed's own for the clean-up.
+    func testTheKilterAndHouseholdCodePicturesReadBackAndAreTheSeedsOwn() async throws {
+        let kilter = try XCTUnwrap(StudioDevicePhotosSeed.codePhotoPNG(.kilter))
+        let household = try XCTUnwrap(StudioDevicePhotosSeed.codePhotoPNG(.household))
+        let kilterRead = await QRImageDecoder.payloads(in: kilter)
+        let householdRead = await QRImageDecoder.payloads(in: household)
+        XCTAssertEqual(kilterRead, [StudioDevicePhotosSeed.CodeKind.kilter.text])
+        XCTAssertEqual(householdRead, [StudioDevicePhotosSeed.CodeKind.household.text])
+        guard case .value(let climb) = SnappetCodeImport.pick(kilterRead, decode: { KilterClimbLink(decoding: $0) }),
+              case .value(let invite) = SnappetCodeImport.pick(householdRead, decode: { HouseholdInvite(string: $0) })
+        else { return XCTFail("each scanner takes its own picture") }
+        XCTAssertEqual(climb, StudioDevicePhotosSeed.codePhotoClimb)
+        XCTAssertEqual(invite, StudioDevicePhotosSeed.codePhotoInvite)
+        XCTAssertFalse(invite.isExpired())
+        for (name, png) in [("kilter", kilter), ("household", household)] {
+            let own = await StudioDevicePhotosSeed.isTheSeedsCode(png)
+            XCTAssertTrue(own, name)
+        }
+        // The routine's picture is still prompt 336's: no caption, the same size rule.
+        let routine = try XCTUnwrap(StudioDevicePhotosSeed.codePhotoPNG())
+        let image = try XCTUnwrap(UIImage(data: routine))
+        XCTAssertEqual(image.size.width, image.size.height)
+        // Another invite and another climb are not the seed's.
+        let otherInvite = HouseholdInvite(householdID: UUID(), name: "Tour House", token: Data(repeating: 0x41, count: 32),
+                                          expires: Date(timeIntervalSince1970: 4_102_444_800))
+        for text in [otherInvite.url.absoluteString,
+                     SnappetWebLink.webForm(KilterClimbLink(uuid: "0341C0DE0341C0DE0341C0DE0341C0DF", angle: 40).encoded)] {
+            let read = await StudioDevicePhotosSeed.isTheSeedsCode(try XCTUnwrap(Self.png(of: text)))
+            XCTAssertFalse(read, text)
+        }
+    }
+
     private static func png(of text: String) -> Data? {
         guard let qr = QRCodeImage.make(for: text, scale: 12) else { return nil }
         let margin: CGFloat = 60

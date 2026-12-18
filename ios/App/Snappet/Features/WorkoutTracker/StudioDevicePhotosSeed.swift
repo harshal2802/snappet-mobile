@@ -66,6 +66,40 @@ enum StudioDevicePhotosSeed {
         name: "Tour Photo Routine", detail: nil,
         exercises: [RoutineExercise(exerciseId: "Bodyweight_Squat", sets: 3, reps: "12", restSeconds: 60)])
 
+    /// With the seed argument (prompt 341, the codes-from-Photos tour): ONLY two code pictures, no videos and
+    /// no session: a Kilter climb's code and a Household invite's code, each drawn as its share sheet draws it
+    /// and captioned so a person can tell them apart in the photo picker. Reported as `kilter=<id>;household=<id>`.
+    /// Recorded and cleaned up like the routine's code photo.
+    static let codesArgument = "-uiTestStudioDeviceCodes"
+    static var isCodes: Bool { isActive && ProcessInfo.processInfo.arguments.contains(codesArgument) }
+    /// A climb no catalog holds (a test launch has none anyway): the scan lands on "Climb not in your catalog".
+    static let codePhotoClimb = KilterClimbLink(uuid: "0341C0DE0341C0DE0341C0DE0341C0DE", angle: 40)
+    /// An invite to a made-up household, far from expiring. Nobody is listening for it: the tour stops at the question.
+    static let codePhotoInvite = HouseholdInvite(
+        householdID: UUID(uuidString: "0341C0DE-0000-4000-8000-000000000341")!, name: "Tour House",
+        token: Data(repeating: 0x41, count: 32), expires: Date(timeIntervalSince1970: 4_102_444_800))
+
+    /// The seed's code pictures. `routine` is prompt 336's (no caption, unchanged bytes).
+    enum CodeKind: String, CaseIterable {
+        case routine, kilter, household
+        /// What the picture's code carries: exactly what that kind's share sheet draws.
+        var text: String {
+            switch self {
+            case .routine: SnappetWebLink.webForm(StudioDevicePhotosSeed.codePhotoRoutine.encoded)
+            case .kilter: SnappetWebLink.webForm(StudioDevicePhotosSeed.codePhotoClimb.encoded)
+            case .household: StudioDevicePhotosSeed.codePhotoInvite.url.absoluteString
+            }
+        }
+        /// Written above the code, so the two pictures of prompt 341 can be told apart.
+        var caption: String? {
+            switch self {
+            case .routine: nil
+            case .kilter: "KILTER test code"
+            case .household: "HOUSEHOLD test code"
+            }
+        }
+    }
+
     /// Every date the seed gives an asset is inside this window (the fallback clean-up's guard).
     static let seedWindow = DateInterval(start: sessionStart, duration: 3 * 86_400)
 
@@ -189,6 +223,13 @@ enum StudioDevicePhotosSeed {
                     return
                 }
                 status.word = "writing"
+                if isCodes {
+                    let kilter = try await createCodePhoto(.kilter)
+                    let household = try await createCodePhoto(.household)
+                    status.assets = "kilter=\(kilter);household=\(household)"
+                    status.word = "ready"
+                    return
+                }
                 if isReels {
                     let ids = try await createReelAssets()
                     status.assets = ids.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ";")
@@ -311,23 +352,33 @@ enum StudioDevicePhotosSeed {
 
     /// The code photo's bytes (prompt 336): the app's own QR picture of `codePhotoRoutine` in its https
     /// form (what a share sheet shows), on a white margin, as a PNG.
-    static func codePhotoPNG() -> Data? {
-        guard let qr = QRCodeImage.make(for: SnappetWebLink.webForm(codePhotoRoutine.encoded)) else { return nil }
+    /// Prompt 341: the other kinds carry a caption in a taller top margin (the code keeps its 96 px of white).
+    static func codePhotoPNG(_ kind: CodeKind = .routine) -> Data? {
+        guard let qr = QRCodeImage.make(for: kind.text) else { return nil }
         let margin: CGFloat = 96
-        let size = CGSize(width: qr.size.width + 2 * margin, height: qr.size.height + 2 * margin)
+        let top: CGFloat = kind.caption == nil ? margin : margin + 120
+        let size = CGSize(width: qr.size.width + 2 * margin, height: qr.size.height + top + margin)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
             UIColor.white.setFill()
             context.fill(CGRect(origin: .zero, size: size))
-            qr.draw(at: CGPoint(x: margin, y: margin))
+            if let caption = kind.caption {
+                let style = NSMutableParagraphStyle()
+                style.alignment = .center
+                (caption as NSString).draw(
+                    in: CGRect(x: 0, y: 36, width: size.width, height: 70),
+                    withAttributes: [.font: UIFont.boldSystemFont(ofSize: 52), .foregroundColor: UIColor.black,
+                                     .paragraphStyle: style])
+            }
+            qr.draw(at: CGPoint(x: margin, y: top))
         }
     }
 
-    private static func createCodePhoto() async throws -> String {
+    private static func createCodePhoto(_ kind: CodeKind = .routine) async throws -> String {
         try requireAccess()
-        guard let data = codePhotoPNG() else { throw SeedError.video("no code picture") }
+        guard let data = codePhotoPNG(kind) else { throw SeedError.video("no code picture") }
         let box = IDBox()
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
@@ -462,10 +513,14 @@ enum StudioDevicePhotosSeed {
         return readsAsTheSeedsCode
     }
 
-    /// True when these picture bytes hold exactly one code and it is `codePhotoRoutine`'s.
+    /// True when these picture bytes hold exactly one code and it is one of the seed's own: `codePhotoRoutine`'s,
+    /// or (prompt 341) `codePhotoClimb`'s or `codePhotoInvite`'s.
     static func isTheSeedsCode(_ data: Data) async -> Bool {
         let read = await QRImageDecoder.payloads(in: data)
-        return read.count == 1 && read.first.flatMap { SharedRoutine(decoding: $0) } == codePhotoRoutine
+        guard read.count == 1, let text = read.first else { return false }
+        return SharedRoutine(decoding: text) == codePhotoRoutine
+            || KilterClimbLink(decoding: text) == codePhotoClimb
+            || HouseholdInvite(string: text) == codePhotoInvite
     }
 
     /// The end of a test, in the SAME launch that made the assets: deletes every recorded asset this

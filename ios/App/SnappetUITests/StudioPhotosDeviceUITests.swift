@@ -564,17 +564,20 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
 
     private var isFollowUpsStudioTour: Bool { name.contains("testGuidedFollowUpsTour1Studio") }
     private var isFollowUpsScansTour: Bool { name.contains("testGuidedFollowUpsTour2Scans") }
+    /// Prompt 341: the two code pictures only (no test videos), picked in the photo picker by the person.
+    private var isCodesFromPhotosTour: Bool { name.contains("testGuidedCodesFromPhotosTour") }
     /// Stop 4 opens the system photo picker, which shows the person's library on the phone's screen
     /// (the test takes no picture of it and picks nothing): only when asked for.
     private var wantsPhotoPick: Bool { ProcessInfo.processInfo.environment["SNAPPET_EYE_TOUR_PHOTO_PICK"] == "1" }
 
     override var extraArguments: [String] {
+        if isCodesFromPhotosTour { return ["-uiTestStudioDeviceCodes"] }
         guard isFollowUpsStudioTour else { return [] }
         // The landscape clip, the in-app preview of a shared video, and (asked for) the code photo.
         return ["-uiTestStudioDeviceTour", "-uiTestClipSharePreview"]
             + (wantsPhotoPick ? ["-uiTestStudioDeviceCodePhoto"] : [])
     }
-    override var expectedAssetCount: Int { isFollowUpsStudioTour ? 4 : 3 }
+    override var expectedAssetCount: Int { isCodesFromPhotosTour ? 2 : isFollowUpsStudioTour ? 4 : 3 }
     override var optionalAssetCount: Int { isFollowUpsStudioTour && wantsPhotoPick ? 1 : 0 }
     /// The camera stops need no test videos: the plain test store, with Festival's seeded lineup.
     override var argumentsWithoutThePhotosSeed: [String]? {
@@ -585,6 +588,8 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
     override var simulatorDryRunArguments: [String]? {
         if isFollowUpsStudioTour { return ["-uiTestSeedStudioHRTiming", "-uiTestClipSharePreview"] }
         if isFollowUpsScansTour { return ["-uiTestFreshStore", "-uiTestSeedFestivalPlan", "-uiTestRoutineScanSample"] }
+        // The two canned scans stand in for the photo picker.
+        if isCodesFromPhotosTour { return ["-uiTestFreshStore", "-uiTestKilterScanSample", "-uiTestHouseholdScanSample"] }
         return nil
     }
 
@@ -912,6 +917,114 @@ final class StudioPhotosDeviceUITests: StudioDeviceSeedTestCase {
             }
         }
         finishTour()
+    }
+
+    /// The fourth tour (prompt 341), two stops: a Kilter climb's code and a Household invite's code, each read
+    /// from a picture in Photos through that scanner's "Choose from Photos". The seed adds the two pictures
+    /// (captioned KILTER / HOUSEHOLD, the newest in the library) and nothing else; they are deleted at the end.
+    /// The test opens the picker and holds; the person taps the captioned picture and answers. The test takes
+    /// no picture of the picker and taps nothing in it.
+    ///
+    /// 1. Kilter → More → Scan QR code → Choose from Photos, the KILTER picture → "Climb not in your catalog"
+    ///    naming the climb (a test launch has no catalog).
+    /// 2. Household → Household → Join a household → Scan an invite code → Choose from Photos, the HOUSEHOLD
+    ///    picture → "Join Tour House?". The test then closes the join sheet; nothing is joined.
+    func testGuidedCodesFromPhotosTour() throws {
+        startTour()
+
+        // 1. A climb's code, in Kilter's scanner.
+        if runs(1) {
+            openModule("kilter", title: "Kilter Board")
+            let more = app.buttons["kilter.more"]
+            let scan = app.buttons["kilter.scan"]
+            XCTAssertTrue(more.waitForExistence(timeout: 15), "Kilter shows its More menu")
+            step("Tap More", screen: "Kilter More menu", until: scan) { more.tap() }
+            let photos = app.buttons["kilter.scanner.photos"]
+            step("Tap \"Scan QR code\"", screen: "Scan climb", until: photos, timeout: 10) {
+                usleep(500_000)   // the menu is still opening
+                scan.tap()
+            }
+            XCTAssertTrue(photos.exists, "Kilter's scanner offers Choose from Photos")
+            let alert = app.alerts["Climb not in your catalog"]
+            if isDryRun {
+                let sample = app.buttons["kilter.scan.sample"]
+                step("Tap Sample (a dry run's stand-in for the photo picker)", screen: "Kilter") { sample.tap(); usleep(800_000) }
+            } else {
+                // From here the person's library may be on screen: no screenshot until the picker is known to be gone.
+                noScreenshotsWhile = "the photo picker (the person's library)"
+                guard guardFront(before: "tap Choose from Photos") else { return }
+                photos.tap()
+            }
+            hold(1, "the system photo picker, opened from Kilter's \"Scan climb\" sheet. On the phone: tap the picture "
+                 + "captioned \"KILTER test code\" (one of the two newest; the test added it and deletes it at the end). "
+                 + "— Is the alert \"Climb not in your catalog\" showing?")
+            if alert.waitForExistence(timeout: 10) {
+                noScreenshotsWhile = nil
+                let said = alert.staticTexts.allElementsBoundByIndex.map { $0.label }.joined(separator: " | ")
+                print("EYETOUR kilter alert: \(said)")
+                if !isDryRun {
+                    check(said.contains(StudioDevicePhotosSeedCodes.climbID), "stop 1: the alert names the picture's climb")
+                }
+                step("Tap OK", screen: "Kilter") { alert.buttons["OK"].tap(); usleep(600_000) }
+                check(!photos.exists, "stop 1: the scanner sheet is gone")
+            } else {
+                check(false, "stop 1: the \"Climb not in your catalog\" alert was not showing after the go "
+                      + "(fine only if it was closed on the phone before answering)")
+                if !photos.exists, more.exists { noScreenshotsWhile = nil }
+                closeAScannerSheet("Cancel")
+            }
+        }
+
+        // 2. An invite's code, in Household's join scanner.
+        if runs(2) {
+            openModule("household", title: "Household")
+            let section = app.segmentedControls["household.section"].buttons["Household"]
+            let join = app.buttons["household.members.join"]
+            XCTAssertTrue(section.waitForExistence(timeout: 15), "Household shows its sections")
+            step("Tap the Household section", screen: "Household — Household", until: join) { section.tap() }
+            let scan = app.buttons["household.join.scan"]
+            step("Tap \"Join a household\"", screen: "Join a household", until: scan) { join.tap() }
+            let photos = app.buttons["household.join.scanner.photos"]
+            step("Tap \"Scan an invite code\"", screen: "Scan invite", until: photos, timeout: 10) { scan.tap() }
+            XCTAssertTrue(photos.exists, "the join scanner offers Choose from Photos")
+            let house = isDryRun ? "Sample House" : StudioDevicePhotosSeedCodes.householdName
+            if isDryRun {
+                let sample = app.buttons["household.join.scan.sample"]
+                step("Tap Sample (a dry run's stand-in for the photo picker)", screen: "Join a household") {
+                    sample.tap(); usleep(800_000)
+                }
+            } else {
+                noScreenshotsWhile = "the photo picker (the person's library)"
+                guard guardFront(before: "tap Choose from Photos") else { return }
+                photos.tap()
+            }
+            hold(2, "the system photo picker, opened from Household's \"Scan invite\" sheet. On the phone: tap the "
+                 + "picture captioned \"HOUSEHOLD test code\". — Is the question \"Join \(house)?\" showing, with a "
+                 + "field for your name? (Do not tap Join.)")
+            let question = app.staticTexts["Join \(house)?"]
+            let close = app.buttons["household.join.close"]
+            if question.waitForExistence(timeout: 10) {
+                noScreenshotsWhile = nil
+                check(app.buttons["household.join.confirm"].exists, "stop 2: the question has its Join button")
+                check(!photos.exists, "stop 2: the scanner sheet is gone")
+            } else {
+                check(false, "stop 2: \"Join \(house)?\" was not showing after the go")
+                if !photos.exists, close.exists { noScreenshotsWhile = nil }
+                closeAScannerSheet("Cancel")
+            }
+            if close.waitForExistence(timeout: 5) {
+                step("Tap Cancel (nothing is joined)", screen: "Household — Household") { close.tap(); usleep(800_000) }
+            }
+            check(join.waitForExistence(timeout: 8), "stop 2: back on Household with nothing joined")
+        }
+        finishTour()
+    }
+
+    /// What prompt 341's two pictures carry (`StudioDevicePhotosSeed.codePhotoClimb` / `codePhotoInvite`; the app's
+    /// types are not in the UI-test target).
+    private enum StudioDevicePhotosSeedCodes {
+        static let climbID = "0341C0DE0341C0DE0341C0DE0341C0DE"
+        static let householdName = "Tour House"
     }
 
     // MARK: The follow-ups tour's steps
