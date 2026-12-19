@@ -1,0 +1,39 @@
+A rebuilt Studio video editor, backups to iCloud and Google Drive, racket sports with video, and codes that scan everywhere.
+
+STUDIO (VIDEO EDITOR)
+• One renderer now draws the preview and the saved video, so filters, transitions, picture-in-picture, text, stickers, climb tags and the heart-rate tile come out the way the editor shows them.
+• "Save to original" and "Replace original" no longer crash.
+• Text, stickers and climb tags resize from their corners. One-tap Fade in / Fade out for overlays.
+• The heart-rate tile starts the way the Clips feed draws it, and "Share with heart rate" uses the same renderer.
+• Exports show progress and can be cancelled. Deleted clips stay deleted. One undo step per slider drag.
+• Missing clips are shown as missing, and a failed save is reported.
+• Highlight reels appear in seconds, and the heart-rate number changes at each cut.
+
+BACKUP AND CLOUD
+• Optional encrypted backup of your records to iCloud, or to Google Drive after signing in with Google.
+• Clip copies in Google Drive: free up space on the phone, play from Drive, pick from Google Photos.
+• Clips survive when Photos changes their identifier, and you can find missing clips by hand.
+• "Wi-Fi only" means Wi-Fi. Copies and backups wait in Low Data Mode and while a session is running.
+
+RACKET SPORTS
+• Record matches game by game or as one video, with warmup, breaks and timeouts, or score without video.
+• A camera with real lenses, zoom, focus and exposure lock, and a quality page.
+• Watch your videos in a full-screen player, tag rallies and shots by hand, split a long video without changing the original, rotate, edit and share.
+• Score from the Apple Watch. Edit a match later.
+
+CODES AND SHARING
+• Scanning a routine code from a routine's share sheet now shows its import preview.
+• Festival's "Scan a code" opens straight on Scan.
+• Household's join scanner offers "Choose from Photos".
+• Codes are drawn more simply, so they scan more reliably.
+
+WORKOUTS AND KILTER
+• A live session no longer loses work silently, and returning to a running workout is fast.
+• Tapping the Kilter session banner opens Kilter.
+• The app removes its own leftover temporary videos.
+
+WHAT WOULD HELP MOST
+• Edit a clip in the Studio with a text and the heart-rate tile, then Save to original. Does the saved video match the editor?
+• Turn on a backup in Settings and restore it on another device if you have one.
+• Record a racket match and tag a few rallies. Does anything feel slow or get the phone hot?
+• Share a routine, a Kilter climb or a Household invite as a code and scan it from another phone.

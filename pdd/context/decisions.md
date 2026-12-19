@@ -14929,3 +14929,23 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
 - **Decision 3, the clean-up knows the three codes.** `isTheSeedsCode` is true for the routine's, the climb's
   and the invite's code, each compared with the seed's own value; any other code is not the seed's.
 - **Decision 4, the tour stops at the join question.** Joining needs a second phone; the invite is made up.
+
+## 2026-12-18 — TestFlight build 26 from `studio-v2`: what the release needed
+
+- **`main` was fast-forwarded to `studio-v2` (241a3421)**, the commit the full UI suite passed on (CI run
+  50407907215, 8 legs, dispatched by hand on `studio-v2`). No merge commit: every prompt's commit is kept as is.
+- **The alpha App ID needed iCloud.** Prompt 267 added the iCloud container entitlement; only `com.snappet.app`
+  had been set up. `com.snappet.app.alpha` now has the iCloud capability (enabled through the App Store Connect
+  API) and the container `iCloud.com.snappet.app` assigned (developer portal only: the API has no call for it).
+  Until both were done the archive failed with "doesn't include the iCloud capability".
+  - **Rejected:** stripping the entitlement for the TestFlight build (testers would have no iCloud backup).
+- **The onnxruntime package repository is gone from GitHub**, so the release cannot resolve packages afresh.
+  The archive used the checkout already on the Mac:
+  `GYM_CLONED_SOURCE_PACKAGES_PATH=build/DerivedData/SourcePackages GYM_SKIP_PACKAGE_DEPENDENCIES_RESOLUTION=true
+  GYM_DISABLE_PACKAGE_AUTOMATIC_UPDATES=true make ios-release-alpha BUILD=26`. Open: move to a source that still
+  exists before that folder is lost (CI depends on its package cache in the same way).
+- **fastlane reported an upload failure that was not one.** altool printed "UPLOAD SUCCEEDED" and also an error
+  about a missing resume file; fastlane took the error line as failure. The build registered and went VALID.
+  Check App Store Connect before uploading again: a second upload of the same number is refused.
+- **Not done:** the alpha bundle has no Google OAuth client of its own, so Google sign-in in the TestFlight
+  build is untested. Public Beta was not submitted.
