@@ -47,9 +47,7 @@ final class SpeechDictation {
         guard mine == take, state == .starting else { return }
         let pipeline = DictationPipeline()
         do {
-            try pipeline.start { [weak self] event in
-                Task { @MainActor [weak self] in self?.handle(event, take: mine) }
-            }
+            try pipeline.start(onEvent: Self.relay(to: self, take: mine))
             self.pipeline = pipeline
             state = .listening
         } catch let error as DictationPipeline.Failure {
@@ -67,6 +65,15 @@ final class SpeechDictation {
         pipeline?.stop()
         pipeline = nil
         if isListening { state = .idle }
+    }
+
+    /// The pipeline's callback. Made here, outside the main actor, because the recognizer calls it on its own
+    /// queue; it hops to the main actor to report.
+    nonisolated private static func relay(to owner: SpeechDictation,
+                                          take: Int) -> @Sendable (DictationPipeline.Event) -> Void {
+        { [weak owner] event in
+            Task { @MainActor [weak owner] in owner?.handle(event, take: take) }
+        }
     }
 
     private func handle(_ event: DictationPipeline.Event, take mine: Int) {
