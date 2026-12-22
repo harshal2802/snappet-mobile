@@ -335,7 +335,7 @@ final class RacketProCameraRecordingUITests: XCTestCase {
         let status = any("racket.rec.status")
         XCTAssertTrue(status.waitForExistence(timeout: 8))
         XCTAssertTrue(status.label.hasPrefix("Recording"), status.label)
-        XCTAssertEqual(any("racket.camera.recTitle").label, "Match · saves every 10 min", "the fake never saves a part")
+        XCTAssertEqual(any("racket.camera.recTitle").label, "Match · saves when you stop", "the fake never saves a part")
         XCTAssertEqual(app.buttons["racket.rec.newGame"].label, "New game starts")
         XCTAssertTrue(app.buttons["racket.rec.tagLast"].exists)
         XCTAssertTrue(app.buttons["racket.rec.mark"].exists)

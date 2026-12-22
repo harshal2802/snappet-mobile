@@ -55,8 +55,12 @@ final class MediaLibraryService: Sendable {
     /// declines, or `SaveError.failed` if the change-block fails. Returns the created asset's `localIdentifier`
     /// (from its in-block placeholder, which matches the committed asset) so a caller can tag the new clip to a
     /// session; existing callers ignore it (`@discardableResult`). On-device only.
+    ///
+    /// `moveFile` (prompt 350): Photos takes the file itself instead of copying it, so `url` no longer exists after
+    /// a successful save. For a long camera recording this avoids writing its gigabytes a second time while the
+    /// camera is still running, and needing twice its size free. A failed save leaves the file where it was.
     @discardableResult
-    func saveVideoToPhotos(_ url: URL, accessLevel: PHAccessLevel = .addOnly) async throws -> String? {
+    func saveVideoToPhotos(_ url: URL, accessLevel: PHAccessLevel = .addOnly, moveFile: Bool = false) async throws -> String? {
         let status = await PHPhotoLibrary.requestAuthorization(for: accessLevel)
         guard status == .authorized || status == .limited else { throw SaveError.denied }
 
@@ -64,7 +68,13 @@ final class MediaLibraryService: Sendable {
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .video, fileURL: url, options: nil)
+                var options: PHAssetResourceCreationOptions?
+                if moveFile {
+                    let move = PHAssetResourceCreationOptions()
+                    move.shouldMoveFile = true
+                    options = move
+                }
+                request.addResource(with: .video, fileURL: url, options: options)
                 idBox.value = request.placeholderForCreatedAsset?.localIdentifier
             }
         } catch {
@@ -89,18 +99,26 @@ final class MediaLibraryService: Sendable {
     /// tapped record. Since the recording has just finished, its true start ≈ `now − duration`, which is a more
     /// faithful session offset — floored at `openedAt` (a recording can't have begun before the recorder opened).
     /// On-device only.
-    func saveRecording(at url: URL, capturedAt openedAt: Date) async throws -> RecordedClip {
+    ///
+    /// `moveFile`: see `saveVideoToPhotos` (the racket camera's long recordings, prompt 350).
+    func saveRecording(at url: URL, capturedAt openedAt: Date, moveFile: Bool = false) async throws -> RecordedClip {
         let cmDuration = try? await AVURLAsset(url: url).load(.duration)
         let durationSec = cmDuration
             .map(CMTimeGetSeconds)
             .flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        guard let id = try await saveVideoToPhotos(url, accessLevel: .readWrite) else {
+        #if DEBUG
+        // What the camera actually recorded (prompt 190) — readable on a device with `devicectl … --console`.
+        // Read before the save: a moved file is no longer at `url` afterwards.
+        var recordedSize: CGSize?
+        if let track = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video).first {
+            recordedSize = try? await track.load(.naturalSize)
+        }
+        #endif
+        guard let id = try await saveVideoToPhotos(url, accessLevel: .readWrite, moveFile: moveFile) else {
             throw SaveError.failed("no asset id")
         }
         #if DEBUG
-        // What the camera actually recorded (prompt 190) — readable on a device with `devicectl … --console`.
-        if let track = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
-           let size = try? await track.load(.naturalSize) {
+        if let size = recordedSize {
             print("[Camera] saved \(Int(abs(size.width)))x\(Int(abs(size.height))) " +
                   "\(String(format: "%.1f", durationSec ?? 0))s")
         }

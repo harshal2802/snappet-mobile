@@ -29,10 +29,11 @@ enum RacketCameraRecordingCopy {
         return "\(unitTitle) · \(score)"
     }
 
-    /// Record everything's top line: "Match · saved just now" from the real save state.
+    /// Record everything's top line, from the real save state. Nothing is saved until the recording stops or is
+    /// interrupted (prompt 350: one video, no 10-minute parts), so before the first save it says when that is.
     static func everythingStatus(savingParts: Int, lastSavedAt: Date?, now: Date) -> String {
-        if savingParts > 0 { return "Match · saving a part" }
-        guard let at = lastSavedAt else { return "Match · saves every 10 min" }
+        if savingParts > 0 { return "Match · saving the video" }
+        guard let at = lastSavedAt else { return "Match · saves when you stop" }
         let min = Int(now.timeIntervalSince(at) / 60)
         return min < 1 ? "Match · saved just now" : "Match · saved \(min) min ago"
     }

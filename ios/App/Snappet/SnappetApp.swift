@@ -23,8 +23,6 @@ struct SnappetApp: App {
         // real settings, and the end-of-run launch (or, only when safe, the next normal one) puts them back.
         // Off on the simulator.
         TestLaunchPrefs.atLaunch(arguments: args)
-        // The app's own old leftover videos in tmp/ go, off the main thread (prompt 332). Never on a test launch.
-        TempFileSweeper.startAtLaunch(arguments: args)
         restoreOnly = TestLaunchPrefs.isRestoreOnly(args)
         if restoreOnly {
             // No store, no shell: the helper reads the outcome and terminates the app. AppModel is the test
@@ -241,6 +239,11 @@ struct SnappetApp: App {
         if seedRacketVideos {
             RacketVideoSeed.seedIfRequested(into: container.mainContext)
         }
+        // A racket recording the app never closed (it was killed, the battery died) is saved into Photos and put
+        // back on its match (prompt 350). THEN the app's own old leftover videos in tmp/ go, off the main thread
+        // (prompt 332): the sweep runs after the rescue, so it can't delete a recording that is about to be saved.
+        // Neither runs on a test launch.
+        RacketRecordingRescuer.startAtLaunch(container: container, arguments: args)
     }
 
     var body: some Scene {

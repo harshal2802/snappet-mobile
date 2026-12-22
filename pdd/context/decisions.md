@@ -14949,3 +14949,38 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   Check App Store Connect before uploading again: a second upload of the same number is refused.
 - **Not done:** the alpha bundle has no Google OAuth client of its own, so Google sign-in in the TestFlight
   build is untested. Public Beta was not submitted.
+
+## 2026-12-21 — Racket camera: recording lag, and one video per recording (prompt 350)
+
+- **Why:** the owner reported the racket and drill camera as laggy (2026-12-02), and that "record everything"
+  gave several videos during a game (2026-12-21).
+- **Decision 1, free space is never asked on the main thread while a camera is open.**
+  `volumeAvailableCapacityForImportantUsage` can take a noticeable time (the system adds up what it could
+  purge). The four racket camera screens asked it on the main actor every 5 to 15 seconds. They now read
+  `RacketRecorder.storageInBackground()`. Found by reading; the delay was not measured on a phone.
+- **Decision 2, a recording is moved into Photos, not copied** (`shouldMoveFile`). A long part was being
+  written a second time while the camera recorded the next one, and needed twice its size free.
+  - Only the racket recorder and the rescue pass `moveFile`; every other save still copies.
+- **Decision 3, one file per run; the 10-minute parts are gone** (this replaces "Photos parts are cut every
+  10 minutes" in the 2026-11-06 entry). The parts existed so a crash lost minutes, not the recording. The
+  movie output already writes a fragment every 10 seconds, so a file that is never closed plays up to its
+  last fragment; what was missing was anything that picked such a file up. Interruptions and pauses still
+  end a file; a resume starts another. Debug builds keep `-racketPartSeconds N`.
+  - **Rejected:** longer parts (still split), and joining the parts into one video at the end (needs
+    twice the space, a system "delete N videos?" prompt for the parts, and the gaps between parts stay).
+- **Decision 4, a launch rescue** (`RacketRecordingRescuePlanner`, `RacketRecordingRescuer`). A
+  `snappet-racket-<UUID>.mov` still in `tmp/` at launch is moved into Photos and attached to the recording
+  whose run starts closest to the file's creation (15 s tolerance): the video joins the log, the run ends
+  where the video ends as "Snappet left the screen", and a clip row is added. It also catches a part whose
+  save failed, which before waited 24 hours and was then deleted.
+  - **It gives the same log whether it runs before or after `RacketRecordingRecovery`** (prompt 263), which
+    closes an open run where its last saved video ends, so with none saved, where it began. Attaching
+    extends such a run, its cut-off block / rest / game range and `endedAt`. Unit-tested both ways.
+  - **The launch sweep (prompt 332) now starts after the rescue**, or it could delete a recording older than
+    its 24 hours before the rescue saved it.
+  - **It never asks for Photos access at launch.** Without access the file waits; the sweep's 24 hours apply.
+  - **Known limit, accepted:** no notice in the app that a video was recovered; a file Photos refuses and
+    the passthrough rewrite can't fix stays 24 hours and is then deleted, as an unsaved part was before.
+- **Not verified:** written on a Linux machine: no compile, no simulator, no phone. Owed on a phone: the
+  hitch before / after, one video past 10 minutes, the save at 4K, the force-quit rescue (and whether
+  Photos takes an unclosed file directly or needs the rewrite).

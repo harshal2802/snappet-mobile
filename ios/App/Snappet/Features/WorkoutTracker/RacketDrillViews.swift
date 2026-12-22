@@ -102,13 +102,23 @@ struct RacketDrillCover: View {
                 if let m = machine, m.interruption == nil, !m.isEnded { recorder.ensureCapturing(m.capturing) }
                 ticks += 1
                 if ticks % 20 == 1 {
-                    storageFree = RacketRecorder.storage()?.free ?? storageFree
                     battery = RacketRecorder.batteryPercent()
                     charging = RacketRecorder.isCharging()
                 }
                 if let m = machine, m.capturing, m.interruption == nil, RacketSpaceGuard.mustStop(roomSec: roomSec) {
                     act { $0.interrupt(.storageFull, now: Date()); return [.stopCapture] }
                 }
+            }
+        }
+        .task {
+            // Free space every 10 s, read off the main thread (prompt 350: asked on it, the read froze the timer and
+            // the buttons for a moment each time).
+            guard !reviewOnly else { return }
+            if let test = RacketRecorder.testStorage { storageFree = test.free }
+            while !Task.isCancelled {
+                let space = await RacketRecorder.storageInBackground()
+                storageFree = space?.free ?? storageFree
+                try? await Task.sleep(for: .seconds(10))
             }
         }
         .confirmationDialog("Finish the drill?", isPresented: $confirmFinish, titleVisibility: .visible) {

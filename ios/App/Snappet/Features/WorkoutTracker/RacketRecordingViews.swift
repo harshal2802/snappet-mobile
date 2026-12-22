@@ -203,7 +203,7 @@ struct RacketStorageSheet: View {
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .pagerGlass(cornerRadius: 18)
-                    Text("Saved in 10-minute parts as it records, so a crash or full storage loses minutes, not the whole recording.")
+                    Text("Saved to Photos as one video when you stop. If Snappet closes while recording, the video is recovered the next time you open it.")
                         .font(SnappetType.detail).foregroundStyle(SnappetColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if denied {
@@ -246,8 +246,10 @@ struct RacketStorageSheet: View {
             guard !configured else { return }
             configured = true
             quality = defaultQuality
-            storage = RacketRecorder.storage()
+            storage = RacketRecorder.testStorage
         }
+        // Off the main thread (prompt 350): this sheet also opens over a running recording ("Free space").
+        .task { storage = await RacketRecorder.storageInBackground() ?? storage }
     }
 
     /// "About 1 h 50 min", "About 5 h · tracking still works" (TtStorage).
@@ -363,7 +365,6 @@ struct RacketRecordingCover: View {
     /// Measured write rate + live free space (sampled every 5 s) for "space left".
     @State private var meter = RacketWriteRateMeter()
     @State private var spaceLeft = RacketSpaceLeft()
-    @State private var ticks = 0
     /// Games already logged when the recording began; the split reads the recording's own games from here.
     @State private var baseSets = 0
     /// The Watch's point tally for the game being played (a match recording everything, prompt 245).
@@ -456,12 +457,19 @@ struct RacketRecordingCover: View {
                 now = Date()
                 act { $0.tick(now: now) }
                 if let m = machine, m.interruption == nil { recorder.ensureCapturing(m.capturing) }
-                ticks += 1
-                if ticks % 10 == 0 { sampleStorage() }
                 // Low space: stop cleanly before the disk fills (prompt 256, `RacketSpaceGuard`).
                 if let m = machine, m.capturing, m.interruption == nil, RacketSpaceGuard.mustStop(roomSec: spaceLeftSec) {
                     act { $0.interrupt(.storageFull, now: Date()); return [.stopCapture] }
                 }
+            }
+        }
+        .task {
+            // Free space, battery and the write rate, every 5 s. Free space is read off the main thread (prompt 350:
+            // asked on it, the read froze the timer and the buttons for a moment each time).
+            while !Task.isCancelled {
+                let space = await RacketRecorder.storageInBackground()
+                sampleStorage(free: space?.free)
+                try? await Task.sleep(for: .seconds(5))
             }
         }
     }
@@ -555,7 +563,7 @@ struct RacketRecordingCover: View {
         return live
     }
 
-    private func sampleStorage() {
+    private func sampleStorage(free: Int64?) {
         battery = RacketRecorder.batteryPercent()
         charging = RacketRecorder.isCharging()
         if recorder.isCapturing, let bytes = recorder.bytesWritten {
@@ -563,7 +571,7 @@ struct RacketRecordingCover: View {
         } else {
             meter.pause()
         }
-        storageFree = RacketRecorder.storage()?.free ?? storageFree
+        storageFree = free ?? storageFree
         if let free = storageFree {
             spaceLeft.update(freeBytes: free, bytesPerSec: meter.effectiveRate(estimate: RacketBitrate.bytesPerSecond(captureConfig)))
         }
@@ -575,7 +583,8 @@ struct RacketRecordingCover: View {
         guard machine == nil else { return }
         idleTimerWas = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true   // a propped phone must not lock mid-match
-        storageFree = RacketRecorder.storage()?.free
+        // The real free space arrives from the sampling task; a UI test's fixed value is there at once.
+        storageFree = RacketRecorder.testStorage?.free
         baseSets = ex.sets.count
         let kind: RacketRecordingMachine.Kind = .match
         var m = RacketRecordingMachine(kind: kind, recording: .everything,
@@ -945,8 +954,8 @@ struct RacketRecordingCover: View {
     }
 
     private var savedLine: String {
-        if recorder.savingParts > 0 { return "Saving a part…" }
-        guard let at = recorder.lastSavedAt else { return "Saves every 10 min" }
+        if recorder.savingParts > 0 { return "Saving the video…" }
+        guard let at = recorder.lastSavedAt else { return "Saves when you stop" }
         let min = Int(now.timeIntervalSince(at) / 60)
         return min < 1 ? "Saved just now" : "Saved \(min) min ago"
     }
