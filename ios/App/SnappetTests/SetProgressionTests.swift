@@ -262,4 +262,10 @@ final class SetProgressionTests: XCTestCase {
         XCTAssertEqual(SetProgression.bestWeight(exerciseId: "bench", unit: .lb, sessions: sessions), 45)
         XCTAssertNil(SetProgression.bestWeight(exerciseId: "squat", unit: .lb, sessions: sessions))
     }
+
+    func testStayReasonReadsNaturallyForOneSet() {
+        XCTAssertEqual(SetProgression.stayReason(ramp: false, met: 0, need: 1), "the set stopped short of it")
+        XCTAssertEqual(SetProgression.stayReason(ramp: false, met: 2, need: 3), "2 of 3 sets got there")
+        XCTAssertEqual(SetProgression.stayReason(ramp: true, met: 0, need: 1), "your top set didn't reach it")
+    }
 }

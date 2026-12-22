@@ -204,7 +204,7 @@ enum SetProgression {
                                                    next: target + inc, stretch: target + 2 * inc,
                                                    reason: reason, best: nil))
                 case .hold(let met, let need):
-                    let why = ramp ? "your top set didn't reach it" : "\(met) of \(need) sets got there"
+                    let why = stayReason(ramp: ramp, met: met, need: need)
                     out.stays.append(Stay(id: block.id, name: label, text: "Stay at \(shown): \(why)."))
                 case .notWorked:
                     break
@@ -228,7 +228,7 @@ enum SetProgression {
                                                    current: target, next: target + inc, stretch: nil,
                                                    reason: reason, best: best(block.exerciseId, unit)))
                 case .hold(let met, let need):
-                    let why = ramp ? "your top set didn't reach it" : "\(met) of \(need) sets got there"
+                    let why = stayReason(ramp: ramp, met: met, need: need)
                     out.stays.append(Stay(id: block.id, name: label, text: "Stay at \(shown): \(why)."))
                 case .notWorked:
                     break
@@ -236,6 +236,13 @@ enum SetProgression {
             }
         }
         return out
+    }
+
+    /// Why a block stays where it is: "2 of 3 sets got there", "the set stopped short of it" (one planned
+    /// set), "your top set didn't reach it" (a ramp).
+    static func stayReason(ramp: Bool, met: Int, need: Int) -> String {
+        if ramp { return "your top set didn't reach it" }
+        return need == 1 ? "the set stopped short of it" : "\(met) of \(need) sets got there"
     }
 
     /// A simple timed block's hold target: its own `targetDurationSec`, else a count-down / max-hang spec's
