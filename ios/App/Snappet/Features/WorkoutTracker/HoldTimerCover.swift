@@ -168,13 +168,19 @@ struct HoldTimerPanel: View {
         Haptics.tap()
     }
 
-    /// End the set once: stop the clock and hand the host what to log.
+    /// End the set: stop the clock and hand the host what to log (once per logged set).
     private func finish(reachedTarget: Bool) {
         guard !finished else { return }
         let elapsed = vm.stop()
-        finished = true
-        onFinish(HoldTimer.loggedSeconds(elapsed: elapsed, target: targetSec, reachedTarget: reachedTarget),
-                 reachedTarget)
+        let seconds = HoldTimer.loggedSeconds(elapsed: elapsed, target: targetSec, reachedTarget: reachedTarget)
+        if seconds == nil {
+            // Start then Stop at once: nothing to log, so the timer goes back to Start (an inline timer in
+            // focus mode stays on screen; the cover closes itself).
+            vm.reset()
+        } else {
+            finished = true
+        }
+        onFinish(seconds, reachedTarget)
     }
 }
 

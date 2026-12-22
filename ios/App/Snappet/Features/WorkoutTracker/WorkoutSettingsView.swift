@@ -18,6 +18,8 @@ struct WorkoutSettingsView: View {
     @AppStorage(ActivityIdentity.resetDaysKey) private var climbResetDays = ActivityIdentity.defaultResetDays
     /// "Time's up. Next up, …" spoken when a count-down ends (prompt 342) — read by the session player.
     @AppStorage(TimerCue.enabledKey) private var spokenTimerCues = true
+    /// A routine opens in focus mode — one drill at a time (prompt 343) — read by the session player.
+    @AppStorage(RoutineFocus.autoKey) private var routineFocusAuto = true
 
     var body: some View {
         Form {
@@ -41,6 +43,15 @@ struct WorkoutSettingsView: View {
             }
             // The controller reads the stored mode at launch; push later changes to it live.
             .onChange(of: keepAwakeRaw) { _, raw in app.screenAwake.mode = KeepScreenAwakeMode.resolve(raw) }
+
+            Section {
+                Toggle("Open routines in focus mode", isOn: $routineFocusAuto)
+                    .accessibilityIdentifier("settings.routineFocus")
+            } header: {
+                Text("Routines")
+            } footer: {
+                Text("A routine starts on one drill at a time, without the exercise tabs. “Normal view” brings them back, and the target button in the top bar returns to focus.")
+            }
 
             Section {
                 Toggle("Speak when a timer ends", isOn: $spokenTimerCues)

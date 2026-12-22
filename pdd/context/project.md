@@ -916,6 +916,14 @@ block's hold target now reaches the session. "Add set" keeps the half-height she
 `HoldTimer.swift`, `TimerCue.swift` (`HoldTimerTests`, `TimerCueTests`); `Services/SpokenCueService.swift`;
 `HoldTimerCover.swift`. **Device-pending:** the voice over real music, and the timer with the phone locked.
 
+🟡 **Routine focus mode, and Order & sets (2026-12-22, prompt 343).** A routine opens in **focus mode**: one drill
+fills the screen (its ring timer inline for a timed drill), with no rail of exercise tabs, dock, shelf or ledger;
+"Normal view" returns to the pager and the nav's focus button goes back. Focus mode runs the prescribed rests and
+moves to the next drill by itself (Workout Settings → Routines; on by default). **Order & sets** — one list with
+↑ ↓ and − / + — on a routine's detail and in a running session (which also updates the saved routine by default).
+Pure: `RoutineFocus.swift`, `RoutineQuickEdit.swift` (`RoutineFocusTests`, `RoutineQuickEditTests`); UI
+`WorkoutRoutineFocusUITests`. **Device-pending:** a whole routine played hands-off on a phone.
+
 ## License
 
 TBD.

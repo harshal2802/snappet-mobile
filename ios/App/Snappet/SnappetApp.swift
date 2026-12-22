@@ -133,6 +133,16 @@ struct SnappetApp: App {
                 defaults.set(true, forKey: "festival.tourSeen")
                 defaults.set(true, forKey: "festival.gettingStartedDismissed")
             }
+            // Routine focus mode (prompt 343) opens a routine by default. Every UI-test launch starts with it
+            // OFF, so the tests that start a routine still land on the pager; the focus tests opt IN with
+            // `-uiTestRoutineFocus` (the festival-onboarding precedent above). The spoken timer cue
+            // (prompt 342) starts from its default too.
+            if args.contains(RoutineFocus.uiTestArgument) {
+                defaults.removeObject(forKey: RoutineFocus.autoKey)
+            } else {
+                defaults.set(false, forKey: RoutineFocus.autoKey)
+            }
+            defaults.removeObject(forKey: TimerCue.enabledKey)
         }
         #if DEBUG
         // `-uiTestRequestPhotosAccess` (prompt 322 follow-up): ask for Photos access at launch, so

@@ -24,6 +24,8 @@ struct RoutineDetailView: View {
     /// on a phone (the Festival scan rule, decisions 2026-07-19).
     @State private var scannedRoutine: SharedRoutine?
     @State private var scheduling = false
+    /// The "Order & sets" quick edit (prompt 343): reorder the blocks and change their set counts in one list.
+    @State private var quickEditing = false
 
     /// The disciplines present, in canonical order — drives the "mixed rhythm" summary chips.
     private var disciplines: [WorkoutDiscipline] {
@@ -49,6 +51,15 @@ struct RoutineDetailView: View {
                 HStack(spacing: 6) {
                     Text("\(routine.exercises.count) blocks · \(routine.totalSets) sets")
                     Spacer()
+                    if routine.exercises.count > 0 {
+                        // Order & sets (prompt 343): the quick way to reorder blocks and change set counts.
+                        Button { quickEditing = true } label: {
+                            Label("Order & sets", systemImage: "arrow.up.arrow.down")
+                                .foregroundStyle(SnappetColor.brand)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("routine.quickEdit")
+                    }
                     // The discipline rhythm: one glyph per type the routine mixes (grey since prompt 222).
                     ForEach(disciplines) { d in
                         Image(systemName: d.symbol).font(.caption2)
@@ -112,6 +123,19 @@ struct RoutineDetailView: View {
         }
         .sheet(isPresented: $editing) {
             RoutineEditorView(routine: routine, resolver: resolver, defaultUnit: unit)
+        }
+        .sheet(isPresented: $quickEditing) {
+            RoutineQuickEditSheet(
+                title: "Order & sets",
+                rows: RoutineQuickEdit.rows(for: routine.exercises) {
+                    resolver.name(for: $0.exerciseId, override: $0.displayName)
+                }) { rows, _ in
+                    routine.exercises = RoutineQuickEdit.apply(rows, to: routine.exercises)
+                    routine.updatedAt = .now
+                    // Editing a starter makes it a user routine (the routine editor's rule).
+                    if routine.isStarter { routine.isStarter = false }
+                    try? context.save()
+                }
         }
         .sheet(isPresented: $scheduling) {
             RoutineScheduleEditor(routineName: routine.name, schedule: routine.schedule,

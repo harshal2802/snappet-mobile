@@ -14972,3 +14972,24 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
 - **Not verified here:** written without a Swift toolchain; see the PR for what CI built and ran. How the voice
   sounds, and ducking over real music, need a phone.
 
+## 2026-12-22 — Routine focus mode is a second shell over the one player; Order & sets edits in one list (prompt 343)
+
+- **Why:** the owner's asks: a full-screen focus mode while a routine plays that hides the tabs, with a way back
+  to the normal view; and an edit mode to change a routine's order and set counts in the original routine.
+- **Decision 1, a shell, not a player.** `FreeformPlayerView.playerShell` shows `RoutineFocusShell` or the pager
+  over the same session, the same `appendLog` and the same sheets and covers. Prompt 119 retired the separate
+  guided player because two players drifted; this does not bring one back.
+  - **Rejected:** a `fullScreenCover` over the pager (every cover the heroes open would have to be re-hosted on
+    it, and a cover presenting a cover is the dismiss-then-present race the file already works around).
+- **Decision 2, focus is the default for a routine,** not for a Quick Session (it starts empty). Workout Settings
+  → Routines turns it off. A UI-test launch starts with it off; `-uiTestRoutineFocus` opts in.
+- **Decision 3, focus mode runs the block's prescribed rest** with the dock's auto-rest switch off, never after
+  the routine's last set; a rest that runs out ends itself and focus moves on. Outside focus mode nothing changed.
+- **Decision 4, no auto-start of the next set.** Start stays a tap: a timer that starts by itself logs sets
+  nobody did. Open: offer it as a setting if the owner wants hands-free drills.
+- **Decision 5, Order & sets uses ↑ ↓ and − / + buttons,** not a forced edit mode with drag handles (a row's
+  other controls are unreliable in edit mode, and buttons are testable). From a running session the saved routine
+  takes the same edit by default, with the switch shown; blocks pair with session exercises by exercise and name,
+  in order.
+- **Not verified here:** written without a Swift toolchain; see the PR for what CI built and ran.
+
