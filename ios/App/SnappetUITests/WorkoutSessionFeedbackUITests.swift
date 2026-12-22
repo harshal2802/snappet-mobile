@@ -48,6 +48,7 @@ final class WorkoutSessionFeedbackUITests: XCTestCase {
                       "Finish should open the completion summary")
         let field = app.descendants(matching: .any).matching(identifier: "feedback.text").firstMatch
         app.scrollIntoView(field)
+        if !field.exists { print(app.debugDescription) }   // the screen as the test saw it, for the log
         XCTAssertTrue(field.exists, "the finish screen should offer a note")
         XCTAssertTrue(app.buttons["feedback.mic"].exists, "the note can be dictated")
         snap("01-note-card")

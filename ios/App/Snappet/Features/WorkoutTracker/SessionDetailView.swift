@@ -122,6 +122,7 @@ struct SessionDetailView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .snappetPanel()
+                        .accessibilityElement(children: .contain)   // keeps the children's own identifiers
                         .accessibilityIdentifier("session.feedback")
                     }
                 }
