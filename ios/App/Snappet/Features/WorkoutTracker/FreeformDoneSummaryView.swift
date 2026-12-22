@@ -22,6 +22,8 @@ struct FreeformDoneSummaryView: View {
     let milestones: [FreeformSummary.Milestone]
     /// The zone ceiling for the Effort block — the session's snapshot, else the live profile, else default.
     let maxHR: Double
+    /// Prior completed sessions — the "best so far" beside a suggested weight (prompt 344).
+    var history: [WorkoutSession] = []
 
     let onDone: () -> Void
     let onViewDetail: () -> Void
@@ -43,6 +45,9 @@ struct FreeformDoneSummaryView: View {
     /// Video clips filmed during this session — gate the "Turn N clips into a reel" CTA. Counted on
     /// appear (the recap is read-only, so a one-shot count is enough); device-only clips are 0 on the sim.
     @State private var videoClipCount = 0
+    /// "Next time" (prompt 344): which of the routine's targets were met, read once on appear. `nil` for a
+    /// Quick Session, a routine that is gone, or when no block has a target to judge.
+    @State private var nextTime: SetProgression.Review?
 
     private var stats: FreeformSummary.Stats { FreeformSummary.stats(for: session, unit: unit) }
 
@@ -63,6 +68,10 @@ struct FreeformDoneSummaryView: View {
                     SessionRecapHero(cells: SessionRecap.heroCells(stats: stats, climbStats: climbStats,
                                                                    session: session, unit: unit,
                                                                    milestones: milestones))
+                    // Suggested next steps for the routine's targets — asked, never applied (prompt 344).
+                    if let nextTime, !nextTime.isEmpty {
+                        NextTimeCard(review: nextTime) { suggestion, value in acceptNextTime(suggestion, value) }
+                    }
                     // What it earned your buddy (progression P1, prompt 148).
                     SessionXPCard(session: session)
                     // Records, firsts, streaks and counts against history (prompt 146) — same as the detail.
@@ -93,6 +102,7 @@ struct FreeformDoneSummaryView: View {
             doneBounce += 1
             if !milestones.isEmpty { celebrationTrigger += 1 }
             videoClipCount = countVideoClips()
+            if nextTime == nil { nextTime = reviewAgainstRoutine() }
         }
     }
 
@@ -196,6 +206,35 @@ struct FreeformDoneSummaryView: View {
     /// targets before the editor's Save inserts a new routine.
     private func saveAsRoutineTapped() {
         savingRoutineDraft = SessionToRoutine.draft(from: session, defaultUnit: unit)
+    }
+
+    // MARK: - Next time (prompt 344)
+
+    /// The routine this session was started from, if it still exists.
+    private func sessionRoutine() -> Routine? {
+        guard let rid = session.routineID else { return nil }
+        return try? context.fetch(FetchDescriptor<Routine>(predicate: #Predicate { $0.id == rid })).first
+    }
+
+    /// Read the session against its routine's targets (`SetProgression.review`).
+    private func reviewAgainstRoutine() -> SetProgression.Review? {
+        guard let routine = sessionRoutine() else { return nil }
+        let past = history.filter { $0.id != session.id } + [session]
+        return SetProgression.review(
+            exercises: session.exercises, blocks: routine.exercises, defaultUnit: unit,
+            step: { WeightEntry.step(stored: UserDefaults.standard.double(forKey: WeightEntry.stepKey(for: $0)), unit: $0) },
+            best: { SetProgression.bestWeight(exerciseId: $0, unit: $1, sessions: past) },
+            name: { resolver.name(for: $0.exerciseId, override: $0.displayName) })
+    }
+
+    /// "Go to …": write the chosen target into the saved routine, for next time.
+    private func acceptNextTime(_ suggestion: SetProgression.Suggestion, _ value: Double) {
+        guard let routine = sessionRoutine() else { return }
+        routine.exercises = SetProgression.applying(value, of: suggestion, to: routine.exercises)
+        routine.updatedAt = .now
+        // Editing a starter makes it a user routine (the routine editor's rule).
+        if routine.isStarter { routine.isStarter = false }
+        try? context.save()
     }
 
     // MARK: - Video clip count

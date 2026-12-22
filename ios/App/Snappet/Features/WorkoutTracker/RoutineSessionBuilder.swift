@@ -60,6 +60,10 @@ enum RoutineSessionBuilder {
             se.kindRaw = discipline.defaultSetKind.rawValue
         }
 
+        // Ramp the sets up to the target (prompt 344). `nil` stays `nil`, so a block that never turned it
+        // on yields the same bytes as before.
+        se.rampSets = re.rampSets
+
         // Carry the per-discipline prescription metadata so the live card / player can prefill + render it.
         switch discipline {
         case .climb:

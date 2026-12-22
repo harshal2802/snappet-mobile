@@ -14993,3 +14993,24 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   in order.
 - **Not verified here:** written without a Swift toolchain; see the PR for what CI built and ran.
 
+## 2026-12-22 — Progressive sets: the app suggests the next step and asks; a ramp builds sets to the target (prompt 344)
+
+- **Why:** the owner's asks: "30 s today → challenge 35–40 s next time", "for weights help plan toward the max",
+  "suggest the bump" (not automatic), "ramp the sets (warm-up first, then try to touch the max) and ask if they
+  want to go up next time". Simple start agreed in the same talk: target hit → small bump; missed → hold.
+- **Decision 1, suggest and ask on the finish screen; write the routine only on a tap.** "Go to 0:35" / "0:40" /
+  "Keep 0:30". No answer changes nothing.
+  - **Rejected:** bumping the routine by itself (the owner said not automatic); asking at the start of the next
+    session (the moment the set was just done is when the person knows whether it felt right).
+- **Decision 2, the steps.** A hold: +5 s under a minute (stretch +10), +10 s under three minutes, +15 s beyond.
+  A weight: one of the person's own ± steps.
+- **Decision 3, what "met" means.** Without a ramp, every planned set reached the target (weight at the target
+  for the block's reps when it names a number). With a ramp, the top set did.
+- **Decision 4, the ramp is a switch on the block** (`rampSets`, additive Optional on `RoutineExercise` and
+  `SessionExercise`): 2 sets 70 / 100 %, 3 sets 60 / 80 / 100, 4 sets 50 / 70 / 85 / 100, more in even steps from
+  50 %; weights on the ± step grid, holds in 5 s steps. "Plan toward the max" is this ramp plus the best ever
+  logged shown beside a suggested weight; no 1RM model.
+- **Only a simple timed block with a hold and a strength block with a weight are judged.** The ramp is not in a
+  routine's QR code.
+- **Not verified here:** written without a Swift toolchain; see the PR for what CI built and ran.
+

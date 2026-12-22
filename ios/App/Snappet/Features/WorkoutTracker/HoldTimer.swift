@@ -38,8 +38,26 @@ enum HoldTimer {
     /// The seconds a set of `ex` counts DOWN from, or `nil` for an open count-up.
     ///
     /// A routine block's own hold target (`targetDurationSec`, typed in the routine editor) wins; else a
-    /// count-down / max-hang spec's `workSec`.
-    static func targetSeconds(for ex: SessionExercise) -> TimeInterval? {
+    /// count-down / max-hang spec's `workSec`. With `rampSets` on (prompt 344) the sets before the last count
+    /// down from a share of it: `setIndex` is the 0-based set about to be timed (`nil` ⇒ the full target).
+    static func targetSeconds(for ex: SessionExercise, setIndex: Int? = nil) -> TimeInterval? {
+        guard let top = topTargetSeconds(for: ex) else { return nil }
+        guard ex.rampSets == true, let setIndex,
+              let planned = QuickSessionPager.plannedCount(for: ex), planned > 1 else { return top }
+        return SetProgression.rampedSeconds(top: top, index: setIndex, sets: planned)
+    }
+
+    /// "Warm-up · 0:15 of 0:30" for the set about to be timed on a ramped block; `nil` without a ramp.
+    static func rampHint(for ex: SessionExercise, setIndex: Int) -> String? {
+        guard ex.rampSets == true, let top = topTargetSeconds(for: ex),
+              let planned = QuickSessionPager.plannedCount(for: ex), planned > 1 else { return nil }
+        let now = SetProgression.rampedSeconds(top: top, index: setIndex, sets: planned)
+        return SetProgression.rampHint(index: setIndex, sets: planned,
+                                       value: SetMeasure.formatDuration(now), top: SetMeasure.formatDuration(top))
+    }
+
+    /// The block's full hold target, before any ramp.
+    static func topTargetSeconds(for ex: SessionExercise) -> TimeInterval? {
         if ex.timedSpec?.mode.isStructured == true { return nil }
         if let target = ex.targetDurationSec, target > 0 { return target }
         if let spec = ex.timedSpec, spec.mode == .maxHang || spec.mode == .countDown, spec.workSec > 0 {

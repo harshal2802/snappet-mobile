@@ -262,6 +262,18 @@ struct RoutineBlockEditor: View {
                     ForEach(WeightUnit.allCases) { Text($0.display).tag($0) }
                 }
             }
+            if (item.weight ?? 0) > 0, item.sets > 1 { rampSection("this weight") }
+        }
+    }
+
+    /// "Ramp up to …" (prompt 344): the sets build toward the target instead of all sitting on it.
+    private func rampSection(_ target: String) -> some View {
+        Section {
+            Toggle("Ramp up to \(target)", isOn: Binding(
+                get: { item.rampSets == true }, set: { item.rampSets = $0 ? true : nil }))
+                .accessibilityIdentifier("routineBlock.ramp")
+        } footer: {
+            Text("The first set is a warm-up and each one builds; the last set tries the full target. After the workout you're asked whether to go up next time.")
         }
     }
 
@@ -332,14 +344,17 @@ struct RoutineBlockEditor: View {
     }
 
     private var simpleTimedFields: some View {
-        Section("Timed") {
-            Stepper("Sets: \(item.sets)", value: $item.sets, in: 1...20)
-            LabeledContent("Hold (sec, optional)") {
-                TextField("—", text: $holdText)
-                    .keyboardType(.numberPad).multilineTextAlignment(.trailing).focused($keypadFocused)
-                    .accessibilityIdentifier("routineBlock.hold")
+        Group {
+            Section("Timed") {
+                Stepper("Sets: \(item.sets)", value: $item.sets, in: 1...20)
+                LabeledContent("Hold (sec, optional)") {
+                    TextField("—", text: $holdText)
+                        .keyboardType(.numberPad).multilineTextAlignment(.trailing).focused($keypadFocused)
+                        .accessibilityIdentifier("routineBlock.hold")
+                }
+                Stepper("Rest: \(restText(item.restSeconds))", value: $item.restSeconds, in: 0...600, step: 15)
             }
-            Stepper("Rest: \(restText(item.restSeconds))", value: $item.restSeconds, in: 0...600, step: 15)
+            if (item.targetDurationSec ?? 0) > 0, item.sets > 1 { rampSection("this hold") }
         }
     }
 

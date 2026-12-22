@@ -262,6 +262,7 @@ struct RoutineBlockRow: View {
             var s = "\(item.sets) × \(item.reps.isEmpty ? "—" : item.reps)"
             if let weight = item.weight {
                 s += " · \(WorkoutMath.setWeight(weight, enteredIn: item.weightUnit, unit: unit))"
+                if item.rampSets == true, weight > 0, item.sets > 1 { s += " · ramp" }
             }
             return s
         case .climb:
@@ -272,7 +273,7 @@ struct RoutineBlockRow: View {
         case .timed:
             if let spec = item.timedSpec, spec.mode.isStructured { return spec.sentence }
             if let hold = item.targetDurationSec, hold > 0 {
-                return "\(item.sets) × \(Int(hold))s"
+                return "\(item.sets) × \(Int(hold))s" + (item.rampSets == true && item.sets > 1 ? " · ramp" : "")
             }
             return "\(item.sets) × time"
         case .run:

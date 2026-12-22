@@ -924,6 +924,12 @@ moves to the next drill by itself (Workout Settings → Routines; on by default)
 Pure: `RoutineFocus.swift`, `RoutineQuickEdit.swift` (`RoutineFocusTests`, `RoutineQuickEditTests`); UI
 `WorkoutRoutineFocusUITests`. **Device-pending:** a whole routine played hands-off on a phone.
 
+🟡 **Progressive sets (2026-12-22, prompt 344).** A routine block can **ramp** its sets to the target (warm-up →
+build → top set: 4 sets to 40 lb seed 20 / 30 / 35 / 40; a ramped hold counts down from its share). After a routine
+session the finish screen's **Next time** card suggests the next step for each target that was met ("Go to 0:35" /
+"0:40" / "Keep 0:30"; a weight goes up one ± step) and lists the ones that stay; only a tap changes the routine.
+Pure: `SetProgression.swift` (`SetProgressionTests`); `NextTimeCard.swift`. **Device-pending:** a real session.
+
 ## License
 
 TBD.

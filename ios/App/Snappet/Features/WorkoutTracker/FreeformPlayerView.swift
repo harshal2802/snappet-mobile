@@ -1666,6 +1666,21 @@ struct FreeformPlayerView: View {
     private func quickAddSeed(for ex: SessionExercise) -> (reps: Int, weight: Double, unit: WeightUnit, hint: String?) {
         let last = ex.sets.last
         let pf = prefills[ex.exerciseId]
+        // A ramped block (prompt 344): each set is seeded with its share of the target weight — warm-up
+        // first, the target on the last — instead of repeating the previous set.
+        if ex.rampSets == true, let top = ex.targetWeight, top > 0,
+           let planned = QuickSessionPager.plannedCount(for: ex), planned > 1 {
+            let rampUnit = ex.targetWeightUnit ?? unit
+            let step = WeightEntry.step(stored: UserDefaults.standard.double(forKey: WeightEntry.stepKey(for: rampUnit)),
+                                        unit: rampUnit)
+            let index = ex.completedSetCount
+            let weight = SetProgression.rampedWeight(top: top, index: index, sets: planned, step: step)
+            let hint = SetProgression.rampHint(
+                index: index, sets: planned,
+                value: "\(SetMeasure.formatWeight(weight)) \(rampUnit.display)",
+                top: "\(SetMeasure.formatWeight(top)) \(rampUnit.display)")
+            return (Int(ex.targetReps) ?? last?.actualReps ?? pf?.reps ?? 8, weight, rampUnit, hint)
+        }
         // Fall back to the exercise's default prescription (target*, set via "Edit details") before the
         // hardcoded default — so the hybrid-add default seeds the first set (Workout-Type Parity polish).
         let targetReps = Int(ex.targetReps)
@@ -2298,7 +2313,7 @@ struct FreeformPlayerView: View {
     private var doneScreen: some View {
         FreeformDoneSummaryView(
             session: session, resolver: resolver, unit: unit,
-            milestones: doneMilestones, maxHR: zoneMaxHR,
+            milestones: doneMilestones, maxHR: zoneMaxHR, history: history,
             onDone: { finish(saved: true) },
             onViewDetail: { onViewDetail(session) },
             onKeepGoing: { showingSummary = false },
@@ -2707,12 +2722,11 @@ struct FreeformPlayerView: View {
         if HoldTimer.usesHoldTimer(ex), !(restRunning && restExerciseID == ex.id),
            QuickSessionPager.planState(for: ex)?.isComplete != true {
             VStack(spacing: 16) {
-                Text(heroSetLabel(done: ex.completedSetCount,
-                                  planned: QuickSessionPager.planState(for: ex)?.planned,
-                                  noun: QuickSessionPager.effortNoun(for: ex)))
+                Text(holdSetLabel(ex))
                     .snappetLabel()
                     .accessibilityIdentifier("focus.setLabel")
-                HoldTimerPanel(targetSec: HoldTimer.targetSeconds(for: ex), ringSize: 260) { seconds, reachedTarget in
+                HoldTimerPanel(targetSec: HoldTimer.targetSeconds(for: ex, setIndex: ex.completedSetCount),
+                               ringSize: 260) { seconds, reachedTarget in
                     if let seconds { logHold(seconds, reachedTarget: reachedTarget, exerciseID: ex.id) }
                 }
                 // A fresh timer for each set of each drill.
@@ -2789,15 +2803,22 @@ struct FreeformPlayerView: View {
         if let ex = session.exercises.first(where: { $0.id == target.exerciseID }) {
             HoldTimerCover(
                 exerciseName: resolver.name(for: ex.exerciseId, override: ex.displayName),
-                setLabel: heroSetLabel(done: ex.completedSetCount,
-                                       planned: QuickSessionPager.planState(for: ex)?.planned,
-                                       noun: QuickSessionPager.effortNoun(for: ex)),
-                targetSec: HoldTimer.targetSeconds(for: ex),
+                setLabel: holdSetLabel(ex),
+                targetSec: HoldTimer.targetSeconds(for: ex, setIndex: ex.completedSetCount),
                 nextUp: holdNextUpCaption(ex),
                 onLog: { seconds, reachedTarget in
                     logHold(seconds, reachedTarget: reachedTarget, exerciseID: target.exerciseID)
                 })
         }
+    }
+
+    /// "Set 2 of 4", plus "· Build · 0:20 of 0:30" on a ramped block (prompt 344).
+    private func holdSetLabel(_ ex: SessionExercise) -> String {
+        let label = heroSetLabel(done: ex.completedSetCount,
+                                 planned: QuickSessionPager.planState(for: ex)?.planned,
+                                 noun: QuickSessionPager.effortNoun(for: ex))
+        guard let ramp = HoldTimer.rampHint(for: ex, setIndex: ex.completedSetCount) else { return label }
+        return "\(label) · \(ramp)"
     }
 
     /// "Next up: …" for the set about to be timed — what follows once it is logged.
