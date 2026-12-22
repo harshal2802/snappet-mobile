@@ -182,6 +182,59 @@ final class RacketDrillUITests: XCTestCase {
         XCTAssertTrue(any("freeform.disciplineRibbon").waitForExistence(timeout: 6), "Done goes to the session hub")
     }
 
+    /// Drill details → Pattern → Shot diagram (prompt 360): Falkenberg ships with its diagram; Play runs it full
+    /// screen (tap to start, tap to pause); the editor undoes by a swipe, places a shot by a tap and sets a random
+    /// count on it. Cancel leaves the standard diagram as it was.
+    func testShotDiagramPlaysAndEdits() {
+        openDrills("tableTennis")
+        app.buttons["racket.drillCat.Footwork"].tap()
+        let falkenberg = app.buttons.matching(NSPredicate(format: "identifier == 'racket.drill' AND label CONTAINS 'Falkenberg'")).firstMatch
+        XCTAssertTrue(falkenberg.waitForExistence(timeout: 4), "Falkenberg footwork is in the library")
+        falkenberg.tap()
+        XCTAssertTrue(any("racket.plan.heading").waitForExistence(timeout: 5))
+        tapWhenHittable(app.buttons["racket.plan.row.practising"])
+        XCTAssertTrue(app.buttons["racket.custom.save"].waitForExistence(timeout: 4), "Drill details")
+
+        // The row: the standard diagram, Edit and Play.
+        let play = app.buttons["racket.diagram.play"]
+        var tries = 0
+        while !play.waitForExistence(timeout: 1) && tries < 6 { app.swipeUp(velocity: .slow); tries += 1 }
+        XCTAssertTrue(play.exists, "a library drill with a standard diagram offers Play")
+        XCTAssertEqual(any("racket.diagram.summary").label, "6 shots · footwork")
+        shot("tt-diagram-01-row")
+
+        // Play: nothing moves until the first tap; a second tap pauses.
+        tapWhenHittable(play)
+        let caption = any("racket.diagram.play.caption")
+        XCTAssertTrue(caption.waitForExistence(timeout: 4))
+        XCTAssertEqual(caption.label, "Tap to start")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let started = NSPredicate(format: "label != 'Tap to start'")
+        wait(for: [expectation(for: started, evaluatedWith: caption)], timeout: 5)
+        shot("tt-diagram-02-play")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["racket.diagram.play.close"].tap()
+
+        // Edit: swipe left undoes the last shot; a tap on the player's side adds one and shows its count.
+        tapWhenHittable(app.buttons["racket.diagram.edit"])
+        let table = any("racket.diagram.table")
+        XCTAssertTrue(table.waitForExistence(timeout: 4))
+        XCTAssertEqual(table.value as? String, "6 shots")
+        table.swipeLeft()
+        XCTAssertEqual(table.value as? String, "5 shots", "swipe left: undo")
+        table.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.66)).tap()
+        XCTAssertEqual(table.value as? String, "6 shots")
+        XCTAssertTrue(app.buttons["racket.diagram.random"].waitForExistence(timeout: 3), "a ball to your side: its count")
+        app.buttons["racket.diagram.count.plus"].tap()
+        XCTAssertEqual(any("racket.diagram.count").label, "×2")
+        app.buttons["racket.diagram.random"].tap()
+        XCTAssertEqual(any("racket.diagram.count").label, "0 to 2")
+        shot("tt-diagram-03-edit")
+        app.buttons["racket.diagram.cancel"].tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 4))
+        XCTAssertEqual(any("racket.diagram.summary").label, "6 shots · footwork", "Cancel keeps the diagram as it was")
+    }
+
     func testSquashSoloDrillAndTheDrillBoardsPerSport() {
         openDrills("squash")
         XCTAssertTrue(app.buttons["racket.drillCat.Ghosting"].exists)

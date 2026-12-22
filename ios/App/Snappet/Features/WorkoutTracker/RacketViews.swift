@@ -884,6 +884,10 @@ struct RacketSetupSheet: View {
                         }
                     }
                     RacketCourtZones(sport: sport, from: $customizeDraft.details.fromZone, to: $customizeDraft.details.toZone)
+                    if sport == .tableTennis, let drill = pickedDrill {
+                        // The drill's pattern on the table, shot by shot (prompt 360): draw it, or play it full screen.
+                        RacketDrillDiagramRow(sport: sport, drillName: drill.name)
+                    }
                 }
                 section("Plan") {
                     HStack(alignment: .top, spacing: 10) {

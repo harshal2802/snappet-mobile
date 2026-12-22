@@ -908,6 +908,14 @@ empty routine says so and lands on the dashboard; tapping the workout Live Activ
 (never over an open player or racket recording screen). Pure: `WorkoutBrokenLinks.swift`,
 `Shared/RacketWatchFreshness.swift` (`WorkoutBrokenLinksTests`); UI `WorkoutBrokenLinksUITests`. **Device-pending:** the
 Watch behaviour and a real Live Activity tap.
+🟡 **Drill diagrams (2026-12-22, prompt 360).** iOS, table tennis. Drill details → Pattern has a Shot diagram row:
+the drill's pattern on the table from above. Draw it by tapping where the ball lands (each tap is one shot; stroke
+chips; a count per spot, exactly N or 0 to N; short or long; a footwork layer; swipe left to undo), or start from a
+standard drill (Falkenberg and two more). Play shows it full screen, one shot per beat with a tone, only the shot in
+flight bright; random counts and lengths are picked as it goes. The user's own diagrams are kept per drill name in
+UserDefaults. Pure: `RacketDrillDiagram.swift` (`RacketDrillDiagramTests`); screens `RacketDrillDiagramViews.swift`;
+UI `RacketDrillUITests.testShotDiagramPlaysAndEdits`. **Not yet:** the diagram inside a drill block and the routine
+focus mode, random placement, the other sports' courts. **Device-pending:** all of it (written without a build).
 
 ## License
 

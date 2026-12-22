@@ -14949,3 +14949,36 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   Check App Store Connect before uploading again: a second upload of the same number is refused.
 - **Not done:** the alpha bundle has no Google OAuth client of its own, so Google sign-in in the TestFlight
   build is untested. Public Beta was not submitted.
+
+## 2026-12-22 — Drill diagrams: the pattern on the table, with random counts and short / long (prompt 360)
+
+- **A diagram is a list of landing spots, in order.** The first spot is where the ball starts; each next spot is one
+  shot. The stroke belongs to the spot it lands on. One list covers a standard drill and one the user taps in, and
+  the play order falls out of it.
+  - **Rejected:** separate lists for the partner's balls and the player's shots (two things to keep in step while
+    drawing, and the drawing is one path).
+- **A count sits on a spot: exactly N, or 0 to N picked live.** A counted spot gets that many balls, each played back
+  to where it came from before the pattern moves on; a 0 skips the spot. Each pass is picked when it starts, so the
+  player screen never shows what comes next. A pass that would be empty is drawn again (four tries), then played
+  with every random spot at 1 or more. Placement stays where it was drawn: random placement is a later step (user
+  decision, 2026-12-22).
+- **Short and long come from where the tap lands**: within 20 % of the table's length from the net is short (a small
+  hollow dot), the rest long (a solid dot). "Short or long" on a spot picks one each time, at fixed depths.
+- **The user's own diagrams live in UserDefaults**, one JSON map keyed by sport and drill name
+  (`racket.drillDiagrams.v1`). No SwiftData change, so no migration and nothing new for the backup or the Watch.
+  The price: a diagram is not in the backup and does not follow a renamed drill. Move it onto the drill's own row
+  when drills get one.
+  - **Rejected:** a new optional column on `SessionExercise` (the diagram belongs to the drill, not to one session's
+    entry).
+- **It opens from Drill details → Pattern, as a row under the From / To grid, table tennis only.** One small hook
+  in `RacketViews.swift`; everything else is in two new files, so the camera fix (prompt 350, `RacketDrillViews`)
+  and the routine work (prompts 342–345) do not touch the same code. The From / To grid stays for now. The other
+  sports need their own court shapes.
+- **The player is a preview for now**: its own full-screen cover with its own tap to start. Showing the diagram
+  inside a drill block and inside the routine focus mode (prompt 343) comes after both have landed.
+- **Tones are the timer's system sounds** (1104 for the ball coming in, 1057 for the player's shot), as in
+  `StructuredTimedRunner`. They follow the ring switch. A spoken cue is the routine work's (prompt 342 onward).
+- **One `Canvas` painter draws the row, the editor and the player**, with nonisolated static functions, so the
+  three cannot drift apart and none of the drawing code depends on a view's state.
+- **Not verified here:** written on a Linux box with no Swift toolchain. What ran, and what did not, is in the
+  branch's report; nothing in this prompt has been on a phone yet.
