@@ -72,6 +72,8 @@ struct FreeformDoneSummaryView: View {
                     if let nextTime, !nextTime.isEmpty {
                         NextTimeCard(review: nextTime) { suggestion, value in acceptNextTime(suggestion, value) }
                     }
+                    // The session note, said or typed, kept with the session (prompt 345).
+                    SessionFeedbackCard(saved: session.feedbackText) { session.feedbackText = $0 }
                     // What it earned your buddy (progression P1, prompt 148).
                     SessionXPCard(session: session)
                     // Records, firsts, streaks and counts against history (prompt 146) — same as the detail.
@@ -84,6 +86,7 @@ struct FreeformDoneSummaryView: View {
                 .padding(.horizontal)
                 .padding(.bottom, 12)
             }
+            .scrollDismissesKeyboard(.interactively)
             actionBar
         }
         .padding(.vertical)

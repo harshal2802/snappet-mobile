@@ -930,6 +930,12 @@ session the finish screen's **Next time** card suggests the next step for each t
 "0:40" / "Keep 0:30"; a weight goes up one ± step) and lists the ones that stay; only a tap changes the routine.
 Pure: `SetProgression.swift` (`SetProgressionTests`); `NextTimeCard.swift`. **Device-pending:** a real session.
 
+🟡 **A note after each session (2026-12-22, prompt 345).** The finish screen asks **How did it go?**: tap
+**Record** and talk (speech becomes text on the device; no audio is kept) or type. The note is kept with the session
+(`WorkoutSession.feedbackText`, in backups), shown on the session's detail, and listed per routine under **Session
+notes** on the routine's page, where **Share** gives all of them as plain text (for an AI assistant, Notes, a
+message). Pure: `SessionFeedback.swift`; `Services/SpeechDictation.swift`. **Device-pending:** dictation itself.
+
 ## License
 
 TBD.

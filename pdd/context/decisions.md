@@ -15014,3 +15014,21 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   routine's QR code.
 - **Not verified here:** written without a Swift toolchain; see the PR for what CI built and ran.
 
+## 2026-12-22 — A note after each session: dictated on the device, one text per session, shared as plain text (prompt 345)
+
+- **Why:** the owner asked for end-of-session feedback "recorded by voice and turned into text, kept per routine
+  over time, shareable with the AI later".
+- **Decision 1, one text per session** (`WorkoutSession.feedbackText`, additive Optional, mirrored in the backup
+  row). A routine's notes are its sessions' notes, newest first (`SessionFeedback.entries`).
+  - **Rejected:** a new `@Model` for notes (a new backup row and schema entry for what is one string per
+    session); keeping the audio (a new kind of stored data nobody asked for).
+- **Decision 2, speech is recognized on the device or not at all** (`requiresOnDeviceRecognition`). Where the
+  device or the language has no on-device model, the card says so and the note is typed. The app's promise that
+  nothing leaves the device is kept; server recognition is not a fallback.
+- **Decision 3, "shareable with the AI" is the system share sheet with plain text** (`SessionFeedback.exportText`)
+  from the routine's page. The app does not send notes anywhere itself.
+- **Swift 6:** the recognizer and the microphone tap call back on their own queues, so they live in
+  `DictationPipeline` (not on the main actor); `SpeechDictation` is the main-actor face.
+- **Not verified here:** dictation needs a microphone and the on-device model; CI has neither. Typing, storage,
+  the routine's list and the share text are covered by unit and UI tests.
+

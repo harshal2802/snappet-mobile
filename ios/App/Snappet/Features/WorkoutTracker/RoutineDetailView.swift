@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// A routine's detail (workout-redesign E4, Flow 5): its prescription as a **discipline-rhythm** of
@@ -26,11 +27,19 @@ struct RoutineDetailView: View {
     @State private var scheduling = false
     /// The "Order & sets" quick edit (prompt 343): reorder the blocks and change their set counts in one list.
     @State private var quickEditing = false
+    /// Completed sessions, newest first: the source of this routine's session notes (prompt 345).
+    @Query(filter: #Predicate<WorkoutSession> { $0.completedAt != nil },
+           sort: \WorkoutSession.startedAt, order: .reverse) private var completedSessions: [WorkoutSession]
 
     /// The disciplines present, in canonical order — drives the "mixed rhythm" summary chips.
     private var disciplines: [WorkoutDiscipline] {
         let present = Set(routine.exercises.map(\.discipline))
         return WorkoutDiscipline.allCases.filter { present.contains($0) }
+    }
+
+    /// What was said after this routine's sessions, newest first.
+    private var feedback: [SessionFeedback.Entry] {
+        SessionFeedback.entries(routineID: routine.id, routineName: routine.name, sessions: completedSessions)
     }
 
     var body: some View {
@@ -68,6 +77,33 @@ struct RoutineDetailView: View {
                 .snappetLabel().textCase(nil)
             }
             .listRowBackground(SnappetColor.surface)
+
+            if !feedback.isEmpty {
+                Section {
+                    ForEach(feedback) { entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.date.formatted(date: .abbreviated, time: .omitted)).snappetDetail()
+                            Text(entry.text).font(.system(size: 15)).foregroundStyle(SnappetColor.ink)
+                        }
+                        .padding(.vertical, 2)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("routine.feedback.entry")
+                    }
+                } header: {
+                    HStack(spacing: 6) {
+                        Text("Session notes · \(feedback.count)")
+                        Spacer()
+                        // The notes as plain text, for example to paste into an AI assistant.
+                        ShareLink(item: SessionFeedback.exportText(routineName: routine.name, entries: feedback)) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                                .foregroundStyle(SnappetColor.brand)
+                        }
+                        .accessibilityIdentifier("routine.feedback.share")
+                    }
+                    .snappetLabel().textCase(nil)
+                }
+                .listRowBackground(SnappetColor.surface)
+            }
 
             if routine.sport != nil || routine.level != nil || !routine.tags.isEmpty || routine.sourceLabel != nil {
                 Section {

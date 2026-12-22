@@ -637,6 +637,8 @@ extension SnappetBackup {
         /// restored-model assertion, because snapshot equality is blind to a field no row carries.
         var importSourceName: String? = nil
         var importSourceProductType: String? = nil
+        /// The end-of-session note (prompt 345). Optional with a default, so older backup files decode.
+        var feedbackText: String? = nil
 
         init(_ m: WorkoutSession) {
             id = m.id; routineID = m.routineID; routineName = m.routineName
@@ -648,6 +650,7 @@ extension SnappetBackup {
             hkEnergyKcal = m.hkEnergyKcal; hkDistanceMeters = m.hkDistanceMeters
             importSourceName = m.importSourceName
             importSourceProductType = m.importSourceProductType
+            feedbackText = m.feedbackText
         }
         func make() -> WorkoutSession {
             let s = WorkoutSession(id: id, routineID: routineID, routineName: routineName,
@@ -658,6 +661,7 @@ extension SnappetBackup {
                                    hkEnergyKcal: hkEnergyKcal, hkDistanceMeters: hkDistanceMeters)
             s.importSourceName = importSourceName ?? ""
             s.importSourceProductType = importSourceProductType ?? ""
+            s.feedbackText = feedbackText
             return s
         }
         var sortKey: String { id.uuidString }

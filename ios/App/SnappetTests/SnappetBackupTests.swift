@@ -208,6 +208,23 @@ final class SnappetBackupTests: XCTestCase {
         XCTAssertEqual(restored.importSourceLabel, "Google Health")
     }
 
+    /// Prompt 345: the note written when a session ended survives a restore (the row mirrors the column).
+    func testSessionFeedbackSurvivesRestore() throws {
+        let context = sourceContainer.mainContext
+        let session = WorkoutSession(routineName: "Ball bounce", completedAt: .now)
+        session.feedbackText = "Third set was hard. Try 35 seconds next time."
+        context.insert(session)
+        try context.save()
+
+        let decoded = try SnappetBackup.decode(try SnappetBackup.encode(
+            try SnappetBackup.snapshot(of: context)))
+        let target = targetContainer.mainContext
+        try SnappetBackup.restore(decoded, into: target)
+
+        let restored = try XCTUnwrap(target.fetch(FetchDescriptor<WorkoutSession>()).first)
+        XCTAssertEqual(restored.feedbackText, "Third set was hard. Try 35 seconds next time.")
+    }
+
     /// Prompt 265: a backup written BEFORE the link handles existed has none of the new keys on its
     /// `sessionMedia` rows. It must still decode and restore (the clip comes back un-stamped), and a
     /// current backup must carry the handles through — they are the only way back to the asset on

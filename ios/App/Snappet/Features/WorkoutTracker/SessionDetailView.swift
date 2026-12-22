@@ -112,6 +112,18 @@ struct SessionDetailView: View {
                                               resolver: resolver, unit: unit)
                     }
                     typeDetail
+                    // What was said when the session ended (prompt 345); written on the finish screen.
+                    if let text = SessionFeedback.cleaned(session.feedbackText ?? "") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("Your note", systemImage: "text.bubble")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(SnappetColor.ink)
+                            Text(text).font(.system(size: 15)).foregroundStyle(SnappetColor.ink)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .snappetPanel()
+                        .accessibilityIdentifier("session.feedback")
+                    }
                 }
                 .padding(.vertical, 4)
             }

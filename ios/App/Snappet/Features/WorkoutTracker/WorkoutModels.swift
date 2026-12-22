@@ -697,6 +697,12 @@ final class WorkoutSession {
     var importSourceName: String = ""
     var importSourceProductType: String = ""
 
+    /// What the person said about the session when it ended (prompt 345): typed or dictated on the finish
+    /// screen, kept with the session, and read back per routine on the routine's page (`SessionFeedback`).
+    /// `nil` when nothing was said. Additive Optional → SwiftData lightweight migration; mirrored in
+    /// `SnappetBackup.WorkoutSessionRow`.
+    var feedbackText: String?
+
     init(id: UUID = UUID(), routineID: UUID? = nil, routineName: String,
          startedAt: Date = .now, completedAt: Date? = nil, exercises: [SessionExercise] = [],
          hrSeries: [HRPoint] = [], maxHR: Double? = nil, restHR: Double? = nil,
