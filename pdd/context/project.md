@@ -909,6 +909,13 @@ empty routine says so and lands on the dashboard; tapping the workout Live Activ
 `Shared/RacketWatchFreshness.swift` (`WorkoutBrokenLinksTests`); UI `WorkoutBrokenLinksUITests`. **Device-pending:** the
 Watch behaviour and a real Live Activity tap.
 
+🟡 **Timed sets: a full-screen timer, pause, and a spoken "Time's up" (2026-12-22, prompt 342).** A simple timed
+exercise's page has **Start timer**: a full-screen ring timer with Pause / Resume and Stop & log. A count-down that
+runs out logs the set and a voice says "Time's up. Next up, …" (Workout Settings → Timers; on by default). A routine
+block's hold target now reaches the session. "Add set" keeps the half-height sheet for typing a time. Pure:
+`HoldTimer.swift`, `TimerCue.swift` (`HoldTimerTests`, `TimerCueTests`); `Services/SpokenCueService.swift`;
+`HoldTimerCover.swift`. **Device-pending:** the voice over real music, and the timer with the phone locked.
+
 ## License
 
 TBD.

@@ -119,6 +119,11 @@ struct FreeformPlayerView: View {
     /// a `.repeaters` / `.tabata` / `.emom` spec runs the full-cover `StructuredTimedRunner` instead of the
     /// simple `LogSetSheet` stopwatch. `nil` when no runner is open.
     @State private var runningInterval: IntervalRunTarget?
+    /// The simple timed exercise the full-screen hold timer is open for (prompt 342): "Start timer" on a
+    /// timed / dance / other page. The half-height `LogSetSheet` stays as "Add set" (type a time by hand).
+    @State private var holdTimerFor: HoldTimerTarget?
+    /// Workout Settings → "Speak when a timer ends" (prompt 342). On unless switched off.
+    @AppStorage(TimerCue.enabledKey) private var spokenTimerCues = true
     /// Cross-session prefill per exerciseId, cached so the ~1 Hz body re-render never re-scans history
     /// (history is fixed for the live session). Recomputed on appear + when an exercise is added. (§B)
     @State private var prefills: [String: LastSetLookup.LastTime] = [:]
@@ -184,6 +189,9 @@ struct FreeformPlayerView: View {
             doneScreen
         } else {
             loggingContent
+                // The full-screen hold timer (prompt 342). Attached here, not in `loggingContent`'s chain,
+                // which is already as long as the type-checker takes.
+                .fullScreenCover(item: $holdTimerFor) { target in holdTimerCover(target) }
         }
     }
 
@@ -1283,25 +1291,40 @@ struct FreeformPlayerView: View {
                                   planned: QuickSessionPager.planState(for: ex)?.planned,
                                   noun: QuickSessionPager.effortNoun(for: ex)))
                     .snappetLabel()
-                Button {
-                    // Structured specs run the full-cover interval runner; the simple modes keep the
-                    // stopwatch/manual LogSetSheet — same routing as the old timed card's Add set.
-                    if let spec = ex.timedSpec, spec.mode.isStructured {
-                        runningInterval = IntervalRunTarget(
-                            exerciseID: ex.id, spec: spec,
-                            name: resolver.name(for: ex.exerciseId, override: ex.displayName))
-                    } else {
+                if structured {
+                    // Structured specs run the full-cover interval runner.
+                    Button {
+                        if let spec = ex.timedSpec {
+                            runningInterval = IntervalRunTarget(
+                                exerciseID: ex.id, spec: spec,
+                                name: resolver.name(for: ex.exerciseId, override: ex.displayName))
+                        }
+                    } label: {
+                        Label("Start intervals", systemImage: "play.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                    }
+                    .buttonStyle(SnappetWidePrimaryStyle())
+                    .accessibilityIdentifier("freeform.addSet")
+                } else {
+                    // A simple hold / open effort: the full-screen timer is the main way in (prompt 342 — it
+                    // was the stopwatch inside the half-height sheet). "Add set" keeps that sheet for typing
+                    // a time by hand.
+                    Button {
+                        holdTimerFor = HoldTimerTarget(exerciseID: ex.id)
+                    } label: {
+                        Label("Start timer", systemImage: "timer")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                    }
+                    .buttonStyle(SnappetWidePrimaryStyle())
+                    .accessibilityIdentifier("freeform.startTimer")
+                    pagerGhostButton("Add set", symbol: "plus.circle") {
                         logging = LogTarget(exerciseID: ex.id, kind: .duration,
                                             exerciseId: ex.exerciseId, timedSpec: ex.timedSpec)
                     }
-                } label: {
-                    Label(structured ? "Start intervals" : "Add set",
-                          systemImage: structured ? "play.fill" : "plus.circle.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 52)
+                    .accessibilityIdentifier("freeform.addSet")
                 }
-                .buttonStyle(SnappetWidePrimaryStyle())
-                .accessibilityIdentifier("freeform.addSet")
                 if let last = ex.sets.last {
                     repeatButton(ex, last: last, kind: .duration)
                 }
@@ -2597,6 +2620,47 @@ struct FreeformPlayerView: View {
         for row in pending where claimed.contains(row.id) { row.assignedSetIndex = ex.sets.count - 1 }
     }
 
+    // MARK: - Full-screen hold timer (prompt 342)
+
+    /// The cover for one timed set of `target`'s exercise: its name, "Set 2 of 3", the count-down target (or
+    /// none, for a count-up) and what the voice will say comes next.
+    @ViewBuilder
+    private func holdTimerCover(_ target: HoldTimerTarget) -> some View {
+        if let ex = session.exercises.first(where: { $0.id == target.exerciseID }) {
+            HoldTimerCover(
+                exerciseName: resolver.name(for: ex.exerciseId, override: ex.displayName),
+                setLabel: heroSetLabel(done: ex.completedSetCount,
+                                       planned: QuickSessionPager.planState(for: ex)?.planned,
+                                       noun: QuickSessionPager.effortNoun(for: ex)),
+                targetSec: HoldTimer.targetSeconds(for: ex),
+                nextUp: holdNextUpCaption(ex),
+                onLog: { seconds, reachedTarget in
+                    logHold(seconds, reachedTarget: reachedTarget, exerciseID: target.exerciseID)
+                })
+        }
+    }
+
+    /// "Next up: …" for the set about to be timed — what follows once it is logged.
+    private func holdNextUpCaption(_ ex: SessionExercise) -> String? {
+        var after = session.exercises
+        guard let idx = after.firstIndex(where: { $0.id == ex.id }) else { return nil }
+        after[idx].sets.append(SetLog(completedAt: .now))
+        return TimerCue.caption(TimerCue.nextUp(afterLogOn: ex.id, in: after) {
+            resolver.name(for: $0.exerciseId, override: $0.displayName)
+        })
+    }
+
+    /// Log a set timed on the hold timer through the one `appendLog` funnel, then — when the count-down ran
+    /// out and the cue is on — say "Time's up" and what is next.
+    private func logHold(_ seconds: TimeInterval, reachedTarget: Bool, exerciseID: UUID) {
+        appendLog(SetLog(durationSec: seconds), toExerciseID: exerciseID)
+        guard reachedTarget, spokenTimerCues else { return }
+        let next = TimerCue.nextUp(afterLogOn: exerciseID, in: session.exercises) {
+            resolver.name(for: $0.exerciseId, override: $0.displayName)
+        }
+        app.spokenCues.speak(TimerCue.timeUpLine(next))
+    }
+
     // MARK: - Remembered rest timer (Phase 7)
 
     /// The rest-timer context for an exercise — climbs key by `ClimbType`, timed by category, lifting one
@@ -3110,6 +3174,13 @@ private struct IntervalRunTarget: Identifiable {
     let spec: TimedExerciseSpec
     let name: String
     var id: UUID { exerciseID }
+}
+
+/// Which simple timed exercise the full-screen hold timer is open for (prompt 342). `id` is per
+/// presentation, so timing the same exercise again presents the cover afresh.
+private struct HoldTimerTarget: Identifiable {
+    let id = UUID()
+    let exerciseID: UUID
 }
 
 /// Which climb a timed attempt is being logged into (drives the `TimedAttemptCover`). Carries the

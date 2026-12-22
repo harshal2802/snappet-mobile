@@ -445,6 +445,10 @@ struct SessionExercise: Codable, Hashable, Identifiable, Sendable {
     var timedSpecData: Data?
     /// `TimedExerciseCategory.rawValue`; `nil` ⇒ `.other` (legacy/default).
     var timedCategory: String?
+    /// The routine block's hold target in seconds (prompt 342), carried from `RoutineExercise.targetDurationSec`
+    /// so the full-screen timer counts down from what the routine editor says, even for an open count-up
+    /// spec. `nil` ⇒ no target beyond the spec's own (`HoldTimer.targetSeconds`). Additive Optional.
+    var targetDurationSec: Double?
 
     // MARK: - Racket metadata (prompt 203). A `.racket` entity IS a match or a drill; its `sets` are the
     // games/sets (match) or blocks (drill) logged underneath it. All additive Optionals (the climb-fields

@@ -16,6 +16,8 @@ struct WorkoutSettingsView: View {
     @AppStorage(KeepScreenAwakeMode.storageKey) private var keepAwakeRaw = KeepScreenAwakeMode.defaultMode.rawValue
     /// How long a gym climb lives before the setters reset it (prompt 185) — read by `ActivityIdentity`.
     @AppStorage(ActivityIdentity.resetDaysKey) private var climbResetDays = ActivityIdentity.defaultResetDays
+    /// "Time's up. Next up, …" spoken when a count-down ends (prompt 342) — read by the session player.
+    @AppStorage(TimerCue.enabledKey) private var spokenTimerCues = true
 
     var body: some View {
         Form {
@@ -39,6 +41,15 @@ struct WorkoutSettingsView: View {
             }
             // The controller reads the stored mode at launch; push later changes to it live.
             .onChange(of: keepAwakeRaw) { _, raw in app.screenAwake.mode = KeepScreenAwakeMode.resolve(raw) }
+
+            Section {
+                Toggle("Speak when a timer ends", isOn: $spokenTimerCues)
+                    .accessibilityIdentifier("settings.spokenTimerCues")
+            } header: {
+                Text("Timers")
+            } footer: {
+                Text("When a count-down ends, a voice says “Time's up” and what comes next. It plays with the ring switch on silent and lowers your music while it speaks.")
+            }
 
             Section {
                 Button {

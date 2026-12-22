@@ -48,6 +48,10 @@ final class AppModel {
     /// ActivityKit/Live Activities are unavailable or unauthorized (live-workout-studio A2).
     let liveActivity = LiveActivityController()
 
+    /// Speaks a workout timer's end aloud ("Time's up. Next up, …" — prompt 342). The player decides what
+    /// to say with the pure `TimerCue`; this only speaks it.
+    let spokenCues = SpokenCueService()
+
     /// Drives the **Kilter climbing-session Live Activity** (Lock Screen + Dynamic Island):
     /// overall timer + live HR + current climb. Started/ended alongside `liveWorkout` from the
     /// Kilter session lifecycle (`KilterSessionManager`). A dedicated controller (not the workout

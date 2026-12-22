@@ -14949,3 +14949,26 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   Check App Store Connect before uploading again: a second upload of the same number is refused.
 - **Not done:** the alpha bundle has no Google OAuth client of its own, so Google sign-in in the TestFlight
   build is untested. Public Beta was not submitted.
+
+## 2026-12-22 — Timed sets get a full-screen timer, pause, and a spoken "Time's up" (prompt 342)
+
+- **Why:** the owner's asks from timed table tennis ball-bounce drills: say when the timer ends and what is
+  next (a voice, not a beep), show the timer full screen, and add pause.
+- **Decision 1, a count-down that runs out ends the set by itself.** It logs exactly the target, speaks and
+  closes. The cue names what is next, so the set must be over when it is said; a ticker that notices zero
+  200 ms late must not log 30.2 s. Stop & log before zero logs the time held; under half a second logs nothing.
+  - **Rejected:** keep counting past zero until Stop (the old sheet's behaviour): with both hands busy nobody
+    taps Stop, and "next up" would be said while this set is still open.
+- **Decision 2, the cue is a spoken line** (`AVSpeechSynthesizer`, no asset, no permission), only when a
+  count-down ran out, on `.playback` / `.voicePrompt` / `.duckOthers` for the length of the line: heard with
+  the ring switch on silent, music lowered, not stopped. A setting (Workout Settings → Timers), on by default.
+- **Decision 3, the half-height log sheet stays** as "Add set" (Timer | Manual). The full-screen timer is the
+  main button ("Start timer"). Seven UI test classes drive `freeform.addSet` into that sheet and Manual entry
+  lives there; removing it was not the ask.
+- **Decision 4, the block's own hold target reaches the session.** `SessionExercise.targetDurationSec`
+  (additive Optional) is set by `RoutineSessionBuilder`; before, "Hold 30" on a block with an open count-up
+  spec counted up.
+- **Structured protocols are untouched** (they already run full screen with Pause, and use tones).
+- **Not verified here:** written without a Swift toolchain; see the PR for what CI built and ran. How the voice
+  sounds, and ducking over real music, need a phone.
+
