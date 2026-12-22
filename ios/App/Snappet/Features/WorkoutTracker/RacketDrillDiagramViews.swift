@@ -1,6 +1,5 @@
 import SwiftUI
 import AudioToolbox
-import UIKit
 
 // MARK: - Drill diagram screens (prompt 360)
 //
@@ -456,10 +455,14 @@ struct RacketDrillDiagramEditor: View {
         }
         .accessibilityElement()
         .accessibilityLabel("Table from above")
-        .accessibilityValue(footMode ? "\(diagram.footwork.count) footwork spots" : "\(diagram.shotCount) shots")
+        .accessibilityValue(Text(verbatim: tableValue))
         .accessibilityHint("Tap to place the ball. Swipe left to undo.")
         .accessibilityAction(named: "Undo") { undo() }
         .accessibilityIdentifier("racket.diagram.table")
+    }
+
+    private var tableValue: String {
+        footMode ? "\(diagram.footwork.count) footwork spots" : "\(diagram.shotCount) shots"
     }
 
     private func drawProgress(at date: Date) -> Double {
@@ -617,8 +620,10 @@ struct RacketDrillDiagramPlayer: View {
     let diagram: RacketDrillDiagram
 
     static let tempos: [Double] = [0.7, 0.9, 1.1, 1.4, 1.8]
+    private static let awakeID = "drillDiagramPlayer"
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.screenAwake) private var screenAwake
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("racket.diagram.beatSec") private var beatSec = 0.9
     @State private var run: RacketDiagramRun
@@ -675,8 +680,10 @@ struct RacketDrillDiagramPlayer: View {
         .accessibilityAction(named: Text(running ? "Pause" : "Start")) { toggle() }
         .preferredColorScheme(.dark)
         .task(id: running) { await playLoop() }
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        // The screen stays on while the drill runs. A named hold, so closing this never turns auto-lock back on under
+        // a workout that is still open (prompt 135).
+        .onChange(of: running) { _, on in screenAwake?.set(Self.awakeID, reason: .timer, active: on) }
+        .onDisappear { screenAwake?.release(Self.awakeID) }
     }
 
     private var caption: String {
