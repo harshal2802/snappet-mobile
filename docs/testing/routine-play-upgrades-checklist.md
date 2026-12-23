@@ -103,7 +103,7 @@ your data; the three new stored fields are additive.
 26. Tap **Share** in that section.
     - [ ] The share sheet offers plain text: a heading, the date, minutes and sets, then your note. This is
           the text to paste into an AI chat.
-27. Open the finished session from the Gym Tracker's history.
+27. Open the finished session from the Gym Tracker's **History** tab.
     - [ ] It shows **Your note** with the same text.
 
 ## 8. Switches off
@@ -128,16 +128,34 @@ your data; the three new stored fields are additive.
 33. Quick Session → add a **Timed exercise** → **Free hold** → **Start timer**.
     - [ ] The full-screen timer counts up; Pause, Resume and **Stop & log** work.
 
+## What the automated tests covered (Dec 23, commit 4ea5346)
+
+On GitHub's Mac build machines, in the iOS simulator:
+
+- The app builds, and all 4,213 unit tests pass (12 skipped by design). That includes the new logic tests for
+  the timer, the spoken line's wording, focus mode, Order & sets, progression and session notes, and a backup
+  and restore of a session note.
+- UI tests drive these on the simulator and pass: the full-screen timer with Pause, Resume and Stop & log; a
+  routine opening in focus mode, Normal view and back; Order & sets on a routine; a typed session note that
+  shows on the session's page.
+- Of the whole UI suite (8 groups), groups 3, 4, 7 and 8 passed, plus 11 more workout test classes from the
+  other groups. GitHub was short of Mac machines on Dec 23 and dropped groups 1, 2, 5 and 6 before they
+  started; they were queued again and their results are on the repository's Actions page.
+
 ## What has not been tried yet
 
-- This was written on a machine without Xcode. Check the pull request for what the automated build and tests
-  covered; nothing was run on a phone before you.
+- Nothing was run on a phone before you.
 - The voice line and dictation were never heard or spoken to by anyone: they need your ears and your voice.
+  No test listens to the speaker or talks into the microphone.
+- The count-down reaching zero by itself, the ramp's numbers on screen and the Next time card are covered by
+  logic tests only, not by a UI test.
 - The Live Activity and the lock screen were not changed and not rechecked.
 
 ## Left out on purpose
 
 - The next set does not start by itself; you tap Start each time.
+- The voice speaks while Snappet is on screen (the screen is kept awake while a timer runs). With the phone
+  locked or another app in front, the set is logged and the line is spoken when you come back.
 - A ramp is not carried in a routine's QR code.
 - The note is written on the finish screen only; the session's page shows it read-only.
 - Before a public release: the privacy policy does not mention the microphone or speech recognition.
