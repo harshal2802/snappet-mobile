@@ -15046,3 +15046,16 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   the take.
 - **"Also update the routine"** writes only the set counts changed in the sheet. **Dance / other** blocks count down
   from their target like timed ones. The routine page loads only the sessions that have a note.
+
+## 2026-12-24 — A ready-made "Phone test" routine in debug builds (prompt 346)
+
+- **Why:** the phone checklist made the owner set a routine up by hand and repeat checks the simulator UI tests
+  already make ("figure out why it's asking the step it can automatically do").
+- **`PhoneTestRoutine`** (all of it `#if DEBUG`): four blocks, one per phone check. Seeded from
+  `WorkoutTrackerModule.seedStarters()`, **once per install**, as a plain routine with a fixed id.
+- **A debug build runs on the owner's real store** (same bundle id), so the routine is theirs from then on: a
+  deleted copy does not come back, no other routine is read for anything but the "already there" check, and none
+  is changed. Never on a test launch or under the unit-test host (UI tests expect a starter in the first row).
+- **Seeded, not a debug menu:** a menu entry would be one more hand step.
+- **The checklist is phone-only now:** by ear, on screen, by voice, what was kept. What a simulator test covers is
+  listed under "Covered automatically" instead of being asked for.

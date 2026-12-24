@@ -1317,6 +1317,8 @@ const nodes = [
     file: "ios/App/Snappet/Services/SpeechDictation.swift", desc: "Prompt 345: voice to text for a session note. SpeechDictation (@MainActor @Observable: state idle / starting / listening / unavailable(why), heard, start(), stop()) over DictationPipeline (NOT on the main actor — SFSpeechRecognizer + an AVAudioEngine microphone tap, whose callbacks arrive on their own queues). ON-DEVICE ONLY: requiresOnDeviceRecognition; where the device or language has no on-device model it reports itself unavailable and the note is typed. No audio is kept; the audio session is put back as it was when the take ends. Needs NSSpeechRecognitionUsageDescription + NSMicrophoneUsageDescription (Info.plist). Not exercised by CI (no microphone): device-pending.", tags: ["speech","dictation","on-device","microphone","swift6"] },
   { id: "shared-audio-session", label: "SharedAudioSession", type: "service", group: "core", category: "core", platform: "ios",
     file: "ios/App/Snappet/Services/SharedAudioSession.swift", desc: "Who holds the app's AVAudioSession for a short job: the spoken timer cue (342) or dictation (345). Every change runs on one serial queue (setActive can block 50–200 ms); the newest owner wins, only the current owner can release, and a release restores the earlier settings unless a clip or the camera has set the session up since.", tags: ["audio","session","swift6"] },
+  { id: "wt-phone-test-routine", label: "PhoneTestRoutine (debug only)", type: "core", group: "workout-log", category: "fitness", platform: "ios",
+    file: "ios/App/Snappet/Features/WorkoutTracker/PhoneTestRoutine.swift", desc: "Prompt 346, #if DEBUG only: a ready-made routine called Phone test for the phone checklist (docs/testing/routine-play-upgrades-checklist.md). Four blocks, one per check: Cat stretch 0:10 (the voice at zero), World's Greatest Stretch 0:20 x 2 ramped with a 10 s rest (ring 0:15 then 0:20, set 2 of 2, rest over), Hamstring stretch 0:30 (stopped early), Goblet squat 4 x 5 at 40 lb ramped (20, 30, 35, 40). Seeded from WorkoutTrackerModule.seedStarters once per install (a UserDefaults flag) as a plain routine with a fixed id; a deleted copy stays deleted; no other routine is changed; never on a test launch or under the unit-test host. PhoneTestRoutineTests.", tags: ["debug","testing","routine","seed"] },
 ];
 
 const links = [
@@ -2826,6 +2828,9 @@ const links = [
   { source: "wt-session-detail", target: "wt-session-feedback", type: "uses", label: "Your note (345)" },
   { source: "spoken-cue", target: "shared-audio-session", type: "uses", label: "take / release (.cue)" },
   { source: "speech-dictation", target: "shared-audio-session", type: "uses", label: "take / release (.dictation)" },
+  { source: "wt-routines", target: "wt-phone-test-routine", type: "uses", label: "seeded once in debug builds (346)" },
+  { source: "wt-phone-test-routine", target: "wt-routine-exercise", type: "uses", label: "four ready blocks" },
+  { source: "wt-phone-test-routine", target: "wt-set-progression", type: "uses", label: "ramped hold + ramped weight" },
 ];
 
 // Expose for the renderer (also works as an ES module if imported).

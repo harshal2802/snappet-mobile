@@ -936,6 +936,12 @@ Pure: `SetProgression.swift` (`SetProgressionTests`); `NextTimeCard.swift`. **De
 notes** on the routine's page, where **Share** gives all of them as plain text (for an AI assistant, Notes, a
 message). Pure: `SessionFeedback.swift`; `Services/SpeechDictation.swift`. **Device-pending:** dictation itself.
 
+🟡 **A ready-made test routine in debug builds (2026-12-24, prompt 346).** A debug build adds a routine called
+**Phone test** to the owner's routines, once per install (`PhoneTestRoutine`, all `#if DEBUG`; never in a release
+build, never on a test launch). It is set up for the phone checklist
+(`docs/testing/routine-play-upgrades-checklist.md`), which now asks only for what a phone can tell. It changes no
+other routine, and a deleted copy stays deleted.
+
 ## License
 
 TBD.
