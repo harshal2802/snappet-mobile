@@ -132,9 +132,11 @@ struct RacketProCameraView: View {
         .onAppear(perform: appear)
         .onDisappear { level?.stop() }
         .task {
-            // The pill's space and battery, refreshed while the camera shows.
+            // The pill's space and battery, refreshed while the camera shows. Free space is read off the main thread
+            // (prompt 350: asked on it, the read froze the screen for a moment each time).
             while !Task.isCancelled {
-                free = RacketRecorder.storage()?.free ?? free
+                let space = await RacketRecorder.storageInBackground()
+                free = space?.free ?? free
                 battery = RacketRecorder.batteryPercent()
                 try? await Task.sleep(for: .seconds(15))
             }
@@ -202,7 +204,8 @@ struct RacketProCameraView: View {
         #endif
         if level == nil { level = RacketLevelMeter(fake: recorder.fake) }
         if framing.level { level?.start() }
-        free = RacketRecorder.storage()?.free
+        // The real free space arrives from the `.task` above; a UI test's fixed value shows at once.
+        if let test = RacketRecorder.testStorage { free = test.free }
         battery = RacketRecorder.batteryPercent()
     }
 

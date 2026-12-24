@@ -7,14 +7,16 @@ private let tempSweepLog = Logger(subsystem: "com.snappet.app", category: "TempF
 /// entries are the app's own old leftovers, and deletes those. Everything it decides is in the planner.
 enum TempFileSweeper {
     /// Start the sweep for this launch, off the main thread, and return at once. Does nothing on a test
-    /// launch or in the unit-test host (`TempFileSweepPlanner.runsAtLaunch`).
+    /// launch or in the unit-test host (`TempFileSweepPlanner.runsAtLaunch`). `unsaved`: recordings the rescue could
+    /// not save (prompt 350), kept much longer.
     static func startAtLaunch(arguments: [String] = ProcessInfo.processInfo.arguments,
-                              environment: [String: String] = ProcessInfo.processInfo.environment) {
+                              environment: [String: String] = ProcessInfo.processInfo.environment,
+                              unsaved: Set<String> = []) {
         guard TempFileSweepPlanner.runsAtLaunch(
             isTestLaunch: UITestStore.isTestLaunch(arguments),
             isUnitTestHost: environment["XCTestConfigurationFilePath"] != nil) else { return }
         DispatchQueue.global(qos: .utility).async {
-            let result = sweep()
+            let result = sweep(unsaved: unsaved)
             guard result.removed > 0 else { return }
             tempSweepLog.info("removed \(result.removed, privacy: .public) leftover temp items, \(result.bytes, privacy: .public) bytes")
         }
@@ -24,7 +26,8 @@ enum TempFileSweeper {
     /// Blocking: call it off the main thread.
     @discardableResult
     static func sweep(directory: URL = FileManager.default.temporaryDirectory, now: Date = Date(),
-                      minimumAge: TimeInterval = TempFileSweepPlanner.minimumAge) -> (removed: Int, bytes: Int64) {
+                      minimumAge: TimeInterval = TempFileSweepPlanner.minimumAge,
+                      unsaved: Set<String> = []) -> (removed: Int, bytes: Int64) {
         let fm = FileManager.default
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey]
         guard let urls = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
@@ -39,7 +42,7 @@ enum TempFileSweeper {
         let sizes = Dictionary(entries.map { ($0.name, $0.size) }, uniquingKeysWith: { first, _ in first })
         var removed = 0
         var bytes: Int64 = 0
-        for name in TempFileSweepPlanner.plan(entries, now: now, minimumAge: minimumAge).names {
+        for name in TempFileSweepPlanner.plan(entries, now: now, minimumAge: minimumAge, unsaved: unsaved).names {
             guard (try? fm.removeItem(at: directory.appendingPathComponent(name))) != nil else { continue }
             removed += 1
             bytes += sizes[name] ?? 0

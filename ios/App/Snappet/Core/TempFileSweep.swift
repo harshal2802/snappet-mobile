@@ -35,6 +35,10 @@ enum TempFileSweepPlanner {
     /// away from a file this launch has just made, and from one another app may still be reading after a share.
     static let minimumAge: TimeInterval = 24 * 60 * 60
 
+    /// A recording the launch rescue found but could not save (prompt 350) is the only copy of a whole match, so it
+    /// gets this long instead: 30 days of launches that each try again.
+    static let unsavedRecordingAge: TimeInterval = 30 * 24 * 60 * 60
+
     /// A temp file shape the app writes: `<prefix><UUID>.<one of extensions>`.
     struct FilePattern: Equatable, Sendable {
         var prefix: String
@@ -46,6 +50,7 @@ enum TempFileSweepPlanner {
     static let filePatterns: [FilePattern] = [
         FilePattern(prefix: "snappet-", extensions: ["mov"]),          // CameraController: an in-app recording
         FilePattern(prefix: "snappet-racket-", extensions: ["mov"]),   // RacketRecorder: one part of a recording
+        FilePattern(prefix: "snappet-rescue-", extensions: ["mov"]),   // RacketRecordingRescuer: a rewritten copy
         FilePattern(prefix: "snappet-studio-", extensions: ["mp4"]),   // StudioComposer: an export or a bake render
         FilePattern(prefix: "snappet-clip-", extensions: ["mp4", "mov"]),   // ClipShareService: a clip for sharing
         FilePattern(prefix: "snappet-photo-", extensions: ["mp4"]),    // PhotoClipRenderer: a photo as a reel clip
@@ -82,12 +87,14 @@ enum TempFileSweepPlanner {
         return rest.count == 36 && UUID(uuidString: String(rest)) != nil
     }
 
-    /// The entries to delete: the app's own temp shapes, last written MORE than `minimumAge` before `now`.
-    /// An entry with no date, or a date after `now`, is kept.
-    static func plan(_ entries: [Entry], now: Date, minimumAge: TimeInterval = minimumAge) -> Plan {
+    /// The entries to delete: the app's own temp shapes, last written MORE than `minimumAge` before `now`
+    /// (`unsavedRecordingAge` for the names in `unsaved`). An entry with no date, or a date after `now`, is kept.
+    static func plan(_ entries: [Entry], now: Date, minimumAge: TimeInterval = minimumAge,
+                     unsaved: Set<String> = []) -> Plan {
         var plan = Plan()
         for entry in entries {
-            guard let modifiedAt = entry.modifiedAt, now.timeIntervalSince(modifiedAt) > minimumAge,
+            let age = unsaved.contains(entry.name) ? max(minimumAge, unsavedRecordingAge) : minimumAge
+            guard let modifiedAt = entry.modifiedAt, now.timeIntervalSince(modifiedAt) > age,
                   isOwnTempName(entry.name, isDirectory: entry.isDirectory) else { continue }
             plan.names.append(entry.name)
             plan.bytes += max(0, entry.size)

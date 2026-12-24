@@ -138,6 +138,16 @@ struct RacketGameCover: View {
                 tick()
             }
         }
+        .task {
+            // Free space every 10 s, read off the main thread (prompt 350: asked on it, the read froze the score
+            // buttons and the timer for a moment each time).
+            if let test = RacketRecorder.testStorage { storageFree = test.free }
+            while !Task.isCancelled {
+                let space = await RacketRecorder.storageInBackground()
+                storageFree = space?.free ?? storageFree
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
         .sheet(isPresented: $scoring) {
             RacketSaveGameSheet(ex: ex, unitIndex: flow.unitIndex, live: score, fromWatch: scoreFromWatch,
                                 filming: flow.filming, options: $flow.options,
@@ -316,7 +326,6 @@ struct RacketGameCover: View {
     private func tick() {
         ticks += 1
         if ticks % 20 == 1 {
-            storageFree = RacketRecorder.storage()?.free ?? storageFree
             battery = RacketRecorder.batteryPercent()
             charging = RacketRecorder.isCharging()
         }

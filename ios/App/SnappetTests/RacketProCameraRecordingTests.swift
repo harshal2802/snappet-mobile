@@ -23,13 +23,13 @@ final class RacketProCameraRecordingTests: XCTestCase {
     func testEverythingStatusFollowsTheRealSaves() {
         let now = Date()
         XCTAssertEqual(RacketCameraRecordingCopy.everythingStatus(savingParts: 0, lastSavedAt: nil, now: now),
-                       "Match · saves every 10 min")
+                       "Match · saves when you stop")
         XCTAssertEqual(RacketCameraRecordingCopy.everythingStatus(savingParts: 0, lastSavedAt: now.addingTimeInterval(-20), now: now),
                        "Match · saved just now")
         XCTAssertEqual(RacketCameraRecordingCopy.everythingStatus(savingParts: 0, lastSavedAt: now.addingTimeInterval(-180), now: now),
                        "Match · saved 3 min ago")
         XCTAssertEqual(RacketCameraRecordingCopy.everythingStatus(savingParts: 1, lastSavedAt: nil, now: now),
-                       "Match · saving a part")
+                       "Match · saving the video")
     }
 
     func testBreakCentre() {

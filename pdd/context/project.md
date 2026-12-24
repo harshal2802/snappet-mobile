@@ -78,6 +78,14 @@ already implements lives in [`snappet-core-schema.md`](./snappet-core-schema.md)
 
 ## Current state (2026-05-31)
 
+🟡 **Racket camera: less lag, and one video per recording (2026-12-21, prompt 350).** The racket camera
+screens no longer ask the phone for its free space on the main thread (it froze the timer and buttons for a
+moment every few seconds), and a finished video is moved into Photos, not copied. "Record everything" is one
+video until it is stopped or interrupted (the 10-minute parts are gone); a video still recording when the app
+is closed or the phone dies is put into Photos and back on its match at the next launch
+(`RacketRecordingRescuer`). **Not verified:** written without Xcode, a simulator or a phone; the pure rescue
+rules are unit-tested, everything else is a phone check (list in `decisions.md`, 2026-12-21).
+
 🟡 **Clip vault (2026-11-19, P4 of Cloud Connect, prompt 269).** With Google set up, Cloud & Backup
 has **Clip copies** → *Keep clip copies in Google Drive* (off by default): clips are copied to a
 "Snappet Clips" folder and a clip no longer in Photos plays from there. **Find missing clips** gains

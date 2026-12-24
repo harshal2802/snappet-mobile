@@ -5,10 +5,13 @@ import Observation
 import os
 
 /// **Record everything's AVFoundation + Photos edge** (prompt 244). One back-camera capture session at the chosen
-/// quality, a movie output cut into parts of `RacketStorageCheck.partSec` (each saved to the Photos library as it
-/// closes, so a crash or full storage loses minutes, not the recording), and the platform signals that stop a
+/// quality, a movie output writing ONE file from a start / resume to a stop / interruption (prompt 350: no more
+/// 10-minute parts; the file is moved into the Photos library when it closes), and the platform signals that stop a
 /// recording: session interruptions (a call, leaving the app, another app taking the camera, heat), a file that
 /// ends with an error (disk full), and the thermal state reaching critical.
+///
+/// A file is written in 10-second movie fragments, so one the app never closed (it was killed, or the battery died)
+/// still plays up to its last fragment; `RacketRecordingRescuer` saves such a file at the next launch.
 ///
 /// It makes no decisions: it reports parts and interruptions to its owner, which feeds them to the pure
 /// `RacketRecordingMachine`. Main-actor for its observable state; every session change runs on one serial queue
@@ -105,15 +108,30 @@ final class RacketRecorder: NSObject {
         return status == .authorized || status == .limited
     }
 
-    /// Free space for new files, and the volume's size.
-    nonisolated static func storage() -> (free: Int64, total: Int64)? {
+    /// UI tests (`-uiTestCameraFreeGB 45`, DEBUG): a fixed free space, so the pill and the quality page read the same
+    /// on any Mac. `nil` everywhere else. A screen may read this at once; the real value comes from
+    /// `storageInBackground()`.
+    nonisolated static var testStorage: (free: Int64, total: Int64)? {
         #if DEBUG
-        // UI tests (`-uiTestCameraFreeGB 45`): a fixed free space, so the pill and the quality page read the same on any Mac.
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-uiTestCameraFreeGB"), i + 1 < args.count, let gb = Double(args[i + 1]) {
             return (Int64(gb * 1e9), 256_000_000_000)
         }
         #endif
+        return nil
+    }
+
+    /// `storage()` read off the main thread (prompt 350). The camera screens sample free space every few seconds
+    /// while recording, and the system can take a noticeable time to answer (it adds up what it could purge), which
+    /// froze the timer and the buttons when it was asked on the main thread.
+    nonisolated static func storageInBackground() async -> (free: Int64, total: Int64)? {
+        if let test = testStorage { return test }
+        return await Task.detached(priority: .utility) { RacketRecorder.storage() }.value
+    }
+
+    /// Free space for new files, and the volume's size. Blocking: a screen calls `storageInBackground()` instead.
+    nonisolated static func storage() -> (free: Int64, total: Int64)? {
+        if let test = testStorage { return test }
         let url = URL(fileURLWithPath: NSHomeDirectory())
         guard let v = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]),
               let free = v.volumeAvailableCapacityForImportantUsage else { return nil }
@@ -126,15 +144,19 @@ final class RacketRecorder: NSObject {
     /// (device feedback round 2: "the camera view is dark").
     nonisolated static let log = Logger(subsystem: "com.snappet", category: "racket.camera")
 
-    /// The part length: `RacketStorageCheck.partSec` (10 min); Debug builds take `-racketPartSeconds N` to test the
-    /// rollover on a phone without waiting ten minutes.
-    nonisolated static var partSec: TimeInterval {
+    /// A part limit, or `nil` for none (prompt 350: a recording is one file until it is stopped or interrupted).
+    /// Only Debug builds have one, with `-racketPartSeconds N`: the file is cut every N seconds, which keeps the
+    /// rollover path (`partFinished` → `beginPart`) testable on a phone.
+    nonisolated static var partSec: TimeInterval? {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-racketPartSeconds"), i + 1 < args.count, let n = Double(args[i + 1]), n >= 5 { return n }
         #endif
-        return RacketStorageCheck.partSec
+        return nil
     }
+
+    /// How often the movie file gets a fragment it can be played back from if it is never closed.
+    nonisolated static let fragmentSec: TimeInterval = 10
 
     nonisolated static func trace(_ message: String) {
         log.notice("\(message, privacy: .public)")
@@ -266,7 +288,9 @@ final class RacketRecorder: NSObject {
         nonisolated(unsafe) let cam = camera
         nonisolated(unsafe) let mic = AVCaptureDevice.default(for: .audio).flatMap { try? AVCaptureDeviceInput(device: $0) }
         let preset: AVCaptureSession.Preset = s.format.quality == .uhd4k ? .hd4K3840x2160 : .hd1920x1080
-        let limit = CMTime(seconds: Self.partSec, preferredTimescale: 600)
+        // `.invalid` is the movie output's "no limit".
+        let limit = Self.partSec.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? .invalid
+        let fragment = CMTime(seconds: Self.fragmentSec, preferredTimescale: 600)
         let formatInfos = Self.info(camera).formats
         let p = parts
         queue.async {
@@ -274,8 +298,10 @@ final class RacketRecorder: NSObject {
             p.session.sessionPreset = p.session.canSetSessionPreset(preset) ? preset : .high
             if p.session.canAddInput(video) { p.session.addInput(video) }
             if let mic, p.session.canAddInput(mic) { p.session.addInput(mic) }
-            if p.session.canAddOutput(p.movie) { p.movie.maxRecordedDuration = limit; p.session.addOutput(p.movie) }
+            if p.session.canAddOutput(p.movie) { p.session.addOutput(p.movie) }
             p.movie.maxRecordedDuration = limit
+            // A fragment every 10 s (the system default, set here because the rescue depends on it).
+            p.movie.movieFragmentInterval = fragment
             let hevc = p.movie.availableVideoCodecTypes.contains(.hevc)
             if let connection = p.movie.connection(with: .video) {
                 p.movie.setOutputSettings([AVVideoCodecKey: hevc ? AVVideoCodecType.hevc : AVVideoCodecType.h264],
@@ -565,7 +591,7 @@ final class RacketRecorder: NSObject {
             wantsCapture = false
             onInterrupted?(interruption)
         } else if wantsCapture {
-            beginPart()   // the part limit: roll into the next part of the same recording
+            beginPart()   // a Debug part limit (`-racketPartSeconds`): roll into the next part of the same recording
         }
     }
 
@@ -573,12 +599,14 @@ final class RacketRecorder: NSObject {
         savingParts += 1
         Task { @MainActor in
             defer { savingParts -= 1 }
-            if let clip = try? await library.saveRecording(at: url, capturedAt: started) {
+            // Moved into Photos, not copied (prompt 350): a long recording isn't written twice.
+            if let clip = try? await library.saveRecording(at: url, capturedAt: started, moveFile: true) {
                 lastSavedAt = Date()
                 onPartSaved?(clip)
-                try? FileManager.default.removeItem(at: url)   // Photos has its own copy
+                try? FileManager.default.removeItem(at: url)   // already moved; a no-op unless Photos copied it
             }
-            // A part whose save failed is the only copy: kept, for the launch sweep's 24 hours (prompt 332).
+            // A part whose save failed is the only copy: kept. The next launch tries again (`RacketRecordingRescuer`),
+            // and the launch sweep leaves a recording the rescue could not save alone for 30 days.
         }
     }
 
@@ -667,7 +695,7 @@ extension RacketRecorder: AVCaptureFileOutputRecordingDelegate {
     nonisolated func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo url: URL,
                                 from connections: [AVCaptureConnection], error: Error?) {
         let ns = error as NSError?
-        // A file that stopped for a reason (disk full, interruption, the part limit) is usually still playable.
+        // A file that stopped for a reason (disk full, interruption, a Debug part limit) is usually still playable.
         let usable = ns?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool ?? (error == nil)
         let code = ns?.code
         Self.trace("part finished error=\(ns.map { "\($0.domain) \($0.code) \($0.localizedDescription)" } ?? "none") usable=\(usable)")

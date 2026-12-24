@@ -193,8 +193,6 @@ enum RacketStorageCheck {
     static let minimumSec: TimeInterval = 15 * 60
     /// Below this, the room line is amber.
     static let comfortableSec: TimeInterval = 2 * 3600
-    /// Each Photos video part is at most this long, so a crash or full storage loses minutes, not the recording.
-    static let partSec: TimeInterval = 10 * 60
 
     enum Verdict: Equatable, Sendable { case plenty, tight, notEnough }
 
@@ -399,7 +397,8 @@ struct RacketDrillPlan: Equatable, Sendable {
 /// block, a rest or a game is a time range on the one recording, and an interruption is a gap between two parts.
 /// Splitting (step 3) only ever reads these ranges; the Photos originals are never changed.
 struct RacketRecordingLog: Codable, Hashable, Sendable {
-    /// One saved Photos video (a part is cut every `RacketStorageCheck.partSec`, and at every interruption).
+    /// One saved Photos video: a run from a start / resume to a stop / interruption (prompt 350; before it, a part
+    /// was also cut every 10 minutes, so older logs hold several per run).
     struct Asset: Codable, Hashable, Sendable {
         var localIdentifier: String
         var startSec: Double
@@ -603,7 +602,7 @@ enum RacketInterruption: String, Codable, Sendable {
     }
 
     /// An `AVError` code that ended a movie file. `nil` ⇒ not an interruption (finished normally / the part limit).
-    /// -11807 disk full, -11810 maximum duration reached (the part limit), -11811 max file size, -11818 session
+    /// -11807 disk full, -11810 maximum duration reached (a Debug part limit), -11811 max file size, -11818 session
     /// was interrupted, -11819 media services reset.
     static func fromRecordingError(code: Int?) -> RacketInterruption? {
         switch code {
