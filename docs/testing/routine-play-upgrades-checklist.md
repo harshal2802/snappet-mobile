@@ -131,19 +131,22 @@ your data; the three new stored fields are additive.
 33. Quick Session → add a **Timed exercise** → **Free hold** → **Start timer**.
     - [ ] The full-screen timer counts up; Pause, Resume and **Stop & log** work.
 
-## What the automated tests covered (Dec 23, commit 4ea5346)
+## What the automated tests covered (Dec 24, commit ea4143e)
 
 On GitHub's Mac build machines, in the iOS simulator:
 
-- The app builds, and all 4,213 unit tests pass (12 skipped by design). That includes the new logic tests for
-  the timer, the spoken line's wording, focus mode, Order & sets, progression and session notes, and a backup
-  and restore of a session note.
+- The app builds with the review fixes, and all 4,220 unit tests pass (12 skipped by design). That includes
+  the logic tests for the timer, the spoken line's wording and when it is still said, focus mode, Order &
+  sets, progression, session notes and how a dictated take is pieced together, and a backup and restore of a
+  session note.
 - UI tests drive these on the simulator and pass: the full-screen timer with Pause, Resume and Stop & log; a
-  routine opening in focus mode, Normal view and back; Order & sets on a routine; a typed session note that
-  shows on the session's page.
-- Of the whole UI suite (8 groups), groups 3, 4, 7 and 8 passed, plus 11 more workout test classes from the
-  other groups. GitHub was short of Mac machines on Dec 23 and dropped groups 1, 2, 5 and 6 before they
-  started; they were queued again and their results are on the repository's Actions page.
+  routine opening in focus mode, Normal view and back; leaving a drill while its timer runs (it asks, and
+  logs the run); Order & sets on a routine; a typed session note that shows on the session's page.
+- Across the whole UI suite, 311 tests pass and none fail; 35 are skipped by design on a simulator. Seven of
+  the eight groups ran on Dec 23 on the commit before the review fixes; the eighth, and every test of these
+  screens, ran on Dec 24 with the fixes.
+- An independent code review on Dec 24 found 9 issues and no blocker. Eight are fixed here. Open: nothing is
+  said at zero while the phone is locked (that needs a notification).
 
 ## What has not been tried yet
 
