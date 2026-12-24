@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// **"How did it go?"** on the finish screen (prompt 345): a note about the session, **said out loud** (the
@@ -19,6 +20,8 @@ struct SessionFeedbackCard: View {
     @State private var baseBeforeTake = ""
     @State private var loaded = false
     @FocusState private var typing: Bool
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -74,6 +77,14 @@ struct SessionFeedbackCard: View {
             text = SessionFeedback.appended(base: baseBeforeTake, dictated: heard)
         }
         .onDisappear { dictation.stop() }
+        // A call, Siri or leaving the app takes the microphone: end the take, keep what was heard.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { dictation.stop() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: RunLoop.main)) { _ in
+            if dictation.isListening { dictation.stop() }
+        }
     }
 
     private var status: String {
@@ -82,6 +93,8 @@ struct SessionFeedbackCard: View {
             return "Starting…"
         case .listening:
             return "Listening. Tap Stop when you're done."
+        case .finishing:
+            return "Finishing…"
         case .unavailable(let why):
             return why
         case .idle:
@@ -91,9 +104,10 @@ struct SessionFeedbackCard: View {
 
     private func micTapped() {
         if dictation.isListening {
-            dictation.stop()
+            dictation.finish()
             return
         }
+        app.spokenCues.stop()   // a "Time's up" still being said would be written into the note
         typing = false
         baseBeforeTake = text
         Task { await dictation.start() }

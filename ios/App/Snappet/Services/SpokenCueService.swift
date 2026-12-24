@@ -7,17 +7,16 @@ import AVFoundation
 ///
 /// **Audio session.** A line is spoken on `.playback` / `.voicePrompt` with `.duckOthers`: it is heard with
 /// the ring switch on silent (the person turned the cue on in Workout Settings), and their music drops in
-/// volume while it speaks instead of stopping. The session is released when the line ends, so the music
-/// comes back up. `ClipAudioSession` is the app's only other writer of the session; it sets its own category
-/// each time it activates, so the two never leave each other's settings behind.
+/// volume while it speaks instead of stopping. `SharedAudioSession` sets it up off the main thread and puts
+/// it back when the line ends, unless dictation has taken it over by then.
 ///
 /// What to say is decided by the pure `TimerCue`; this type only speaks it. Owned by `AppModel`.
 @MainActor
 final class SpokenCueService: NSObject, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
-    /// The line most recently handed to `speak`.
-    private(set) var lastLine: String?
-    /// How many lines are queued or being spoken. The session is released when it drops to zero.
+    /// Counts `speak` and `stop` calls, so a line overtaken while the session was being set up is not said.
+    private var latest = 0
+    /// How many lines are being spoken. The session is given back when it drops to zero.
     private var pending = 0
 
     override init() {
@@ -29,24 +28,47 @@ final class SpokenCueService: NSObject, AVSpeechSynthesizerDelegate {
     func speak(_ line: String) {
         let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        lastLine = text
+        latest += 1
+        let mine = latest
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers])
-        try? session.setActive(true)
+        Task {
+            await Self.takeSession()
+            say(text, id: mine)
+        }
+    }
+
+    /// Stop talking: something else needs the sound (dictation), or the moment has passed.
+    func stop() {
+        latest += 1
+        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+    }
+
+    private func say(_ text: String, id: Int) {
+        guard id == latest else {
+            releaseIfQuiet()
+            return
+        }
         pending += 1
         synthesizer.speak(AVSpeechUtterance(string: text))
     }
 
-    /// Stop talking (the player closed).
-    func stop() {
-        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
-    }
-
     private func lineEnded() {
         pending = max(0, pending - 1)
+        releaseIfQuiet()
+    }
+
+    private func releaseIfQuiet() {
         guard pending == 0 else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        SharedAudioSession.queue.async { SharedAudioSession.release(.cue) }
+    }
+
+    nonisolated private static func takeSession() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            SharedAudioSession.queue.async {
+                try? SharedAudioSession.take(.cue, category: .playback, mode: .voicePrompt, options: [.duckOthers])
+                continuation.resume()
+            }
+        }
     }
 
     // The synthesizer calls its delegate off the main actor.

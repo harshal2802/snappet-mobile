@@ -195,4 +195,14 @@ final class RoutineQuickEditTests: XCTestCase {
         let out = RoutineQuickEdit.apply(sessionRows: sessionRows(exercises), session: exercises, toRoutine: blocks)
         XCTAssertEqual(out.map(\.exerciseId), ["a", "b"])
     }
+
+    func testOneMoreSetAddedEarlierTodayStaysOutOfTheRoutine() {
+        let blocks = [strength("a", sets: 3), strength("b", sets: 3)]
+        var exercises = session(from: blocks)
+        exercises[0].plannedSets = 4   // "one more set" during the session
+        let r = RoutineQuickEdit.moved(sessionRows(exercises), at: 0, by: 1)   // only reordered
+        let out = RoutineQuickEdit.apply(sessionRows: r, session: exercises, toRoutine: blocks)
+        XCTAssertEqual(out.map(\.exerciseId), ["b", "a"])
+        XCTAssertEqual(out.map(\.sets), [3, 3])
+    }
 }

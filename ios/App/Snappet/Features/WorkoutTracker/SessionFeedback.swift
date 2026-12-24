@@ -27,6 +27,40 @@ enum SessionFeedback {
         return head.hasSuffix("\n") ? head + take : head + " " + take
     }
 
+    /// One dictated take as it comes in. The recognizer reports the whole stretch of speech again with every
+    /// word; after a pause it can start over with only the new words. The finished stretch is kept then, so a
+    /// pause never costs the sentences before it.
+    struct Transcript: Equatable {
+        /// Stretches that are finished.
+        private(set) var settled = ""
+        /// The stretch being recognized, as last reported.
+        private(set) var current = ""
+
+        var text: String { SessionFeedback.appended(base: settled, dictated: current) }
+
+        mutating func hear(_ partial: String) {
+            let new = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !new.isEmpty else { return }
+            if SessionFeedback.startsOver(after: current, new: new) { settled = text }
+            current = new
+        }
+    }
+
+    /// Whether `new` is a fresh stretch of speech and not a correction of `previous`: clearly shorter, and
+    /// made of other words. Under three words there is too little to tell, so it counts as a correction.
+    static func startsOver(after previous: String, new: String) -> Bool {
+        let before = words(previous)
+        let now = words(new)
+        guard before.count >= 3, !now.isEmpty, now.count < before.count else { return false }
+        let known = Set(before)
+        let shared = now.filter { known.contains($0) }.count
+        return shared * 2 < now.count || now.count * 3 <= before.count
+    }
+
+    private static func words(_ text: String) -> [String] {
+        text.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "'" || $0 == "’") }.map(String.init)
+    }
+
     /// One session's note.
     struct Entry: Identifiable, Equatable {
         /// The session's id.

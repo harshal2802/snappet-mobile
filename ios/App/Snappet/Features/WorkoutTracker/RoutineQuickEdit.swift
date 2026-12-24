@@ -129,12 +129,17 @@ enum RoutineQuickEdit {
     static func apply(sessionRows rows: [Row], session exercises: [SessionExercise],
                       toRoutine blocks: [RoutineExercise]) -> [RoutineExercise] {
         let pairs = blockIndexes(for: exercises, in: blocks)
+        let planned = Dictionary(exercises.map { ($0.id, QuickSessionPager.plannedCount(for: $0) ?? 0) },
+                                 uniquingKeysWith: { first, _ in first })
         var reordered: [RoutineExercise] = []
         for row in rows {
             guard let idx = pairs[row.id] else { continue }
             var block = blocks[idx]
             let structured = isStructured(block.discipline, block.timedSpec)
-            if row.setsEditable, !structured, row.sets > 0 { block.sets = min(maxSets, row.sets) }
+            // Only a count changed HERE reaches the routine: one more set added earlier today stays today's.
+            if row.setsEditable, !structured, row.sets > 0, row.sets != planned[row.id] {
+                block.sets = min(maxSets, row.sets)
+            }
             reordered.append(block)
         }
         let paired = Set(pairs.values)

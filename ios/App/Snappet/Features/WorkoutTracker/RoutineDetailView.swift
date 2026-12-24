@@ -27,9 +27,9 @@ struct RoutineDetailView: View {
     @State private var scheduling = false
     /// The "Order & sets" quick edit (prompt 343): reorder the blocks and change their set counts in one list.
     @State private var quickEditing = false
-    /// Completed sessions, newest first: the source of this routine's session notes (prompt 345).
-    @Query(filter: #Predicate<WorkoutSession> { $0.completedAt != nil },
-           sort: \WorkoutSession.startedAt, order: .reverse) private var completedSessions: [WorkoutSession]
+    /// Completed sessions that have a note, newest first: the source of this routine's session notes (prompt 345).
+    @Query(filter: #Predicate<WorkoutSession> { $0.completedAt != nil && $0.feedbackText != nil },
+           sort: \WorkoutSession.startedAt, order: .reverse) private var sessionsWithNotes: [WorkoutSession]
 
     /// The disciplines present, in canonical order — drives the "mixed rhythm" summary chips.
     private var disciplines: [WorkoutDiscipline] {
@@ -38,11 +38,12 @@ struct RoutineDetailView: View {
     }
 
     /// What was said after this routine's sessions, newest first.
-    private var feedback: [SessionFeedback.Entry] {
-        SessionFeedback.entries(routineID: routine.id, routineName: routine.name, sessions: completedSessions)
+    private var notes: [SessionFeedback.Entry] {
+        SessionFeedback.entries(routineID: routine.id, routineName: routine.name, sessions: sessionsWithNotes)
     }
 
     var body: some View {
+        let feedback = notes
         List {
             Section { scheduleCard }
                 .listRowBackground(SnappetColor.surface)

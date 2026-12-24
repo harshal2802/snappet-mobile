@@ -108,4 +108,34 @@ final class SessionFeedbackTests: XCTestCase {
         let text = SessionFeedback.exportText(routineName: "Core", entries: entries, timeZone: utc)
         XCTAssertTrue(text.hasPrefix("My notes after \"Core\" (1 session, newest first)"), text)
     }
+
+    // MARK: - A take as the recognizer reports it
+
+    func testGrowingAndCorrectedPartialsReplaceEachOther() {
+        var t = SessionFeedback.Transcript()
+        for partial in ["Third", "Third set", "Third set was hard", "Third set was hard."] { t.hear(partial) }
+        XCTAssertEqual(t.text, "Third set was hard.")
+        t.hear("The third set was hard")
+        XCTAssertEqual(t.text, "The third set was hard")
+    }
+
+    func testARestartAfterAPauseKeepsTheEarlierSentence() {
+        var t = SessionFeedback.Transcript()
+        t.hear("Third set was hard.")
+        t.hear("Next")
+        t.hear("Next time try 35 seconds")
+        XCTAssertEqual(t.text, "Third set was hard. Next time try 35 seconds")
+    }
+
+    func testAnEmptyFinalResultKeepsWhatWasHeard() {
+        var t = SessionFeedback.Transcript()
+        t.hear("Felt great")
+        t.hear("")
+        XCTAssertEqual(t.text, "Felt great")
+    }
+
+    func testAShortCorrectionIsNotARestart() {
+        XCTAssertFalse(SessionFeedback.startsOver(after: "I am", new: "I'm"))
+        XCTAssertFalse(SessionFeedback.startsOver(after: "the third set was", new: "third set was"))
+    }
 }

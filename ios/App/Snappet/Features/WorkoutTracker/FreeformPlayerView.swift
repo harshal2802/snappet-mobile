@@ -132,6 +132,10 @@ struct FreeformPlayerView: View {
     @AppStorage(RoutineFocus.autoKey) private var focusAuto = true
     /// The "Order & sets" sheet for the running session.
     @State private var quickEditing = false
+    /// The inline timer on screen in focus mode, and what the person tapped while it was running: leaving
+    /// the drill asks about the run first instead of dropping it.
+    @State private var focusTimer = HoldTimerControl()
+    @State private var leavingRun: FocusLeave?
     /// Cross-session prefill per exerciseId, cached so the ~1 Hz body re-render never re-scans history
     /// (history is fixed for the live session). Recomputed on appear + when an exercise is added. (§B)
     @State private var prefills: [String: LastSetLookup.LastTime] = [:]
@@ -2707,12 +2711,43 @@ struct FreeformPlayerView: View {
         return RoutineFocusShell(
             routineName: session.routineName, startedAt: session.startedAt,
             drillName: focusName(ex), position: position, thenName: thenName,
-            onNormalView: { withAnimation { page = .exercise(ex.id); focusOn = false } },
-            onFinish: { finishTapped() },
+            onNormalView: { leaveFocusDrill(.normalView(ex.id)) },
+            onFinish: { leaveFocusDrill(.finish) },
             onEdit: { quickEditing = true },
-            onStep: { id in withAnimation { page = .exercise(id) } },
+            onStep: { id in leaveFocusDrill(.step(id)) },
             hero: { focusHero(ex) })
             .overlay(alignment: .top) { milestoneBanner }
+            .confirmationDialog("The timer is still running", isPresented: leavingRunShown,
+                                titleVisibility: .visible, presenting: leavingRun) { leave in
+                Button("Log \(SetMeasure.formatDuration(leave.seconds)) and go on") {
+                    focusTimer.stopAndLog()
+                    follow(leave.to)
+                }
+                Button("Don't log it", role: .destructive) { follow(leave.to) }
+                Button("Keep timing", role: .cancel) {}
+            }
+    }
+
+    private var leavingRunShown: Binding<Bool> {
+        Binding(get: { leavingRun != nil }, set: { if !$0 { leavingRun = nil } })
+    }
+
+    /// Finish, Normal view or ‹ › in focus mode. With a run on the inline timer it asks first, because the
+    /// timer goes with its drill.
+    private func leaveFocusDrill(_ to: FocusLeave.Destination) {
+        if let seconds = focusTimer.runSeconds {
+            leavingRun = FocusLeave(to: to, seconds: seconds)
+        } else {
+            follow(to)
+        }
+    }
+
+    private func follow(_ to: FocusLeave.Destination) {
+        switch to {
+        case .finish:             finishTapped()
+        case .normalView(let id): withAnimation { page = .exercise(id); focusOn = false }
+        case .step(let id):       withAnimation { page = .exercise(id) }
+        }
     }
 
     /// The hero in focus mode. A simple timed drill gets the hold timer INLINE — the ring is the screen, with
@@ -2726,8 +2761,8 @@ struct FreeformPlayerView: View {
                     .snappetLabel()
                     .accessibilityIdentifier("focus.setLabel")
                 HoldTimerPanel(targetSec: HoldTimer.targetSeconds(for: ex, setIndex: ex.completedSetCount),
-                               ringSize: 260) { seconds, reachedTarget in
-                    if let seconds { logHold(seconds, reachedTarget: reachedTarget, exerciseID: ex.id) }
+                               ringSize: 260, control: focusTimer) { seconds, speakCue in
+                    if let seconds { logHold(seconds, speakCue: speakCue, exerciseID: ex.id) }
                 }
                 // A fresh timer for each set of each drill.
                 .id("focus-hold-\(ex.id)-\(ex.sets.count)")
@@ -2763,8 +2798,12 @@ struct FreeformPlayerView: View {
 
     /// The rest ran out in focus mode: clear it, move on if this drill is done, and say what starts now.
     private func focusRestEnded() {
+        // Back from a locked phone the rest may have ended minutes ago; then nothing is said.
+        var restTarget: TimeInterval?
+        if case .countDown(let target) = restTimer.mode { restTarget = target }
+        let fresh = HoldTimer.speaksCue(reachedTarget: true, elapsed: restTimer.reading.elapsed, target: restTarget)
         dismissRest()   // also advances focus
-        guard spokenTimerCues, let ex = focusExercise, QuickSessionPager.isUnfinished(ex) else { return }
+        guard fresh, spokenTimerCues, let ex = focusExercise, QuickSessionPager.isUnfinished(ex) else { return }
         let planned = QuickSessionPager.plannedCount(for: ex)
         app.spokenCues.speak(TimerCue.restOverLine(drillName: focusName(ex),
                                                    set: planned == nil ? nil : ex.completedSetCount + 1,
@@ -2776,11 +2815,12 @@ struct FreeformPlayerView: View {
     /// The quick edit for the running session: reorder its exercises and change their planned set counts, and
     /// (by default, when it was started from a routine) make the same edit to that saved routine.
     private var quickEditSheet: some View {
-        let before = session.exercises
-        return RoutineQuickEditSheet(
+        RoutineQuickEditSheet(
             title: "Order & sets",
-            rows: RoutineQuickEdit.rows(forSession: before) { focusName($0) },
+            rows: RoutineQuickEdit.rows(forSession: session.exercises) { focusName($0) },
             routineName: routineForSession()?.name) { rows, alsoRoutine in
+                // Read now, not when the sheet opened: a count-down can log a set while it is up.
+                let before = session.exercises
                 session.exercises = RoutineQuickEdit.apply(rows, toSession: before)
                 if alsoRoutine, let routine = routineForSession() {
                     routine.exercises = RoutineQuickEdit.apply(sessionRows: rows, session: before,
@@ -2806,8 +2846,8 @@ struct FreeformPlayerView: View {
                 setLabel: holdSetLabel(ex),
                 targetSec: HoldTimer.targetSeconds(for: ex, setIndex: ex.completedSetCount),
                 nextUp: holdNextUpCaption(ex),
-                onLog: { seconds, reachedTarget in
-                    logHold(seconds, reachedTarget: reachedTarget, exerciseID: target.exerciseID)
+                onLog: { seconds, speakCue in
+                    logHold(seconds, speakCue: speakCue, exerciseID: target.exerciseID)
                 })
         }
     }
@@ -2833,9 +2873,9 @@ struct FreeformPlayerView: View {
 
     /// Log a set timed on the hold timer through the one `appendLog` funnel, then — when the count-down ran
     /// out and the cue is on — say "Time's up" and what is next.
-    private func logHold(_ seconds: TimeInterval, reachedTarget: Bool, exerciseID: UUID) {
+    private func logHold(_ seconds: TimeInterval, speakCue: Bool, exerciseID: UUID) {
         appendLog(SetLog(durationSec: seconds), toExerciseID: exerciseID)
-        guard reachedTarget, spokenTimerCues else { return }
+        guard speakCue, spokenTimerCues else { return }
         let next = TimerCue.nextUp(afterLogOn: exerciseID, in: session.exercises) {
             resolver.name(for: $0.exerciseId, override: $0.displayName)
         }
@@ -3356,6 +3396,17 @@ private struct IntervalRunTarget: Identifiable {
     let spec: TimedExerciseSpec
     let name: String
     var id: UUID { exerciseID }
+}
+
+/// What the person tapped in focus mode while the inline timer was running, and the seconds on its clock.
+private struct FocusLeave {
+    enum Destination {
+        case finish
+        case normalView(UUID)
+        case step(UUID)
+    }
+    let to: Destination
+    let seconds: TimeInterval
 }
 
 /// Which simple timed exercise the full-screen hold timer is open for (prompt 342). `id` is per

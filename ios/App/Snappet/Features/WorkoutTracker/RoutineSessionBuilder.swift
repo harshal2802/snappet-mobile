@@ -75,7 +75,10 @@ enum RoutineSessionBuilder {
             se.timedCategory = re.timedCategory
             // The block's own hold target (prompt 342): the full-screen timer counts down from it.
             se.targetDurationSec = re.targetDurationSec
-        case .run, .dance, .other, .strength, .racket:
+        case .dance, .other:
+            // The same timer runs these, so their target counts down too (and "Next time" judges the same number).
+            se.targetDurationSec = re.targetDurationSec
+        case .run, .strength, .racket:
             break
         }
         return se

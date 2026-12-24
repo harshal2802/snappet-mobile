@@ -1315,6 +1315,8 @@ const nodes = [
     file: "ios/App/Snappet/Features/WorkoutTracker/SessionFeedback.swift", desc: "Prompt 345: the note a person leaves when a session ends, kept per routine over time. Pure (Foundation only; SessionFeedbackTests): cleaned (trim, cut at 4000, nil when empty), appended(base:dictated:) (a dictated take follows what is already written), entries(routineID:routineName:sessions:) (a routine's notes, newest first; a session with no routine id belongs by name) and exportText (heading, then each note under yyyy-MM-dd · N min · N sets — the plain text shared from the routine's page, e.g. to an AI assistant). Stored as WorkoutSession.feedbackText (additive Optional, mirrored in SnappetBackup.WorkoutSessionRow). SessionFeedbackCard ('How did it go?', feedback.text / feedback.mic / feedback.status) sits on the finish screen; RoutineDetailView lists 'Session notes' (routine.feedback.entry, routine.feedback.share); SessionDetailView shows 'Your note' (session.feedback).", tags: ["pure","feedback","notes","routine","share"] },
   { id: "speech-dictation", label: "SpeechDictation", type: "service", group: "core", category: "core", platform: "ios",
     file: "ios/App/Snappet/Services/SpeechDictation.swift", desc: "Prompt 345: voice to text for a session note. SpeechDictation (@MainActor @Observable: state idle / starting / listening / unavailable(why), heard, start(), stop()) over DictationPipeline (NOT on the main actor — SFSpeechRecognizer + an AVAudioEngine microphone tap, whose callbacks arrive on their own queues). ON-DEVICE ONLY: requiresOnDeviceRecognition; where the device or language has no on-device model it reports itself unavailable and the note is typed. No audio is kept; the audio session is put back as it was when the take ends. Needs NSSpeechRecognitionUsageDescription + NSMicrophoneUsageDescription (Info.plist). Not exercised by CI (no microphone): device-pending.", tags: ["speech","dictation","on-device","microphone","swift6"] },
+  { id: "shared-audio-session", label: "SharedAudioSession", type: "service", group: "core", category: "core", platform: "ios",
+    file: "ios/App/Snappet/Services/SharedAudioSession.swift", desc: "Who holds the app's AVAudioSession for a short job: the spoken timer cue (342) or dictation (345). Every change runs on one serial queue (setActive can block 50–200 ms); the newest owner wins, only the current owner can release, and a release restores the earlier settings unless a clip or the camera has set the session up since.", tags: ["audio","session","swift6"] },
 ];
 
 const links = [
@@ -2822,6 +2824,8 @@ const links = [
   { source: "wt-session-feedback", target: "model-workout", type: "persists", label: "WorkoutSession.feedbackText (345)" },
   { source: "wt-routine-detail", target: "wt-session-feedback", type: "uses", label: "Session notes per routine + Share (345)" },
   { source: "wt-session-detail", target: "wt-session-feedback", type: "uses", label: "Your note (345)" },
+  { source: "spoken-cue", target: "shared-audio-session", type: "uses", label: "take / release (.cue)" },
+  { source: "speech-dictation", target: "shared-audio-session", type: "uses", label: "take / release (.dictation)" },
 ];
 
 // Expose for the renderer (also works as an ES module if imported).

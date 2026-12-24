@@ -49,7 +49,8 @@ your data; the three new stored fields are additive.
     - [ ] You hear a voice: **"Time's up. Next up, Arm circles."** (music from another app ducks, then comes back).
     - [ ] The set is logged without a tap, and after any rest the screen moves on to **Arm circles**
           ("Drill 2 of 4"). If a rest ran, the voice says "Rest over. Arm circles." when it ends.
-11. On Arm circles (1:00) tap **Start**, then **Stop & log** after a few seconds.
+11. On Arm circles (1:00) tap **Start**, and after a few seconds tap **Normal view**.
+    - [ ] It asks "The timer is still running". Choose **Keep timing**, then tap **Stop & log**.
     - [ ] The set is logged with the seconds you did. There is no voice (it speaks only when a count-down
           reaches zero).
 12. Now **World's Greatest Stretch** (the ramped one).
@@ -90,7 +91,9 @@ your data; the three new stored fields are additive.
     - [ ] The status reads "Listening. Tap Stop when you're done."
 22. Say a sentence or two.
     - [ ] The words appear in the box while you talk.
-23. Tap **Stop**, then type a few more words by hand. Tap **Record** again, say one more sentence, **Stop**.
+    - [ ] Pause for three seconds in the middle, then go on: the words before the pause are still there.
+23. Tap **Stop** right after your last word (it reads "Finishing…" for a moment, and the last word is there).
+    Then type a few more words by hand. Tap **Record** again, say one more sentence, **Stop**.
     - [ ] The second take is added after what was there. The status reads "Saved with this session."
 24. Tap **Done**.
 
@@ -155,7 +158,7 @@ On GitHub's Mac build machines, in the iOS simulator:
 
 - The next set does not start by itself; you tap Start each time.
 - The voice speaks while Snappet is on screen (the screen is kept awake while a timer runs). With the phone
-  locked or another app in front, the set is logged and the line is spoken when you come back.
+  locked or another app in front nothing is said; the set is logged, in full, when you come back.
 - A ramp is not carried in a routine's QR code.
 - The note is written on the finish screen only; the session's page shows it read-only.
 - Before a public release: the privacy policy does not mention the microphone or speech recognition.

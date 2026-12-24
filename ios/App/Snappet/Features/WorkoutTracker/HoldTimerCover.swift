@@ -8,13 +8,17 @@ import SwiftUI
 /// timer" opens, in place of the stopwatch in the half-height log sheet) and inline in routine focus mode
 /// (prompt 343). The clock is the shared `StopwatchViewModel` (wall-clock-backed; Pause folds the run into
 /// `accumulated`, so Resume neither loses nor double-counts time). Every decision is the pure `HoldTimer`.
+///
+/// `control` lets the host of an INLINE timer see that a run is on and end it, because there the buttons that
+/// leave the drill stay on screen (focus mode's Finish, Normal view and ‹ ›).
 struct HoldTimerPanel: View {
     /// Count down from this many seconds; `nil` ⇒ count up until Stop & log.
     let targetSec: TimeInterval?
     let ringSize: CGFloat
-    /// Called ONCE when the set ends: the seconds to log (`nil` ⇒ nothing worth logging) and whether the
-    /// count-down ran out (the host speaks the "Time's up" cue only then).
-    let onFinish: (_ seconds: TimeInterval?, _ reachedTarget: Bool) -> Void
+    let control: HoldTimerControl?
+    /// Called ONCE when the set ends: the seconds to log (`nil` ⇒ nothing worth logging) and whether to say
+    /// "Time's up" (the count-down ran out just now, `HoldTimer.speaksCue`).
+    let onFinish: (_ seconds: TimeInterval?, _ speakCue: Bool) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,10 +28,11 @@ struct HoldTimerPanel: View {
     /// This instance's keep-awake hold name (prompt 135): per instance, so two timers can't release each other's.
     @State private var awakeID = "holdTimer.\(UUID().uuidString)"
 
-    init(targetSec: TimeInterval?, ringSize: CGFloat = 280,
-         onFinish: @escaping (_ seconds: TimeInterval?, _ reachedTarget: Bool) -> Void) {
+    init(targetSec: TimeInterval?, ringSize: CGFloat = 280, control: HoldTimerControl? = nil,
+         onFinish: @escaping (_ seconds: TimeInterval?, _ speakCue: Bool) -> Void) {
         self.targetSec = targetSec
         self.ringSize = ringSize
+        self.control = control
         self.onFinish = onFinish
         let mode: StopwatchTiming.Mode = targetSec.map { .countDown(targetSec: $0) } ?? .countUp
         _vm = State(initialValue: StopwatchViewModel(mode: mode))
@@ -45,8 +50,12 @@ struct HoldTimerPanel: View {
         .frame(maxWidth: .infinity)
         // Back from under a full-screen cover: the run survived, the display refresh did not (the
         // frozen-timer family, #271). A no-op on first appearance.
-        .onAppear { vm.resumeTicking() }
+        .onAppear {
+            vm.resumeTicking()
+            control?.attach(awakeID, timer: vm) { finish(reachedTarget: false) }
+        }
         .onDisappear {
+            control?.detach(awakeID)
             vm.endTicking()
             screenAwake?.release(awakeID)
         }
@@ -180,7 +189,44 @@ struct HoldTimerPanel: View {
         } else {
             finished = true
         }
-        onFinish(seconds, reachedTarget)
+        onFinish(seconds, HoldTimer.speaksCue(reachedTarget: reachedTarget, elapsed: elapsed, target: targetSec))
+    }
+}
+
+/// The host's handle on an inline `HoldTimerPanel` (focus mode): how long the run on screen has gone, and a
+/// way to end it as Stop & log would. Without it, leaving the drill would throw the run away.
+@MainActor
+final class HoldTimerControl {
+    private var id: String?
+    private var timer: StopwatchViewModel?
+    private var end: (() -> Void)?
+
+    /// Seconds on the clock of a run that is on or paused; `nil` when there is nothing to lose.
+    var runSeconds: TimeInterval? {
+        guard let timer, timer.isRunning || timer.accumulated > 0 else { return nil }
+        let started = timer.startedAt.map { Date.now.timeIntervalSince($0) } ?? 0
+        let elapsed = timer.accumulated + max(0, started)
+        return HoldTimer.loggedSeconds(elapsed: elapsed, target: nil, reachedTarget: false)
+    }
+
+    /// Stop & log the run, if there is one.
+    func stopAndLog() {
+        guard runSeconds != nil else { return }
+        end?()
+    }
+
+    fileprivate func attach(_ id: String, timer: StopwatchViewModel, end: @escaping () -> Void) {
+        self.id = id
+        self.timer = timer
+        self.end = end
+    }
+
+    /// A new panel can appear before the old one goes, so only the attached panel detaches.
+    fileprivate func detach(_ id: String) {
+        guard self.id == id else { return }
+        self.id = nil
+        timer = nil
+        end = nil
     }
 }
 
@@ -197,8 +243,8 @@ struct HoldTimerCover: View {
     let targetSec: TimeInterval?
     /// "Next up: Forehand bounce" — what the voice will say when this set ends; `nil` hides the line.
     let nextUp: String?
-    /// Logs the set: the seconds held, and whether the count-down ran out.
-    let onLog: (_ seconds: TimeInterval, _ reachedTarget: Bool) -> Void
+    /// Logs the set: the seconds held, and whether to say "Time's up".
+    let onLog: (_ seconds: TimeInterval, _ speakCue: Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -217,8 +263,8 @@ struct HoldTimerCover: View {
                         .accessibilityIdentifier("holdTimer.name")
                     Text(setLabel).snappetLabel()
                 }
-                HoldTimerPanel(targetSec: targetSec) { seconds, reachedTarget in
-                    if let seconds { onLog(seconds, reachedTarget) }
+                HoldTimerPanel(targetSec: targetSec) { seconds, speakCue in
+                    if let seconds { onLog(seconds, speakCue) }
                     dismiss()
                 }
                 if let nextUp {

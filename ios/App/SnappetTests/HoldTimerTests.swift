@@ -133,4 +133,21 @@ final class HoldTimerTests: XCTestCase {
         let se = RoutineSessionBuilder.sessionExercise(from: block, defaultUnit: .kg)
         XCTAssertNil(se.targetDurationSec)
     }
+
+    // MARK: - The review's findings (prompt 342 follow-up)
+
+    func testTheCueIsOnlySpokenWhenTheCountDownJustRanOut() {
+        XCTAssertTrue(HoldTimer.speaksCue(reachedTarget: true, elapsed: 30.2, target: 30))
+        XCTAssertFalse(HoldTimer.speaksCue(reachedTarget: true, elapsed: 95, target: 30), "found on unlock, minutes late")
+        XCTAssertFalse(HoldTimer.speaksCue(reachedTarget: false, elapsed: 12, target: 30), "Stop & log")
+        XCTAssertFalse(HoldTimer.speaksCue(reachedTarget: true, elapsed: 12, target: nil))
+    }
+
+    func testADanceBlockCountsDownFromItsTargetToo() {
+        let block = RoutineExercise(exerciseId: "adhoc-duration", sets: 1, reps: "", restSeconds: 0,
+                                    displayName: "Salsa", discipline: .dance, targetDurationSec: 600)
+        let se = RoutineSessionBuilder.sessionExercise(from: block, defaultUnit: .kg)
+        XCTAssertEqual(HoldTimer.targetSeconds(for: se), 600)
+        XCTAssertEqual(SetProgression.holdTarget(of: block), 600, "the timer and Next time use the same number")
+    }
 }

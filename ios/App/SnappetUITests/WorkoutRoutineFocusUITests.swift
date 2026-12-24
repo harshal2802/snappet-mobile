@@ -132,6 +132,29 @@ final class WorkoutRoutineFocusUITests: XCTestCase {
         XCTAssertTrue(position.waitUntil(NSPredicate(format: "label BEGINSWITH 'Drill 2 of '")), position.label)
     }
 
+    /// Leaving a drill while its inline timer runs asks about the run; it is not thrown away.
+    func testLeavingARunningTimerInFocusModeAsksAndLogsIt() {
+        app.launchArguments += ["-uiTestRoutineFocus"]
+        app.launchOnTestStore()
+        openWorkoutTracker()
+        openFirstRoutineDetail()
+        let exit = app.buttons["focus.exit"]
+        XCTAssertTrue(app.tap(app.buttons["Start Workout"], until: exit, timeout: 10),
+                      "a routine should open in focus mode")
+        let stop = app.buttons["holdTimer.stop"]
+        XCTAssertTrue(app.tap(app.buttons["holdTimer.start"], until: stop, timeout: 8), "Start should begin the run")
+        XCTAssertTrue(app.staticTexts["holdTimer.time"].waitUntil(NSPredicate(format: "label != '1:00'")))
+
+        let log = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Log ' AND label ENDSWITH 'and go on'")).firstMatch
+        XCTAssertTrue(app.tap(exit, until: log, timeout: 8), "leaving a running timer should ask first")
+        snap("01-leave-running-timer")
+        log.tap()
+        XCTAssertTrue(app.buttons["freeform.addExercise"].waitForExistence(timeout: 8), "then go to the normal view")
+        let row = app.descendants(matching: .any).matching(identifier: "freeform.setRow").firstMatch
+        app.scrollIntoView(row)
+        XCTAssertTrue(row.exists, "the run should be logged as a set")
+    }
+
     func testATestLaunchWithoutTheFocusArgumentOpensARoutineOnThePager() {
         app.launchOnTestStore()
         openWorkoutTracker()

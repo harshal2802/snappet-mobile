@@ -18,6 +18,8 @@ final class SpeechDictation {
         case idle
         case starting
         case listening
+        /// The person tapped Stop; the last words are still being written.
+        case finishing
         /// Dictation can't run; the text says why, in words for the person.
         case unavailable(String)
     }
@@ -29,14 +31,18 @@ final class SpeechDictation {
     @ObservationIgnored private var pipeline: DictationPipeline?
     /// Counts takes, so a late callback from an earlier take is ignored.
     @ObservationIgnored private var take = 0
+    /// The take so far: finished stretches of speech, then the one still being recognized.
+    @ObservationIgnored private var transcript = SessionFeedback.Transcript()
 
-    var isListening: Bool { state == .listening || state == .starting }
+    /// A take is running or winding down: the note is not typed into meanwhile.
+    var isListening: Bool { state == .listening || state == .starting || state == .finishing }
 
     /// Start a take. Asks for the two permissions the first time.
     func start() async {
         guard !isListening else { return }
         state = .starting
         heard = ""
+        transcript = SessionFeedback.Transcript()
         take += 1
         let mine = take
         guard await DictationPipeline.permitted() else {
@@ -47,19 +53,37 @@ final class SpeechDictation {
         guard mine == take, state == .starting else { return }
         let pipeline = DictationPipeline()
         do {
-            try pipeline.start(onEvent: Self.relay(to: self, take: mine))
+            try await pipeline.start(onEvent: Self.relay(to: self, take: mine))
+            guard mine == take else {   // stopped while the microphone was starting
+                pipeline.stop()
+                return
+            }
             self.pipeline = pipeline
             state = .listening
-        } catch let error as DictationPipeline.Failure {
-            pipeline.stop()
-            state = .unavailable(error.message)
         } catch {
-            pipeline.stop()
-            state = .unavailable("Dictation couldn't start. You can type the note instead.")
+            guard mine == take else { return }
+            state = .unavailable((error as? DictationPipeline.Failure)?.message
+                                 ?? "Dictation couldn't start. You can type the note instead.")
         }
     }
 
-    /// End the take. What was heard stays in `heard`.
+    /// The person tapped Stop. The microphone stops now; the recognizer gets a moment to write the last words.
+    func finish() {
+        guard state == .listening, let pipeline else {
+            stop()
+            return
+        }
+        state = .finishing
+        pipeline.endInput()
+        let mine = take
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let self, mine == self.take else { return }
+            self.stop()
+        }
+    }
+
+    /// End the take at once (the screen closed, a call came in). What was heard stays in `heard`.
     func stop() {
         take += 1
         pipeline?.stop()
@@ -80,14 +104,13 @@ final class SpeechDictation {
         guard mine == take else { return }
         switch event {
         case .text(let text, let isFinal):
-            heard = text
+            transcript.hear(text)
+            heard = transcript.text
             if isFinal { stop() }
-        case .ended:
-            stop()
         case .failed:
-            let hadText = !heard.isEmpty
+            let silent = heard.isEmpty && state != .finishing
             stop()
-            if !hadText {
+            if silent {
                 state = .unavailable("Dictation stopped before it heard anything. Check that Dictation is on in Settings → General → Keyboard, or type the note.")
             }
         }
@@ -95,12 +118,12 @@ final class SpeechDictation {
 }
 
 /// The microphone → recognizer pipeline. Not on the main actor: its callbacks arrive on audio and
-/// recognizer queues. One instance runs one take.
+/// recognizer queues, and its own state is only touched on `SharedAudioSession.queue`. One instance runs one
+/// take.
 final class DictationPipeline: @unchecked Sendable {
     enum Event: Sendable {
         case text(String, isFinal: Bool)
         case failed
-        case ended
     }
 
     struct Failure: Error {
@@ -108,12 +131,11 @@ final class DictationPipeline: @unchecked Sendable {
     }
 
     private let engine = AVAudioEngine()
+    /// Kept for the whole take: the recognition task needs its recognizer alive.
+    private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var tapInstalled = false
-    /// The audio session as it was before the take, put back when the take ends.
-    private var before: (category: AVAudioSession.Category, mode: AVAudioSession.Mode,
-                         options: AVAudioSession.CategoryOptions)?
 
     /// Ask for (or read) the speech-recognition and microphone permissions.
     static func permitted() async -> Bool {
@@ -126,8 +148,33 @@ final class DictationPipeline: @unchecked Sendable {
         return await AVCaptureDevice.requestAccess(for: .audio)
     }
 
-    /// Start listening. Throws a `Failure` with words for the person when dictation can't run here.
-    func start(onEvent: @escaping @Sendable (Event) -> Void) throws {
+    /// Start listening, off the main thread. Throws a `Failure` with words for the person when dictation
+    /// can't run here.
+    func start(onEvent: @escaping @Sendable (Event) -> Void) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            SharedAudioSession.queue.async {
+                do {
+                    try self.begin(onEvent: onEvent)
+                    continuation.resume()
+                } catch {
+                    self.tearDown()
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Stop the microphone; the recognizer finishes what it already has and reports a final result.
+    func endInput() {
+        SharedAudioSession.queue.async { self.stopMicrophone() }
+    }
+
+    /// Stop listening and give the microphone back.
+    func stop() {
+        SharedAudioSession.queue.async { self.tearDown() }
+    }
+
+    private func begin(onEvent: @escaping @Sendable (Event) -> Void) throws {
         let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
         guard let recognizer, recognizer.isAvailable else {
             throw Failure(message: "Dictation isn't available right now. You can type the note instead.")
@@ -136,10 +183,9 @@ final class DictationPipeline: @unchecked Sendable {
             throw Failure(message: "On-device dictation isn't available on this device or in this language. You can type the note instead.")
         }
 
-        let audio = AVAudioSession.sharedInstance()
-        before = (audio.category, audio.mode, audio.categoryOptions)
-        try audio.setCategory(.record, mode: .measurement, options: [.duckOthers])
-        try audio.setActive(true, options: .notifyOthersOnDeactivation)
+        self.recognizer = recognizer
+
+        try SharedAudioSession.take(.dictation, category: .record, mode: .measurement, options: [.duckOthers])
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
@@ -164,31 +210,26 @@ final class DictationPipeline: @unchecked Sendable {
             if let result {
                 onEvent(.text(result.bestTranscription.formattedString, isFinal: result.isFinal))
             }
-            if error != nil {
-                onEvent(.failed)
-            } else if result?.isFinal == true {
-                onEvent(.ended)
-            }
+            if error != nil { onEvent(.failed) }
         }
     }
 
-    /// Stop listening and give the microphone back.
-    func stop() {
+    private func stopMicrophone() {
         if engine.isRunning { engine.stop() }
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
             tapInstalled = false
         }
         request?.endAudio()
+    }
+
+    private func tearDown() {
+        stopMicrophone()
         task?.cancel()
         task = nil
         request = nil
-        let audio = AVAudioSession.sharedInstance()
-        try? audio.setActive(false, options: .notifyOthersOnDeactivation)
-        if let before {
-            try? audio.setCategory(before.category, mode: before.mode, options: before.options)
-            self.before = nil
-        }
+        recognizer = nil
+        SharedAudioSession.release(.dictation)
     }
 }
 

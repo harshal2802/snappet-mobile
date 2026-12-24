@@ -74,6 +74,15 @@ enum HoldTimer {
         return elapsed >= 0.5 ? elapsed : nil
     }
 
+    /// Whether the voice still says "Time's up" for a count-down that ran out. The app only notices zero while
+    /// it is on screen, so after a locked phone the moment can be minutes old: past a few seconds it stays quiet.
+    static func speaksCue(reachedTarget: Bool, elapsed: TimeInterval, target: TimeInterval?) -> Bool {
+        guard reachedTarget, let target else { return false }
+        return elapsed - target <= cueGraceSec
+    }
+
+    static let cueGraceSec: TimeInterval = 3
+
     /// The ring's filled share, 0…1. A count-down drains from full to empty; a count-up sweeps once a minute.
     static func ringFraction(elapsed: TimeInterval, target: TimeInterval?) -> Double {
         if let target, target > 0 {

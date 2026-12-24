@@ -15032,3 +15032,17 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
 - **Not verified here:** dictation needs a microphone and the on-device model; CI has neither. Typing, storage,
   the routine's list and the share text are covered by unit and UI tests.
 
+## 2026-12-24 — Routine play upgrades: what an independent review changed (prompts 342–345)
+
+- **Leaving a drill with its inline timer running asks first** (Log it / Don't log it / Keep timing). In focus mode
+  Finish, Normal view and ‹ › stay on screen beside the timer, and used to drop the run; with nothing logged yet,
+  Finish even discarded the session. `HoldTimerControl` is the player's handle on the inline panel.
+- **A late "Time's up" is not said.** The app only notices zero while it is on screen; more than 3 s late the voice
+  stays quiet. **Not done:** a notification at zero for a locked phone (it needs its own permission ask).
+- **`SharedAudioSession`** owns the audio session for the cue and for dictation: off the main thread, newest owner
+  wins, only the owner gives it back, and the earlier settings are restored.
+- **Dictation:** Stop lets the recognizer write the last words (up to 1.5 s); a recognizer that starts over after a
+  pause no longer replaces the earlier sentences (`SessionFeedback.Transcript`); a call or leaving the app ends
+  the take.
+- **"Also update the routine"** writes only the set counts changed in the sheet. **Dance / other** blocks count down
+  from their target like timed ones. The routine page loads only the sessions that have a note.
