@@ -83,6 +83,23 @@ final class RacketRecordingRescueTests: XCTestCase {
         XCTAssertEqual(l.rescuePlace(fileStartedAt: l.startedAt.addingTimeInterval(0.5))?.runIndex, 0)
     }
 
+    /// An interruption that ends seconds later (review finding): each run keeps its own video.
+    func testAQuickStopAndResumeKeepTheirOwnVideos() {
+        // Recorded 0 to 5 s and saved; resumed at 10 s, then the app was killed.
+        var l = makeLog(runs: [(0, 5), (10, nil)])
+        l.assets = [.init(localIdentifier: "first", startSec: 0.4, durationSec: 4.6)]
+        XCTAssertTrue(l.attachRescued(localIdentifier: "second", fileStartedAt: l.startedAt.addingTimeInterval(10.6),
+                                      durationSec: 600))
+        XCTAssertEqual(l.assets.map(\.localIdentifier), ["first", "second"])
+        XCTAssertEqual(l.runs[0].endSec, 5)
+        XCTAssertEqual(l.runs[1].endSec ?? -1, 610.6, accuracy: 0.001)
+
+        // The first run's own video was the one that wasn't saved: it isn't given to the run after it.
+        let both = makeLog(runs: [(0, 5), (7, nil)])
+        XCTAssertEqual(both.rescuePlace(fileStartedAt: both.startedAt.addingTimeInterval(0.6), durationSec: 4)?.runIndex, 0)
+        XCTAssertEqual(both.rescuePlace(fileStartedAt: both.startedAt.addingTimeInterval(7.4), durationSec: 90)?.runIndex, 1)
+    }
+
     func testAFileFromBeforeOrAfterTheRecordingIsNotPlaced() {
         let l = makeLog(runs: [(0, 600)])
         XCTAssertNil(l.rescuePlace(fileStartedAt: l.startedAt.addingTimeInterval(-120)), "before it began")

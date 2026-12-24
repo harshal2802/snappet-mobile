@@ -77,19 +77,32 @@ extension RacketRecordingLog {
 
     /// Where a file that started at `fileStartedAt` belongs on this recording; nil when it isn't this recording's.
     ///
-    /// It belongs to the last run that had begun by then (within the tolerance) and, if that run was closed, had
-    /// not ended before the file started. A file this recording already holds a video for (one that starts within
-    /// the tolerance of it) is not placed again.
-    func rescuePlace(fileStartedAt: Date,
+    /// The camera creates a run's file just after the run begins, so it belongs to the last run that had begun by
+    /// then (a second's slack), else to the first that began within the tolerance after it; a closed run must not
+    /// have ended before the file started. So a stop and a quick resume, seconds apart, keep their own videos.
+    /// A file this recording already holds the video of (it covers the same stretch) is not placed again.
+    func rescuePlace(fileStartedAt: Date, durationSec: Double? = nil,
                      toleranceSec: Double = RacketRecordingRescuePlanner.toleranceSec) -> RescuePlace? {
         let t = fileStartedAt.timeIntervalSince(startedAt)
         guard t >= -toleranceSec else { return nil }
         let start = max(0, t)
-        guard !assets.contains(where: { abs($0.startSec - start) <= toleranceSec }) else { return nil }
-        guard let i = runs.lastIndex(where: { run in
-            run.startSec <= start + toleranceSec && (run.endSec.map { $0 + toleranceSec >= start } ?? true)
-        }) else { return nil }
+        guard !assets.contains(where: { Self.sameStretch($0, start: start, durationSec: durationSec) }) else { return nil }
+        func fits(_ run: Run) -> Bool { run.endSec.map { $0 + toleranceSec >= start } ?? true }
+        guard let i = runs.lastIndex(where: { $0.startSec <= start + 1 && fits($0) })
+            ?? runs.firstIndex(where: { $0.startSec > start + 1 && $0.startSec <= start + toleranceSec && fits($0) })
+        else { return nil }
         return RescuePlace(runIndex: i, startSec: start, distanceSec: abs(runs[i].startSec - start))
+    }
+
+    /// A saved video covers the file's stretch: they share more than half of the shorter one. With a length missing,
+    /// the file's start falls inside the video, or within two seconds of its start.
+    private static func sameStretch(_ asset: Asset, start: Double, durationSec: Double?) -> Bool {
+        let length = asset.durationSec ?? 0, fileLength = durationSec ?? 0
+        guard length > 0, fileLength > 0 else {
+            return abs(asset.startSec - start) <= 2 || (start >= asset.startSec && start < asset.startSec + length)
+        }
+        let shared = min(asset.startSec + length, start + fileLength) - max(asset.startSec, start)
+        return shared > min(length, fileLength) / 2
     }
 
     /// Put a rescued video on this recording: the run it was recorded in then ends where the video ends, as
@@ -103,7 +116,8 @@ extension RacketRecordingLog {
     mutating func attachRescued(localIdentifier: String, fileStartedAt: Date, durationSec: Double?,
                                 toleranceSec: Double = RacketRecordingRescuePlanner.toleranceSec) -> Bool {
         guard !assets.contains(where: { $0.localIdentifier == localIdentifier }),
-              let place = rescuePlace(fileStartedAt: fileStartedAt, toleranceSec: toleranceSec) else { return false }
+              let place = rescuePlace(fileStartedAt: fileStartedAt, durationSec: durationSec,
+                                      toleranceSec: toleranceSec) else { return false }
         assets.append(.init(localIdentifier: localIdentifier, startSec: place.startSec, durationSec: durationSec))
         assets.sort { $0.startSec < $1.startSec }
 
@@ -144,9 +158,9 @@ extension RacketRecordingRescuePlanner {
 
     /// The recording a file that started at `fileStartedAt` belongs to: the one whose run starts closest to it.
     /// nil ⇒ none fits (the video is still saved to Photos; it just isn't attached to a match).
-    static func owner(fileStartedAt: Date, among recordings: [Recording]) -> Recording? {
+    static func owner(fileStartedAt: Date, durationSec: Double? = nil, among recordings: [Recording]) -> Recording? {
         recordings
-            .compactMap { r in r.log.rescuePlace(fileStartedAt: fileStartedAt).map { (r, $0.distanceSec) } }
+            .compactMap { r in r.log.rescuePlace(fileStartedAt: fileStartedAt, durationSec: durationSec).map { (r, $0.distanceSec) } }
             .min { $0.1 < $1.1 }?
             .0
     }

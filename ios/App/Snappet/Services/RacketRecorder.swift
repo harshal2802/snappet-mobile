@@ -606,7 +606,7 @@ final class RacketRecorder: NSObject {
                 try? FileManager.default.removeItem(at: url)   // already moved; a no-op unless Photos copied it
             }
             // A part whose save failed is the only copy: kept. The next launch tries again (`RacketRecordingRescuer`),
-            // and the launch sweep leaves it alone for its 24 hours (prompt 332).
+            // and the launch sweep leaves a recording the rescue could not save alone for 30 days.
         }
     }
 

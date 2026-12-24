@@ -132,6 +132,8 @@ struct RacketStorageSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var quality: RacketRecordingQuality = .hd1080
     @State private var storage: (free: Int64, total: Int64)?
+    /// Free space has been read (or can't be): Continue waits for it, so a nearly full phone can't slip past the check.
+    @State private var spaceRead = false
     @State private var denied = false
     @State private var asking = false
     @State private var configured = false
@@ -225,7 +227,7 @@ struct RacketStorageSheet: View {
                         Text("Continue").frame(maxWidth: .infinity, minHeight: 30)
                     }
                     .buttonStyle(SnappetWidePrimaryStyle())
-                    .disabled(verdict == .notEnough || asking)
+                    .disabled(!spaceRead || verdict == .notEnough || asking)
                     .accessibilityIdentifier("racket.storage.continue")
                     Text("A match starts recording now. A drill checks the camera first.")
                         .font(SnappetType.detail).foregroundStyle(SnappetColor.textSecondary)
@@ -247,9 +249,13 @@ struct RacketStorageSheet: View {
             configured = true
             quality = defaultQuality
             storage = RacketRecorder.testStorage
+            spaceRead = storage != nil
         }
         // Off the main thread (prompt 350): this sheet also opens over a running recording ("Free space").
-        .task { storage = await RacketRecorder.storageInBackground() ?? storage }
+        .task {
+            storage = await RacketRecorder.storageInBackground() ?? storage
+            spaceRead = true
+        }
     }
 
     /// "About 1 h 50 min", "About 5 h · tracking still works" (TtStorage).

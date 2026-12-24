@@ -102,6 +102,7 @@ final class MediaLibraryService: Sendable {
     ///
     /// `moveFile`: see `saveVideoToPhotos` (the racket camera's long recordings, prompt 350).
     func saveRecording(at url: URL, capturedAt openedAt: Date, moveFile: Bool = false) async throws -> RecordedClip {
+        let finishedAt = Date()   // before the save, which can take seconds and would push the start late
         let cmDuration = try? await AVURLAsset(url: url).load(.duration)
         let durationSec = cmDuration
             .map(CMTimeGetSeconds)
@@ -123,7 +124,7 @@ final class MediaLibraryService: Sendable {
                   "\(String(format: "%.1f", durationSec ?? 0))s")
         }
         #endif
-        let startedAt = durationSec.map { max(openedAt, Date().addingTimeInterval(-$0)) } ?? openedAt
+        let startedAt = durationSec.map { max(openedAt, finishedAt.addingTimeInterval(-$0)) } ?? openedAt
         return RecordedClip(localIdentifier: id, capturedAt: startedAt, durationSec: durationSec)
     }
 

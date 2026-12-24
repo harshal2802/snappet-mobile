@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Photos
 import SwiftData
+import UIKit
 import os
 
 private let racketRescueLog = Logger(subsystem: "com.snappet.app", category: "RacketRecordingRescue")
@@ -13,12 +14,17 @@ private let racketRescueLog = Logger(subsystem: "com.snappet.app", category: "Ra
 /// log, and a clip row like any saved part). Everything it decides is in the planner.
 ///
 /// It never asks for Photos access (a launch must not open a permission prompt): without it the files stay where
-/// they are, for the next launch or the sweep's 24 hours.
+/// they are, for the next launch. A file it could not save is kept for 30 days of such tries, not the sweep's 24 hours:
+/// it is the only copy of a whole recording.
 @MainActor
 enum RacketRecordingRescuer {
-    /// Start the rescue for this launch and return at once; the leftover sweep (`TempFileSweeper`) runs after it,
-    /// so a recording older than the sweep's 24 hours is rescued before the sweep could delete it. Neither runs on
-    /// a test launch or in the unit-test host.
+    /// Waits for the app to become active; nil once it has.
+    private static var activation: NSObjectProtocol?
+
+    /// List the files now and rescue them once the app is first on screen; the leftover sweep (`TempFileSweeper`)
+    /// runs after the rescue, so it can't delete a recording that is about to be saved. A launch in the background
+    /// (an App Intent) does neither until the app is opened: iOS could cut a long save off. Neither runs on a test
+    /// launch or in the unit-test host. Call from the app's `init`, before the app can be active.
     static func startAtLaunch(container: ModelContainer,
                               arguments: [String] = ProcessInfo.processInfo.arguments,
                               environment: [String: String] = ProcessInfo.processInfo.environment) {
@@ -28,12 +34,21 @@ enum RacketRecordingRescuer {
         // Listed now, before any screen can start a recording of this launch.
         let directory = FileManager.default.temporaryDirectory
         let found = RacketRecordingRescuePlanner.candidates(list(directory), now: Date())
-        Task { @MainActor in
-            if !found.isEmpty {
-                let saved = await rescue(found, in: directory, context: container.mainContext)
-                racketRescueLog.info("rescued \(saved, privacy: .public) of \(found.count, privacy: .public) unsaved racket recordings")
+        activation = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
+                                                            object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                guard let token = RacketRecordingRescuer.activation else { return }
+                RacketRecordingRescuer.activation = nil
+                NotificationCenter.default.removeObserver(token)
+                Task { @MainActor in
+                    var unsaved: Set<String> = []
+                    if !found.isEmpty {
+                        unsaved = await RacketRecordingRescuer.rescue(found, in: directory, context: container.mainContext)
+                        racketRescueLog.info("rescued \(found.count - unsaved.count, privacy: .public) of \(found.count, privacy: .public) unsaved racket recordings")
+                    }
+                    TempFileSweeper.startAtLaunch(arguments: arguments, environment: environment, unsaved: unsaved)
+                }
             }
-            TempFileSweeper.startAtLaunch(arguments: arguments, environment: environment)
         }
     }
 
@@ -52,16 +67,16 @@ enum RacketRecordingRescuer {
         }
     }
 
-    /// Save each file into Photos and attach it. Returns how many were saved.
+    /// Save each file into Photos and attach it. Returns the names that could not be saved.
     static func rescue(_ files: [RacketRecordingRescuePlanner.File], in directory: URL,
-                       context: ModelContext) async -> Int {
+                       context: ModelContext) async -> Set<String> {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else {
             racketRescueLog.notice("\(files.count, privacy: .public) unsaved racket recordings wait: no Photos access")
-            return 0
+            return Set(files.map(\.name))
         }
         let library = MediaLibraryService()
-        var saved = 0
+        var unsaved: Set<String> = []
         for file in files {
             let url = directory.appendingPathComponent(file.name)
             // Precise timing: a file that was never closed has its length in its fragments, not in its header.
@@ -70,8 +85,8 @@ enum RacketRecordingRescuer {
             guard let durationSec = duration.map(CMTimeGetSeconds), durationSec.isFinite,
                   durationSec >= RacketRecordingRescuePlanner.minimumDurationSec,
                   let startedAt = RacketRecordingRescuePlanner.startedAt(file, durationSec: durationSec) else {
-                // Nothing playable in it: left for the sweep.
-                racketRescueLog.notice("an unsaved racket recording does not play: left for the sweep")
+                racketRescueLog.notice("an unsaved racket recording does not play: kept for the next launch")
+                unsaved.insert(file.name)
                 continue
             }
             // Moved, not copied: it can be many gigabytes. If Photos won't take the file as it is (it was never
@@ -83,18 +98,19 @@ enum RacketRecordingRescuer {
             }
             guard let id else {
                 racketRescueLog.error("an unsaved racket recording could not be saved to Photos: kept for the next launch")
+                unsaved.insert(file.name)
                 continue
             }
-            saved += 1
             attach(localIdentifier: id, startedAt: startedAt, durationSec: durationSec, context: context)
         }
-        return saved
+        return unsaved
     }
 
     /// The same video and sound written again as a closed movie file (passthrough: nothing is re-encoded), next to
-    /// the original. nil when it can't be written (no room, or nothing playable).
+    /// the original. Its own name, not the recorder's: a copy left by a kill is swept, never rescued as a second
+    /// recording. nil when it can't be written (no room, or nothing playable).
     private static func rewritten(_ url: URL, in directory: URL) async -> URL? {
-        let out = directory.appendingPathComponent("\(RacketRecordingRescuePlanner.prefix)\(UUID().uuidString).mov")
+        let out = directory.appendingPathComponent("snappet-rescue-\(UUID().uuidString).mov")
         guard let session = AVAssetExportSession(asset: AVURLAsset(url: url), presetName: AVAssetExportPresetPassthrough)
         else { return nil }
         do {
@@ -124,7 +140,8 @@ enum RacketRecordingRescuer {
                 }
             }
         }
-        guard let owner = RacketRecordingRescuePlanner.owner(fileStartedAt: startedAt, among: recordings),
+        guard let owner = RacketRecordingRescuePlanner.owner(fileStartedAt: startedAt, durationSec: durationSec,
+                                                             among: recordings),
               let session = sessions.first(where: { $0.id == owner.sessionID }),
               let index = session.exercises.firstIndex(where: { $0.id == owner.exerciseID }),
               var log = session.exercises[index].racketRecordingLog,

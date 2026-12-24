@@ -14978,9 +14978,19 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
     extends such a run, its cut-off block / rest / game range and `endedAt`. Unit-tested both ways.
   - **The launch sweep (prompt 332) now starts after the rescue**, or it could delete a recording older than
     its 24 hours before the rescue saved it.
-  - **It never asks for Photos access at launch.** Without access the file waits; the sweep's 24 hours apply.
+  - **It never asks for Photos access at launch.** Without access the file waits, up to 30 days (below).
   - **Known limit, accepted:** no notice in the app that a video was recovered; a file Photos refuses and
-    the passthrough rewrite can't fix stays 24 hours and is then deleted, as an unsaved part was before.
+    the passthrough rewrite can't fix stays 30 days and is then deleted.
 - **Not verified:** written on a Linux machine: no compile, no simulator, no phone. Owed on a phone: the
   hitch before / after, one video past 10 minutes, the save at 4K, the force-quit rescue (and whether
   Photos takes an unclosed file directly or needs the rewrite).
+- **After an independent review (2026-12-24), before any phone test:**
+  - A recording the rescue could not save is kept 30 days, not 24 hours: the sweep ran right after a failed rescue
+    and would have deleted the only copy of a whole match.
+  - A file goes to the last run that began before it, and counts as already saved only when a saved video covers the
+    same stretch. The 15 s window refused, or misplaced, the video of a recording resumed within 15 seconds.
+  - The rescue and the sweep wait until the app is on screen, so a background launch (an App Intent) can't start a
+    long save that iOS cuts off. The files are still listed at launch.
+  - The rewritten copy has its own name (`snappet-rescue-`), so a leftover is swept, not rescued twice.
+  - Continue on the storage sheet waits for the free-space read. `saveRecording` takes the end time before the save.
+  - Not done: a rescued video that fits no recording is only in Photos, with a log line.

@@ -22,6 +22,7 @@ final class TempFileSweepTests: XCTestCase {
         let names = [
             "snappet-\(id).mov",          // CameraController
             "snappet-racket-\(id).mov",   // RacketRecorder
+            "snappet-rescue-\(id).mov",   // RacketRecordingRescuer, a rewritten copy
             "snappet-studio-\(id).mp4",   // StudioComposer
             "snappet-clip-\(id).mp4",     // ClipShareService (re-encode)
             "snappet-clip-\(id).mov",     // ClipShareService (passthrough)
@@ -141,6 +142,20 @@ final class TempFileSweepTests: XCTestCase {
         let recent = entry("gpick-\(id).mp4", modifiedAt: now.addingTimeInterval(-120))
         XCTAssertTrue(Planner.plan([recent], now: now).names.isEmpty)
         XCTAssertEqual(Planner.plan([recent], now: now, minimumAge: 60).names, ["gpick-\(id).mp4"])
+    }
+
+    /// A recording the launch rescue could not save is the only copy of a whole match (prompt 350): 30 days.
+    func testARecordingTheRescueCouldNotSaveIsKeptForThirtyDays() {
+        let name = "snappet-racket-\(id).mov"
+        func planned(days: Double, unsaved: Set<String>) -> [String] {
+            Planner.plan([entry(name, modifiedAt: now.addingTimeInterval(-days * 24 * 60 * 60))], now: now,
+                         unsaved: unsaved).names
+        }
+        XCTAssertEqual(planned(days: 2, unsaved: []), [name])
+        XCTAssertEqual(planned(days: 2, unsaved: [name]), [])
+        XCTAssertEqual(planned(days: 29, unsaved: [name]), [])
+        XCTAssertEqual(planned(days: 31, unsaved: [name]), [name])
+        XCTAssertEqual(planned(days: 2, unsaved: ["snappet-racket-other.mov"]), [name])
     }
 
     func testAnEmptyListingPlansNothing() {
