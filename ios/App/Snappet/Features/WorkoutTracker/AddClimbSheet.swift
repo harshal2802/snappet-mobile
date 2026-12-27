@@ -133,6 +133,10 @@ struct AddClimbSheet: View {
             }
             .presentationDetents([.medium, .large], selection: $detent)
         }
+        // The photo picker is presented from the sheet's root, NOT from the Photos section (prompt 342). A
+        // modifier on a `Section` is applied to each of the section's rows, and a `Form`'s rows are built and
+        // dropped lazily, so the picker used to hang off a list row (two rows once a photo was in the strip).
+        .sheet(isPresented: $showingPhotoPicker) { photoPicker }
         .onAppear {
             if let initial {
                 seed(from: initial)        // EDIT mode: prefill every field from the existing climb
@@ -468,7 +472,6 @@ struct AddClimbSheet: View {
             }
             .accessibilityIdentifier("addClimb.attachPhoto")
         }
-        .sheet(isPresented: $showingPhotoPicker) { photoPicker }
     }
 
     /// What the attach control presents: the photos-only `MediaPicker`, or under `-uiTestClimbPhotoStub` its
