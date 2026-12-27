@@ -260,7 +260,7 @@ final class PreviousClimbSetterPhotosTests: XCTestCase {
             for tick in 0..<12 {
                 Thread.sleep(forTimeInterval: 0.5)
                 let dialog = labels.contains { springboard.buttons[$0].exists }
-                print("ADD-CLIMB-PHOTO real round \(round) t=\(Double(tick + 1) * 0.5)s: attach exists = \(attach.exists), hittable = \(attach.exists && attach.isHittable), cancel = \(app.buttons["Cancel"].exists), navBars = \(app.navigationBars.allElementsBoundByIndex.map(\.identifier)), system dialog = \(dialog)")
+                print("ADD-CLIMB-PHOTO real round \(round) t=\(Double(tick + 1) * 0.5)s: attach exists = \(attach.exists), hittable = \(attach.exists && attach.isHittable), cancel = \(app.buttons["Cancel"].exists), navBars = \(app.navigationBars.count), sheets = \(app.sheets.count), system dialog = \(dialog)")
                 if dialog { for l in labels where springboard.buttons[l].exists { springboard.buttons[l].tap() } }
             }
             snap("real-picker-round-\(round)")
