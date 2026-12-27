@@ -133,7 +133,7 @@ struct AddClimbSheet: View {
             }
             .presentationDetents([.medium, .large], selection: $detent)
         }
-        // The photo picker is presented from the sheet's root, NOT from the Photos section (prompt 342). A
+        // The photo picker is presented from the sheet's root, NOT from the Photos section (prompt 365). A
         // modifier on a `Section` is applied to each of the section's rows, and a `Form`'s rows are built and
         // dropped lazily, so the picker used to hang off a list row (two rows once a photo was in the strip).
         .sheet(isPresented: $showingPhotoPicker) { photoPicker }

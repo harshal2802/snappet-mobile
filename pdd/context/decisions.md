@@ -14949,3 +14949,36 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   Check App Store Connect before uploading again: a second upload of the same number is refused.
 - **Not done:** the alpha bundle has no Google OAuth client of its own, so Google sign-in in the TestFlight
   build is untested. Public Beta was not submitted.
+
+## 2026-12-26 — Add a climb: the photo picker is presented from the sheet's root, not from a form section (prompt 365)
+
+- **Reported by the owner (phone):** in Add a climb, tapping the photo button made the picker flicker and it
+  took a second tap.
+- **Reproduced on the iOS 26.5 simulator (CI, branch `fix/add-climb-photo-picker-flicker`) before any fix.**
+  With the sheet as it was, one tap on `addClimb.attachPhoto` left no picker on screen and the second tap
+  opened it: with a stand-in for the picker (run 52042524500: the two one-tap tests failed 3 of 3 tries; the
+  stand-in's counter read 3 after two taps, so it had been put up and taken down on the first) and with the
+  real Photos picker with access granted (same run: the attach control was still tappable for 4 s after tap 1,
+  covered after tap 2).
+- **Cause:** the picker's `.sheet` was attached to the Photos `Section` of the `Form`. A modifier on a `Section`
+  goes to the section's parts, and the form builds its rows lazily, so the picker was presented from list rows
+  that all watched the same flag.
+- **Decision:** `.sheet(isPresented: $showingPhotoPicker)` moves to the sheet's root (`NavigationStack`). No
+  other change to the picker, to the Photos access request or to what is done with the picks.
+  - **Rejected:** keeping it on the row and presenting after a delay or on a second run-loop turn (it hides the
+    cause, and the row can still be dropped while the picker is up); swapping `MediaPicker` for SwiftUI's
+    `PhotosPicker` button (a larger change: the picks are kept as asset identifiers, and the access request
+    before the picker would have to move).
+- **Test seam:** `ClimbPhotoPickerStub` under `-uiTestClimbPhotoStub`, on the in-memory test store only
+  (unit-tested gate), presented by the same `.sheet` as the real picker. XCUITest cannot drive the system
+  picker, and a UI leg has no Photos access, so the real picker would be hidden behind the access dialog. With
+  the stand-in the sheet asks for no Photos access; the identifiers it hands back are never looked up in Photos.
+- **After the fix (run 52044422223, commit 480bd3f):** the one-tap tests pass on the first try (first photo,
+  "Attach more photos", straight after typing with the keyboard up; the form keeps its grade, text and photos),
+  and one tap opened the real Photos picker too. The real-picker and tap-counting checks were temporary
+  (commits bcfaf92 and 480bd3f carry them) and are not kept: they need Photos access granted in a UI leg.
+- **Rule:** a sheet, cover, alert or dialog is attached to a view that stays (the screen's root or its stack),
+  never to a `Section`, a row, or anything inside a `Form` / `List` / lazy stack.
+- **Same shape elsewhere, not changed here (not asked):** `RoutineEditorView.timedFields` attaches the
+  "Edit protocol" sheet to its `Section`. No UI test taps that button.
+- **Not run:** a phone. The real Photos picker on a phone is on the prompt's phone list.

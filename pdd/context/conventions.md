@@ -59,6 +59,9 @@ fusion) or tuning `HighlightConfig` is a one-line change with no UI/pipeline edi
 - Views are thin: a `body` that switches on state + a computed `content`/`list`; pull row views into
   small `private struct`s. No business logic in views — it lives in the view model / engine.
 - Bridge UIKit only when SwiftUI lacks it (e.g. `ShareSheet: UIViewControllerRepresentable`).
+- Attach `.sheet` / `.fullScreenCover` / `.alert` / `.confirmationDialog` to a view that stays (the screen's
+  root or its stack), never to a `Section`, a row, or anything inside a `Form` / `List` / lazy stack: there the
+  first tap can flash the sheet shut (decisions.md 2026-12-26, prompt 365).
 
 ## Naming
 

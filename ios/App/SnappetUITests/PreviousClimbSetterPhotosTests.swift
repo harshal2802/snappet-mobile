@@ -10,6 +10,10 @@ import XCTest
 /// name + setter) → "Add climb" → assert a SECOND climb card now exists (a re-log is a brand-new climb, not
 /// a mutation of history).
 ///
+/// Prompt 365 adds the one-tap tests: one tap on the attach control opens the photo picker and it stays open
+/// (it used to flash and close, and open on the second tap). They run against a stand-in for the system Photos
+/// picker, presented by the same sheet.
+///
 /// Fresh-store launch like the rest of SnappetUITests so the run never inherits a leftover active session.
 final class PreviousClimbSetterPhotosTests: XCTestCase {
     var app: XCUIApplication!
@@ -147,7 +151,7 @@ final class PreviousClimbSetterPhotosTests: XCTestCase {
         snap("05-relogged-second-card")
     }
 
-    // MARK: - One tap opens the photo picker, and it stays open (prompt 342)
+    // MARK: - One tap opens the photo picker, and it stays open (prompt 365)
 
     private func any(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
@@ -230,57 +234,5 @@ final class PreviousClimbSetterPhotosTests: XCTestCase {
         for _ in 0..<4 where !app.textFields["addClimb.setter"].exists { app.swipeDown() }
         XCTAssertEqual(app.textFields["addClimb.setter"].value as? String, "Alex H.",
                        "opening and closing the picker should keep what was typed")
-    }
-
-    /// EXPERIMENT (not kept): how many taps the stand-in picker takes. Observation only.
-    func testEXPERIMENTTapsNeededStub() {
-        openAddClimbSheet()
-        let attach = attachControl()
-        let stub = any("addClimb.photoPicker.stub")
-        for tapNo in 1...3 {
-            attach.tap()
-            let up = stub.waitForExistence(timeout: 4)
-            Thread.sleep(forTimeInterval: 2)
-            print("ADD-CLIMB-PHOTO taps stub: after tap \(tapNo) appeared = \(up), still up 2s later = \(stub.exists), opens = \(stub.exists ? any("addClimb.photoPicker.opens").label : "-")")
-            snap("taps-stub-\(tapNo)")
-            if stub.exists { break }
-        }
-    }
-
-    /// EXPERIMENT (not kept): how many taps the real system picker takes, with Photos access answered at
-    /// launch. Observation only. The picker is up when the attach control behind it can no longer take a tap.
-    func testEXPERIMENTTapsNeededRealPicker() {
-        app.terminate()
-        app = XCUIApplication()
-        app.launchArguments += ["-uiTestFreshStore", "-uiTestRequestPhotosAccess"]
-        app.launchOnTestStore()
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let labels = ["Allow Full Access", "Allow Access to All Photos", "Allow Full Library Access"]
-        let deadline = Date().addingTimeInterval(40)
-        var answered = false
-        while Date() < deadline && !answered {
-            for l in labels where springboard.buttons[l].exists {
-                springboard.buttons[l].tap(); answered = true
-                break
-            }
-            if !answered { Thread.sleep(forTimeInterval: 0.5) }
-        }
-        print("ADD-CLIMB-PHOTO taps real: Photos dialog answered = \(answered)")
-        Thread.sleep(forTimeInterval: 2)
-        openAddClimbSheet()
-        let attach = attachControl()
-        for tapNo in 1...3 {
-            attach.tap()
-            var covered = false
-            for tick in 1...8 {
-                Thread.sleep(forTimeInterval: 0.5)
-                let hittable = attach.exists && attach.isHittable
-                print("ADD-CLIMB-PHOTO taps real: tap \(tapNo) t=\(Double(tick) * 0.5)s attach hittable = \(hittable), navBars = \(app.navigationBars.count)")
-                covered = !hittable
-            }
-            snap("taps-real-\(tapNo)")
-            print("ADD-CLIMB-PHOTO taps real: after tap \(tapNo) the picker covers the form = \(covered)")
-            if covered { break }
-        }
     }
 }
