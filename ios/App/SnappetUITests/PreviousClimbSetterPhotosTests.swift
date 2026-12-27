@@ -232,8 +232,24 @@ final class PreviousClimbSetterPhotosTests: XCTestCase {
                        "opening and closing the picker should keep what was typed")
     }
 
-    /// EXPERIMENT (not kept): the real system picker, with Photos access answered at launch. Observation only.
-    func testEXPERIMENTRealPickerObservation() {
+    /// EXPERIMENT (not kept): how many taps the stand-in picker takes. Observation only.
+    func testEXPERIMENTTapsNeededStub() {
+        openAddClimbSheet()
+        let attach = attachControl()
+        let stub = any("addClimb.photoPicker.stub")
+        for tapNo in 1...3 {
+            attach.tap()
+            let up = stub.waitForExistence(timeout: 4)
+            Thread.sleep(forTimeInterval: 2)
+            print("ADD-CLIMB-PHOTO taps stub: after tap \(tapNo) appeared = \(up), still up 2s later = \(stub.exists), opens = \(stub.exists ? any("addClimb.photoPicker.opens").label : "-")")
+            snap("taps-stub-\(tapNo)")
+            if stub.exists { break }
+        }
+    }
+
+    /// EXPERIMENT (not kept): how many taps the real system picker takes, with Photos access answered at
+    /// launch. Observation only. The picker is up when the attach control behind it can no longer take a tap.
+    func testEXPERIMENTTapsNeededRealPicker() {
         app.terminate()
         app = XCUIApplication()
         app.launchArguments += ["-uiTestFreshStore", "-uiTestRequestPhotosAccess"]
@@ -245,31 +261,26 @@ final class PreviousClimbSetterPhotosTests: XCTestCase {
         while Date() < deadline && !answered {
             for l in labels where springboard.buttons[l].exists {
                 springboard.buttons[l].tap(); answered = true
-                print("ADD-CLIMB-PHOTO real: answered the Photos dialog with \(l)")
                 break
             }
             if !answered { Thread.sleep(forTimeInterval: 0.5) }
         }
-        print("ADD-CLIMB-PHOTO real: Photos dialog answered = \(answered)")
+        print("ADD-CLIMB-PHOTO taps real: Photos dialog answered = \(answered)")
         Thread.sleep(forTimeInterval: 2)
         openAddClimbSheet()
-        for round in 1...2 {
-            let attach = attachControl()
-            print("ADD-CLIMB-PHOTO real round \(round): before tap hittable = \(attach.isHittable)")
+        let attach = attachControl()
+        for tapNo in 1...3 {
             attach.tap()
-            for tick in 0..<12 {
+            var covered = false
+            for tick in 1...8 {
                 Thread.sleep(forTimeInterval: 0.5)
-                let dialog = labels.contains { springboard.buttons[$0].exists }
-                print("ADD-CLIMB-PHOTO real round \(round) t=\(Double(tick + 1) * 0.5)s: attach exists = \(attach.exists), hittable = \(attach.exists && attach.isHittable), cancel = \(app.buttons["Cancel"].exists), navBars = \(app.navigationBars.count), sheets = \(app.sheets.count), system dialog = \(dialog)")
-                if dialog { for l in labels where springboard.buttons[l].exists { springboard.buttons[l].tap() } }
+                let hittable = attach.exists && attach.isHittable
+                print("ADD-CLIMB-PHOTO taps real: tap \(tapNo) t=\(Double(tick) * 0.5)s attach hittable = \(hittable), navBars = \(app.navigationBars.count)")
+                covered = !hittable
             }
-            snap("real-picker-round-\(round)")
-            // Close whatever is on top by dragging it down from its upper part.
-            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
-            top.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
-            Thread.sleep(forTimeInterval: 2)
-            print("ADD-CLIMB-PHOTO real round \(round): after drag-down attach exists = \(attach.exists), type picker exists = \(app.segmentedControls["addClimb.type"].exists)")
-            if !app.segmentedControls["addClimb.type"].exists { break }
+            snap("taps-real-\(tapNo)")
+            print("ADD-CLIMB-PHOTO taps real: after tap \(tapNo) the picker covers the form = \(covered)")
+            if covered { break }
         }
     }
 }
