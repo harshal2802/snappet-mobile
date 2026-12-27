@@ -153,7 +153,7 @@ final class PreviousClimbSetterPhotosTests: XCTestCase {
 
     // MARK: - One tap opens the photo picker, and it stays open (prompt 365)
 
-    private func any(_ id: String) -> XCUIElement {
+    private func element(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
@@ -177,19 +177,25 @@ final class PreviousClimbSetterPhotosTests: XCTestCase {
     /// ONE tap on the attach control, then: the picker is up, it is still up `hold` seconds later (the session
     /// screen behind the sheet redraws about once a second, so this outlasts a few redraws), and it has appeared
     /// `opens` times in this launch. A picker that closes and comes back would count twice.
-    private func tapAttachOnce(expectingOpens opens: Int, hold: TimeInterval = 3, step: String) {
+    ///
+    /// Before the tap it checks the case it claims to test: with `keyboardUp` the keyboard must still be showing
+    /// (the control can sit under it; XCUITest brings it into view for the tap), otherwise the control must be
+    /// able to take the tap where it is.
+    private func tapAttachOnce(expectingOpens opens: Int, keyboardUp: Bool = false, hold: TimeInterval = 3,
+                               step: String) {
         let attach = attachControl()
-        print("ADD-CLIMB-PHOTO \(step): keyboard up at the tap = \(app.keyboards.firstMatch.exists), hittable = \(attach.isHittable)")
+        if keyboardUp {
+            XCTAssertTrue(app.keyboards.firstMatch.exists, "\(step): the keyboard should still be up at the tap")
+        } else {
+            XCTAssertTrue(attach.isHittable, "\(step): the attach control should be on screen for the tap")
+        }
         attach.tap()
-        let stub = any("addClimb.photoPicker.stub")
-        let appeared = stub.waitForExistence(timeout: 5)
-        print("ADD-CLIMB-PHOTO \(step): picker appeared after one tap = \(appeared)")
-        XCTAssertTrue(appeared, "\(step): one tap should open the photo picker")
+        let stub = element("addClimb.photoPicker.stub")
+        XCTAssertTrue(stub.waitForExistence(timeout: 5), "\(step): one tap should open the photo picker")
         Thread.sleep(forTimeInterval: hold)
         snap("picker-\(step)")
-        print("ADD-CLIMB-PHOTO \(step): picker still up after \(hold)s = \(stub.exists), opens = \(any("addClimb.photoPicker.opens").label)")
         XCTAssertTrue(stub.exists, "\(step): the photo picker should stay open after one tap")
-        XCTAssertEqual(any("addClimb.photoPicker.opens").label, "\(opens)",
+        XCTAssertEqual(element("addClimb.photoPicker.opens").label, "\(opens)",
                        "\(step): the picker should open exactly once per tap")
     }
 
@@ -203,33 +209,33 @@ final class PreviousClimbSetterPhotosTests: XCTestCase {
 
         // 1) No photo yet: one tap.
         tapAttachOnce(expectingOpens: 1, step: "first-photo")
-        any("addClimb.photoPicker.sample").tap()
-        XCTAssertTrue(any("addClimb.photoPicker.stub").waitForNonExistence(timeout: 5),
+        element("addClimb.photoPicker.sample").tap()
+        XCTAssertTrue(element("addClimb.photoPicker.stub").waitForNonExistence(timeout: 5),
                       "picking a photo should close the picker")
-        XCTAssertTrue(any("addClimb.photo.0").waitForExistence(timeout: 4), "the picked photo should be in the strip")
+        XCTAssertTrue(element("addClimb.photo.0").waitForExistence(timeout: 4), "the picked photo should be in the strip")
 
         // 2) With a photo in the strip ("Attach more photos"): still one tap.
         tapAttachOnce(expectingOpens: 2, step: "more-photos")
-        any("addClimb.photoPicker.cancel").tap()
-        XCTAssertTrue(any("addClimb.photoPicker.stub").waitForNonExistence(timeout: 5),
+        element("addClimb.photoPicker.cancel").tap()
+        XCTAssertTrue(element("addClimb.photoPicker.stub").waitForNonExistence(timeout: 5),
                       "Cancel should close the picker")
 
         // 3) The form behind is as it was: the grade, and the one photo.
-        XCTAssertTrue(any("addClimb.photo.0").exists, "cancelling should keep the photo already picked")
-        XCTAssertFalse(any("addClimb.photo.1").exists, "cancelling should add no photo")
+        XCTAssertTrue(element("addClimb.photo.0").exists, "cancelling should keep the photo already picked")
+        XCTAssertFalse(element("addClimb.photo.1").exists, "cancelling should add no photo")
         for _ in 0..<4 where !app.staticTexts["addClimb.gradeValue"].exists { app.swipeDown() }
         XCTAssertEqual(app.staticTexts["addClimb.gradeValue"].label, "V3",
                        "opening and closing the picker should not reset the form")
     }
 
-    /// The same single tap straight after typing, with the keyboard still up where the control is reachable
-    /// above it (presenting a sheet puts the keyboard away and re-lays-out the form under it).
+    /// The same single tap straight after typing, with the keyboard still up (presenting a sheet puts the
+    /// keyboard away and re-lays-out the form under it).
     func testOneTapOpensThePhotoPickerAfterTyping() {
         openAddClimbSheet()
         typeIn(app.textFields["addClimb.setter"], "Alex H.")   // no return: the keyboard stays up
-        tapAttachOnce(expectingOpens: 1, step: "after-typing")
-        any("addClimb.photoPicker.cancel").tap()
-        XCTAssertTrue(any("addClimb.photoPicker.stub").waitForNonExistence(timeout: 5),
+        tapAttachOnce(expectingOpens: 1, keyboardUp: true, step: "after-typing")
+        element("addClimb.photoPicker.cancel").tap()
+        XCTAssertTrue(element("addClimb.photoPicker.stub").waitForNonExistence(timeout: 5),
                       "Cancel should close the picker")
         for _ in 0..<4 where !app.textFields["addClimb.setter"].exists { app.swipeDown() }
         XCTAssertEqual(app.textFields["addClimb.setter"].value as? String, "Alex H.",

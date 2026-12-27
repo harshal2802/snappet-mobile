@@ -20,9 +20,8 @@ away; the second tap opens it.
 
 - `AddClimbSheet.photosSection` is a `Section` of the sheet's `Form`. The picker's
   `.sheet(isPresented: $showingPhotoPicker)` was attached to that `Section`.
-- SwiftUI applies a modifier on a `Section` to the section's parts (its header and each row), and a `Form`
-  builds and drops its rows lazily. So the picker was presented from list rows, more than one of them, each
-  watching the same flag.
+- Likely why (not shown): a modifier on a `Section` goes to the section's parts, which a form builds lazily, so
+  more than one of them tried to present the picker on the same flag.
 - XCUITest cannot drive the system Photos picker (it runs outside the app), and a UI leg on CI has no Photos
   access, so the tap would first raise the system's access dialog.
 - The same file is on `main` and on every open branch (`feat/routine-play-upgrades`,
@@ -69,4 +68,5 @@ Results are in `pdd/context/decisions.md` (2026-12-26, prompt 365).
 
 1. Quick Session → Climbing → scroll to Photos → tap **Attach photos** once: the Photos picker opens and stays.
 2. Pick a photo: it shows in the strip. Tap **Attach more photos** once: the picker opens again.
-3. Library → ＋ → Climb → **Attach photos** once: the same.
+3. Library → ＋ → Climb → **Attach photos** once: the picker opens the same way. (On this path the picked photos
+   are not kept when the climb is added: an older gap, noted in decisions.md, not part of this prompt.)

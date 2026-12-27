@@ -133,9 +133,10 @@ struct AddClimbSheet: View {
             }
             .presentationDetents([.medium, .large], selection: $detent)
         }
-        // The photo picker is presented from the sheet's root, NOT from the Photos section (prompt 365). A
-        // modifier on a `Section` is applied to each of the section's rows, and a `Form`'s rows are built and
-        // dropped lazily, so the picker used to hang off a list row (two rows once a photo was in the strip).
+        // The photo picker is presented from the sheet's root, NOT from the Photos section (prompt 365). Attached
+        // to that `Section` of the form, the first tap flashed the picker shut and the second opened it (shown on
+        // the simulator). Likely why: a modifier on a `Section` goes to the section's parts, which a form builds
+        // lazily, so more than one of them tried to present on the same flag.
         .sheet(isPresented: $showingPhotoPicker) { photoPicker }
         .onAppear {
             if let initial {
