@@ -468,15 +468,27 @@ struct AddClimbSheet: View {
             }
             .accessibilityIdentifier("addClimb.attachPhoto")
         }
-        .sheet(isPresented: $showingPhotoPicker) {
-            MediaPicker(filter: .images) { ids in
-                for id in ids where !photoIdentifiers.contains(id) { photoIdentifiers.append(id) }
-            }
+        .sheet(isPresented: $showingPhotoPicker) { photoPicker }
+    }
+
+    /// What the attach control presents: the photos-only `MediaPicker`, or under `-uiTestClimbPhotoStub` its
+    /// stand-in (`ClimbPhotoPickerStub`), presented by the SAME `.sheet` so a UI test runs the real presentation.
+    @ViewBuilder private var photoPicker: some View {
+        if ClimbPhotoPickerStub.isShown(ProcessInfo.processInfo.arguments) {
+            ClimbPhotoPickerStub { ids in addPickedPhotos(ids) }
+        } else {
+            MediaPicker(filter: .images) { ids in addPickedPhotos(ids) }
         }
     }
 
+    private func addPickedPhotos(_ ids: [String]) {
+        for id in ids where !photoIdentifiers.contains(id) { photoIdentifiers.append(id) }
+    }
+
     @MainActor private func ensureAccessThenPickPhotos() async {
-        if app.sessionMedia.currentStatus == .notDetermined {
+        // The stand-in reads nothing from Photos, so it asks for no access (a system dialog would cover it).
+        if !ClimbPhotoPickerStub.isShown(ProcessInfo.processInfo.arguments),
+           app.sessionMedia.currentStatus == .notDetermined {
             app.photoAccess = await app.sessionMedia.requestAccess()
         }
         showingPhotoPicker = true
@@ -851,10 +863,59 @@ private struct ClimbPhotoThumb: View {
     }
 
     private func load() async {
+        guard !ClimbPhotoPickerStub.isSampleIdentifier(localIdentifier) else { return }   // not a Photos asset
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
         guard let asset = assets.firstObject else { return }
         let loaded = await PhotosImageRequest.image(for: asset, targetSize: CGSize(width: side * 3, height: side * 3),
                                                     contentMode: .aspectFill, network: false)   // on-device only
         if let loaded { image = loaded }
+    }
+}
+
+/// The stand-in for the Photos picker in UI tests (the `-uiTestKilterScanSample` pattern): XCUITest cannot drive
+/// the out-of-process system picker, so with `-uiTestClimbPhotoStub` on the in-memory test store the attach
+/// control presents this view instead, from the same `.sheet`. It shows how many times it has been opened in
+/// this launch, so a test can tell "opened once and stayed" from "opened, closed and opened again".
+struct ClimbPhotoPickerStub: View {
+    nonisolated static let argument = "-uiTestClimbPhotoStub"
+    nonisolated static let sampleIdentifierPrefix = "uitest-climb-photo-"
+
+    /// Pure: shown only on the in-memory test store AND with its own argument.
+    nonisolated static func isShown(_ arguments: [String]) -> Bool {
+        UITestStore.isFreshStore(arguments) && arguments.contains(argument)
+    }
+    /// Pure: an identifier this stand-in handed back (no Photos asset behind it).
+    nonisolated static func isSampleIdentifier(_ id: String) -> Bool { id.hasPrefix(sampleIdentifierPrefix) }
+
+    /// How many times the stand-in appeared in this launch.
+    @MainActor private static var opens = 0
+
+    let onPicked: ([String]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var opened = 0
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 20) {
+                Text("Sample photo picker").font(.headline)
+                    .accessibilityIdentifier("addClimb.photoPicker.stub")
+                Text("\(opened)")
+                    .accessibilityIdentifier("addClimb.photoPicker.opens")
+                Button("Use a sample photo") {
+                    onPicked([Self.sampleIdentifierPrefix + "\(opened)"])
+                    dismiss()
+                }
+                .accessibilityIdentifier("addClimb.photoPicker.sample")
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.accessibilityIdentifier("addClimb.photoPicker.cancel")
+                }
+            }
+        }
+        .onAppear {
+            Self.opens += 1
+            opened = Self.opens
+        }
     }
 }
