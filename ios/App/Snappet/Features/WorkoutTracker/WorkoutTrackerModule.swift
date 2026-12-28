@@ -883,5 +883,13 @@ struct WorkoutHomeView: View {
 
     private func seedStarters() {
         StarterRoutines.seedIfNeeded(context: context, existing: routines, dismissed: dismissedStarters)
+        #if DEBUG
+        // Prompt 346: the ready-made "Phone test" routine. Debug builds only, once per install, never on a
+        // test launch; it adds one routine and changes no other.
+        if PhoneTestRoutine.mayRun(arguments: ProcessInfo.processInfo.arguments,
+                                   environment: ProcessInfo.processInfo.environment) {
+            PhoneTestRoutine.seedIfNeeded(context: context)
+        }
+        #endif
     }
 }

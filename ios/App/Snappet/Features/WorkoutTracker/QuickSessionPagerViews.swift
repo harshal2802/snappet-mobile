@@ -366,28 +366,32 @@ struct RestHeroView: View {
     let total: TimeInterval
     let done: Bool
     let nextUpText: String?
+    /// The ring's diameter. The pager's is the default; focus mode passes the hold timer's size (prompt 347),
+    /// and the stroke and the digits grow with it.
+    var ringSize: CGFloat = RestRing.pagerSize
     let onMinus: () -> Void
     let onPlus: () -> Void
     let onSkip: () -> Void
 
     var body: some View {
-        VStack(spacing: 14) {
+        let stroke = RestRing.stroke(forSize: ringSize)
+        return VStack(spacing: 14) {
             ZStack {
-                Circle().stroke(SnappetColor.hairline, lineWidth: 8)
+                Circle().stroke(SnappetColor.hairline, lineWidth: stroke)
                 Circle()
                     .trim(from: 0, to: total > 0 ? max(0, min(1, remaining / total)) : 0)
-                    .stroke(SnappetColor.brand, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                    .stroke(SnappetColor.brand, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 0.3), value: remaining)
                 VStack(spacing: 2) {
                     Text(done ? "Done" : SetMeasure.formatDuration(remaining))
-                        .font(.system(size: 38, weight: .light)).monospacedDigit()
+                        .font(.system(size: RestRing.digitSize(forSize: ringSize), weight: .light)).monospacedDigit()
                         .contentTransition(.numericText())
                         .accessibilityIdentifier("freeform.restTimer")
                     Text(done ? "Go" : "Rest · of \(SetMeasure.formatDuration(total))").snappetLabel()
                 }
             }
-            .frame(width: 150, height: 150)
+            .frame(width: ringSize, height: ringSize)
             HStack(spacing: 8) {
                 restAction("−30s") { onMinus() }
                     .accessibilityIdentifier("freeform.restMinus")

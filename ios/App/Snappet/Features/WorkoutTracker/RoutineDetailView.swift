@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// A routine's detail (workout-redesign E4, Flow 5): its prescription as a **discipline-rhythm** of
@@ -24,6 +25,11 @@ struct RoutineDetailView: View {
     /// on a phone (the Festival scan rule, decisions 2026-07-19).
     @State private var scannedRoutine: SharedRoutine?
     @State private var scheduling = false
+    /// The "Order & sets" quick edit (prompt 343): reorder the blocks and change their set counts in one list.
+    @State private var quickEditing = false
+    /// Completed sessions that have a note, newest first: the source of this routine's session notes (prompt 345).
+    @Query(filter: #Predicate<WorkoutSession> { $0.completedAt != nil && $0.feedbackText != nil },
+           sort: \WorkoutSession.startedAt, order: .reverse) private var sessionsWithNotes: [WorkoutSession]
 
     /// The disciplines present, in canonical order — drives the "mixed rhythm" summary chips.
     private var disciplines: [WorkoutDiscipline] {
@@ -31,7 +37,13 @@ struct RoutineDetailView: View {
         return WorkoutDiscipline.allCases.filter { present.contains($0) }
     }
 
+    /// What was said after this routine's sessions, newest first.
+    private var notes: [SessionFeedback.Entry] {
+        SessionFeedback.entries(routineID: routine.id, routineName: routine.name, sessions: sessionsWithNotes)
+    }
+
     var body: some View {
+        let feedback = notes
         List {
             Section { scheduleCard }
                 .listRowBackground(SnappetColor.surface)
@@ -49,6 +61,15 @@ struct RoutineDetailView: View {
                 HStack(spacing: 6) {
                     Text("\(routine.exercises.count) blocks · \(routine.totalSets) sets")
                     Spacer()
+                    if routine.exercises.count > 0 {
+                        // Order & sets (prompt 343): the quick way to reorder blocks and change set counts.
+                        Button { quickEditing = true } label: {
+                            Label("Order & sets", systemImage: "arrow.up.arrow.down")
+                                .foregroundStyle(SnappetColor.brand)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("routine.quickEdit")
+                    }
                     // The discipline rhythm: one glyph per type the routine mixes (grey since prompt 222).
                     ForEach(disciplines) { d in
                         Image(systemName: d.symbol).font(.caption2)
@@ -57,6 +78,33 @@ struct RoutineDetailView: View {
                 .snappetLabel().textCase(nil)
             }
             .listRowBackground(SnappetColor.surface)
+
+            if !feedback.isEmpty {
+                Section {
+                    ForEach(feedback) { entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.date.formatted(date: .abbreviated, time: .omitted)).snappetDetail()
+                            Text(entry.text).font(.system(size: 15)).foregroundStyle(SnappetColor.ink)
+                        }
+                        .padding(.vertical, 2)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("routine.feedback.entry")
+                    }
+                } header: {
+                    HStack(spacing: 6) {
+                        Text("Session notes · \(feedback.count)")
+                        Spacer()
+                        // The notes as plain text, for example to paste into an AI assistant.
+                        ShareLink(item: SessionFeedback.exportText(routineName: routine.name, entries: feedback)) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                                .foregroundStyle(SnappetColor.brand)
+                        }
+                        .accessibilityIdentifier("routine.feedback.share")
+                    }
+                    .snappetLabel().textCase(nil)
+                }
+                .listRowBackground(SnappetColor.surface)
+            }
 
             if routine.sport != nil || routine.level != nil || !routine.tags.isEmpty || routine.sourceLabel != nil {
                 Section {
@@ -112,6 +160,19 @@ struct RoutineDetailView: View {
         }
         .sheet(isPresented: $editing) {
             RoutineEditorView(routine: routine, resolver: resolver, defaultUnit: unit)
+        }
+        .sheet(isPresented: $quickEditing) {
+            RoutineQuickEditSheet(
+                title: "Order & sets",
+                rows: RoutineQuickEdit.rows(for: routine.exercises) {
+                    resolver.name(for: $0.exerciseId, override: $0.displayName)
+                }) { rows, _ in
+                    routine.exercises = RoutineQuickEdit.apply(rows, to: routine.exercises)
+                    routine.updatedAt = .now
+                    // Editing a starter makes it a user routine (the routine editor's rule).
+                    if routine.isStarter { routine.isStarter = false }
+                    try? context.save()
+                }
         }
         .sheet(isPresented: $scheduling) {
             RoutineScheduleEditor(routineName: routine.name, schedule: routine.schedule,
@@ -238,6 +299,7 @@ struct RoutineBlockRow: View {
             var s = "\(item.sets) × \(item.reps.isEmpty ? "—" : item.reps)"
             if let weight = item.weight {
                 s += " · \(WorkoutMath.setWeight(weight, enteredIn: item.weightUnit, unit: unit))"
+                if item.rampSets == true, weight > 0, item.sets > 1 { s += " · ramp" }
             }
             return s
         case .climb:
@@ -248,7 +310,7 @@ struct RoutineBlockRow: View {
         case .timed:
             if let spec = item.timedSpec, spec.mode.isStructured { return spec.sentence }
             if let hold = item.targetDurationSec, hold > 0 {
-                return "\(item.sets) × \(Int(hold))s"
+                return "\(item.sets) × \(Int(hold))s" + (item.rampSets == true && item.sets > 1 ? " · ramp" : "")
             }
             return "\(item.sets) × time"
         case .run:

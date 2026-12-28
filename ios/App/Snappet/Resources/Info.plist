@@ -48,7 +48,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Snappet uses the camera to record a video clip while you log a workout set, to snap your clothes for the Wardrobe closet, to scan a festival lineup poster or a receipt, and to scan a QR code a friend shared. Everything is processed on your device; nothing is uploaded.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Snappet records sound with the video clips you film during a workout. The recording is saved only to your own photo library — nothing leaves your device.</string>
+	<string>Snappet records sound with the video clips you film during a workout, and listens when you dictate a note after a session. Clips are saved only to your own photo library and dictation audio is not kept — nothing leaves your device.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Snappet turns what you say after a workout into a written note, on your device. The audio is not kept and nothing leaves your device.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Snappet matches your Kilter board to where you are, fully on your device — your location never leaves your phone.</string>
 	<key>NSHealthShareUsageDescription</key>

@@ -119,6 +119,28 @@ struct FreeformPlayerView: View {
     /// a `.repeaters` / `.tabata` / `.emom` spec runs the full-cover `StructuredTimedRunner` instead of the
     /// simple `LogSetSheet` stopwatch. `nil` when no runner is open.
     @State private var runningInterval: IntervalRunTarget?
+    /// The simple timed exercise the full-screen hold timer is open for (prompt 342): "Start timer" on a
+    /// timed / dance / other page. The half-height `LogSetSheet` stays as "Add set" (type a time by hand).
+    @State private var holdTimerFor: HoldTimerTarget?
+    /// Workout Settings → "Speak when a timer ends" (prompt 342). On unless switched off.
+    @AppStorage(TimerCue.enabledKey) private var spokenTimerCues = true
+    /// "Record a set times it" (prompt 350): on a timed drill the camera runs the set's timer.
+    @AppStorage(RecordedSetTimer.enabledKey) private var recordTimesSet = true
+    /// The exercises whose record button has its camera open, or a clip or a log still landing. Focus mode
+    /// neither ends a rest nor moves on meanwhile (review, 2026-12-28).
+    @State private var recordBusy: Set<UUID> = []
+    // MARK: Routine focus mode + quick edit (prompt 343)
+    /// The player shows ONE drill (no rail, dock, shelf or ledger) instead of the pager. Set on appear for a
+    /// routine (`RoutineFocus.opensInFocus`), by the nav's focus button, and cleared by "Normal view".
+    @State private var focusOn = false
+    /// Workout Settings → "Open routines in focus mode". On unless switched off.
+    @AppStorage(RoutineFocus.autoKey) private var focusAuto = true
+    /// The "Order & sets" sheet for the running session.
+    @State private var quickEditing = false
+    /// The inline timer on screen in focus mode, and what the person tapped while it was running: leaving
+    /// the drill asks about the run first instead of dropping it.
+    @State private var focusTimer = HoldTimerControl()
+    @State private var leavingRun: FocusLeave?
     /// Cross-session prefill per exerciseId, cached so the ~1 Hz body re-render never re-scans history
     /// (history is fixed for the live session). Recomputed on appear + when an exercise is added. (§B)
     @State private var prefills: [String: LastSetLookup.LastTime] = [:]
@@ -184,11 +206,24 @@ struct FreeformPlayerView: View {
             doneScreen
         } else {
             loggingContent
+                // The full-screen hold timer (prompt 342). Attached here, not in `loggingContent`'s chain,
+                // which is already as long as the type-checker takes.
+                .fullScreenCover(item: $holdTimerFor) { target in holdTimerCover(target) }
+                // Order & sets for the running session (prompt 343).
+                .sheet(isPresented: $quickEditing) { quickEditSheet }
+                // A rest that runs out in focus mode ends by itself and focus moves on (prompt 343).
+                .onChange(of: focusRestOver) { _, over in
+                    if over { focusRestEnded() }
+                }
+                // The recording is done: focus may move on now, if the drill's plan was met under the camera.
+                .onChange(of: recordBusy.isEmpty) { _, free in
+                    if free { focusAdvance() }
+                }
         }
     }
 
     private var loggingContent: some View {
-        pagerShell
+        playerShell
         // The pager is a dark-glass full-screen moment like the FOCUS covers (the approved wireframes
         // are dark-glass; light surfaces stay light everywhere else in the app).
         .preferredColorScheme(.dark)
@@ -568,6 +603,10 @@ struct FreeformPlayerView: View {
                 let landing = session.exercises.first(where: QuickSessionPager.isUnfinished)
                     ?? session.exercises.last
                 page = landing.map { .exercise($0.id) } ?? .add
+                // A routine opens in focus mode (prompt 343), unless the setting is off.
+                focusOn = RoutineFocus.opensInFocus(routineID: session.routineID,
+                                                    exerciseCount: session.exercises.count,
+                                                    preference: focusAuto)
             }
         }
         .onChange(of: session.exercises.count) { old, new in
@@ -630,6 +669,16 @@ struct FreeformPlayerView: View {
     }
 
     // MARK: - Pager shell & chrome (prompt 109)
+
+    /// The player's shell: the pager, or — in focus mode (prompt 343) — one drill at a time. Every sheet and
+    /// cover of `loggingContent` stays attached either way, so both shells log through the same paths.
+    @ViewBuilder private var playerShell: some View {
+        if focusOn, let ex = focusExercise {
+            focusShell(ex)
+        } else {
+            pagerShell
+        }
+    }
 
     /// The full-screen pager: ambient discipline-tinted backdrop · glass nav · the exercise rail
     /// (the page indicator) · one page per exercise · glass dock. Replaces the old scrolling List.
@@ -707,6 +756,18 @@ struct FreeformPlayerView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("minimizeWorkout")
             .accessibilityLabel("Minimize")
+            if !session.exercises.isEmpty {
+                // Focus mode (prompt 343): one drill at a time, without the rail and the dock.
+                Button { enterFocus() } label: {
+                    Image(systemName: "scope")
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(width: 34, height: 34)
+                        .background(SnappetColor.surfaceMuted, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("freeform.focus")
+                .accessibilityLabel("Focus mode")
+            }
             Spacer(minLength: 4)
             VStack(spacing: 1) {
                 Text(session.routineName)
@@ -927,6 +988,11 @@ struct FreeformPlayerView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("racket.hub.footnote")
                 }
+                if session.exercises.count > 1 || session.routineID != nil, !session.exercises.isEmpty {
+                    // Order & sets (prompt 343): reorder what's left and change set counts in one list.
+                    pagerGhostButton("Order & sets", symbol: "arrow.up.arrow.down") { quickEditing = true }
+                        .accessibilityIdentifier("freeform.editOrder")
+                }
                 Button { finishTapped() } label: {
                     Text("Finish workout").font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 52)
@@ -1033,22 +1099,11 @@ struct FreeformPlayerView: View {
                 // Recording IS the effort (prompt 195): "Record a set / an attempt" → the camera's "Stop & log set" /
                 // "Stop attempt" logs it with the clip (a climb asks how it went). Done without logging leaves the clip
                 // on the exercise for its next logged set (prompt 191); a set logged meanwhile (the watch) ends it.
-                let noun = QuickSessionPager.effortNoun(for: ex)
                 if ex.discipline == .racket {
                     // Prompt 244: a match / drill set to record everything (or not to film) has its own control.
                     racketRecordingControl(ex)
                 } else {
-                RecordClipButton(recordedClips: Binding(get: { pageClips[ex.id] ?? [] },
-                                                        set: { pageClips[ex.id] = $0 }),
-                                 savingClip: $savingPageClip,
-                                 idPrefix: "freeform.page",
-                                 attachNoun: noun,
-                                 title: QuickSessionPager.recordTitle(for: ex),
-                                 context: CameraContext(title: resolver.name(for: ex.exerciseId, override: ex.displayName),
-                                                        detail: "\(noun) \(ex.sets.count + 1)",
-                                                        logLabel: ex.discipline == .climb ? "Stop attempt" : "Stop & log \(noun)",
-                                                        loggedCount: ex.sets.count),
-                                 logAction: { logRecordedEffort(exerciseID: ex.id) })
+                recordButton(ex, idPrefix: "freeform.page")
                 }
                 ghostLedger(ex)
             }
@@ -1056,6 +1111,32 @@ struct FreeformPlayerView: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
+    }
+
+    /// "Record a set / an attempt / a leg": the camera whose "Stop & log" logs the effort with its clip. One
+    /// button for the pager's page and for focus mode (prompt 348), so both film and log the same way; they
+    /// share the per-exercise clip queue. `blockedNotice` is focus mode's "the timer is running".
+    private func recordButton(_ ex: SessionExercise, idPrefix: String,
+                              blockedNotice: (() -> String?)? = nil) -> some View {
+        let noun = QuickSessionPager.effortNoun(for: ex)
+        return RecordClipButton(
+            recordedClips: Binding(get: { pageClips[ex.id] ?? [] }, set: { pageClips[ex.id] = $0 }),
+            savingClip: $savingPageClip,
+            idPrefix: idPrefix,
+            attachNoun: noun,
+            title: QuickSessionPager.recordTitle(for: ex),
+            context: CameraContext(title: resolver.name(for: ex.exerciseId, override: ex.displayName),
+                                   detail: "\(noun) \(ex.sets.count + 1)",
+                                   logLabel: ex.discipline == .climb ? "Stop attempt" : "Stop & log \(noun)",
+                                   loggedCount: ex.sets.count,
+                                   // A timed drill: the camera times the set while it records (prompt 350).
+                                   setTimer: RecordedSetTimer.plan(for: ex, enabled: recordTimesSet)),
+            logAction: { logRecordedEffort(exerciseID: ex.id) },
+            blockedNotice: blockedNotice,
+            timedLogAction: { logTimedRecording($0, exerciseID: ex.id) },
+            onBusyChange: { busy in
+                if busy { recordBusy.insert(ex.id) } else { recordBusy.remove(ex.id) }
+            })
     }
 
     private func moveTargetsLabel(_ ex: SessionExercise) -> String {
@@ -1283,25 +1364,40 @@ struct FreeformPlayerView: View {
                                   planned: QuickSessionPager.planState(for: ex)?.planned,
                                   noun: QuickSessionPager.effortNoun(for: ex)))
                     .snappetLabel()
-                Button {
-                    // Structured specs run the full-cover interval runner; the simple modes keep the
-                    // stopwatch/manual LogSetSheet — same routing as the old timed card's Add set.
-                    if let spec = ex.timedSpec, spec.mode.isStructured {
-                        runningInterval = IntervalRunTarget(
-                            exerciseID: ex.id, spec: spec,
-                            name: resolver.name(for: ex.exerciseId, override: ex.displayName))
-                    } else {
+                if structured {
+                    // Structured specs run the full-cover interval runner.
+                    Button {
+                        if let spec = ex.timedSpec {
+                            runningInterval = IntervalRunTarget(
+                                exerciseID: ex.id, spec: spec,
+                                name: resolver.name(for: ex.exerciseId, override: ex.displayName))
+                        }
+                    } label: {
+                        Label("Start intervals", systemImage: "play.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                    }
+                    .buttonStyle(SnappetWidePrimaryStyle())
+                    .accessibilityIdentifier("freeform.addSet")
+                } else {
+                    // A simple hold / open effort: the full-screen timer is the main way in (prompt 342 — it
+                    // was the stopwatch inside the half-height sheet). "Add set" keeps that sheet for typing
+                    // a time by hand.
+                    Button {
+                        holdTimerFor = HoldTimerTarget(exerciseID: ex.id)
+                    } label: {
+                        Label("Start timer", systemImage: "timer")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                    }
+                    .buttonStyle(SnappetWidePrimaryStyle())
+                    .accessibilityIdentifier("freeform.startTimer")
+                    pagerGhostButton("Add set", symbol: "plus.circle") {
                         logging = LogTarget(exerciseID: ex.id, kind: .duration,
                                             exerciseId: ex.exerciseId, timedSpec: ex.timedSpec)
                     }
-                } label: {
-                    Label(structured ? "Start intervals" : "Add set",
-                          systemImage: structured ? "play.fill" : "plus.circle.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 52)
+                    .accessibilityIdentifier("freeform.addSet")
                 }
-                .buttonStyle(SnappetWidePrimaryStyle())
-                .accessibilityIdentifier("freeform.addSet")
                 if let last = ex.sets.last {
                     repeatButton(ex, last: last, kind: .duration)
                 }
@@ -1403,6 +1499,8 @@ struct FreeformPlayerView: View {
             total: restTotalSec,
             done: restTimer.reading.reachedZero,
             nextUpText: nextUp,
+            // Focus mode: the rest ring is the size of the hold timer's, so the screen does not jump (prompt 347).
+            ringSize: RestRing.size(focusOn: focusOn),
             onMinus: { adjustRest(by: -RestTimerDefaults.stepSeconds) },
             onPlus: { adjustRest(by: RestTimerDefaults.stepSeconds) },
             onSkip: { dismissRest() })
@@ -1598,6 +1696,21 @@ struct FreeformPlayerView: View {
     private func quickAddSeed(for ex: SessionExercise) -> (reps: Int, weight: Double, unit: WeightUnit, hint: String?) {
         let last = ex.sets.last
         let pf = prefills[ex.exerciseId]
+        // A ramped block (prompt 344): each set is seeded with its share of the target weight — warm-up
+        // first, the target on the last — instead of repeating the previous set.
+        if ex.rampSets == true, let top = ex.targetWeight, top > 0,
+           let planned = QuickSessionPager.plannedCount(for: ex), planned > 1 {
+            let rampUnit = ex.targetWeightUnit ?? unit
+            let step = WeightEntry.step(stored: UserDefaults.standard.double(forKey: WeightEntry.stepKey(for: rampUnit)),
+                                        unit: rampUnit)
+            let index = ex.completedSetCount
+            let weight = SetProgression.rampedWeight(top: top, index: index, sets: planned, step: step)
+            let hint = SetProgression.rampHint(
+                index: index, sets: planned,
+                value: "\(SetMeasure.formatWeight(weight)) \(rampUnit.display)",
+                top: "\(SetMeasure.formatWeight(top)) \(rampUnit.display)")
+            return (Int(ex.targetReps) ?? last?.actualReps ?? pf?.reps ?? 8, weight, rampUnit, hint)
+        }
         // Fall back to the exercise's default prescription (target*, set via "Edit details") before the
         // hardcoded default — so the hybrid-add default seeds the first set (Workout-Type Parity polish).
         let targetReps = Int(ex.targetReps)
@@ -2230,7 +2343,7 @@ struct FreeformPlayerView: View {
     private var doneScreen: some View {
         FreeformDoneSummaryView(
             session: session, resolver: resolver, unit: unit,
-            milestones: doneMilestones, maxHR: zoneMaxHR,
+            milestones: doneMilestones, maxHR: zoneMaxHR, history: history,
             onDone: { finish(saved: true) },
             onViewDetail: { onViewDetail(session) },
             onKeepGoing: { showingSummary = false },
@@ -2534,7 +2647,12 @@ struct FreeformPlayerView: View {
         // Remembered rest timer (Phase 7): opt-in, NON-blocking — after the log lands, auto-start a
         // count-down rest in the command bar at the duration remembered for this exercise's context.
         // Never gates logging (the append already happened); off by default.
-        if restAutoStart, QuickSessionPager.startsRestAfterLog(ex) { startRest(for: ex) }
+        // Focus mode (prompt 343) runs a routine's prescribed rests whatever the dock's switch says.
+        let focusRest = RoutineFocus.startsRest(focusOn: focusOn, prescribedRest: ex.targetRestSeconds,
+                                                anythingLeft: RoutineFocus.anythingLeft(in: session.exercises))
+        if restAutoStart || focusRest, QuickSessionPager.startsRestAfterLog(ex) { startRest(for: ex) }
+        // …and moves on by itself once this drill's plan is met (after the rest, when one runs).
+        focusAdvance()
     }
 
     /// The camera's "Stop & log" from an exercise page (prompt 195): the clip just filmed is the effort. Its clips
@@ -2597,6 +2715,224 @@ struct FreeformPlayerView: View {
         for row in pending where claimed.contains(row.id) { row.assignedSetIndex = ex.sets.count - 1 }
     }
 
+    // MARK: - Routine focus mode (prompt 343)
+
+    /// The drill in focus: the current page's exercise, else the first unfinished one.
+    private var focusExercise: SessionExercise? {
+        guard let id = RoutineFocus.currentID(page: page, exercises: session.exercises) else { return nil }
+        return session.exercises.first { $0.id == id }
+    }
+
+    private func focusName(_ ex: SessionExercise) -> String {
+        ex.isRacketMatch ? ex.racketMatchTitle : resolver.name(for: ex.exerciseId, override: ex.displayName)
+    }
+
+    /// The focus shell around `ex`: the chrome is `RoutineFocusShell`, the hero is the player's own.
+    private func focusShell(_ ex: SessionExercise) -> some View {
+        let position = RoutineFocus.position(of: ex.id, in: session.exercises)
+            ?? RoutineFocus.Position(index: 1, count: 1, doneCount: 0, previousID: nil, nextID: nil)
+        let thenName = RoutineFocus.thenID(after: ex.id, in: session.exercises)
+            .flatMap { id in session.exercises.first { $0.id == id } }
+            .map { focusName($0) }
+        return RoutineFocusShell(
+            routineName: session.routineName, startedAt: session.startedAt,
+            drillName: focusName(ex), position: position, thenName: thenName,
+            onNormalView: { leaveFocusDrill(.normalView(ex.id)) },
+            onFinish: { leaveFocusDrill(.finish) },
+            onEdit: { quickEditing = true },
+            onStep: { id in leaveFocusDrill(.step(id)) },
+            hero: {
+                focusHero(ex)
+                // Film a set without leaving focus mode (prompt 348). The same button as the pager's page.
+                if RoutineFocus.showsRecord(for: ex) {
+                    recordButton(ex, idPrefix: "focus") {
+                        RoutineFocus.recordBlockedNotice(timerHasRun: focusTimer.hasRun)
+                    }
+                    // A fresh button per drill: a notice or a queued-clip line never carries to the next one.
+                    .id("focus-record-\(ex.id)")
+                }
+            })
+            .overlay(alignment: .top) { milestoneBanner }
+            .confirmationDialog("The timer is still running", isPresented: leavingRunShown,
+                                titleVisibility: .visible, presenting: leavingRun) { leave in
+                Button("Log \(SetMeasure.formatDuration(leave.seconds)) and go on") {
+                    focusTimer.stopAndLog()
+                    follow(leave.to)
+                }
+                Button("Don't log it", role: .destructive) { follow(leave.to) }
+                Button("Keep timing", role: .cancel) {}
+            }
+    }
+
+    private var leavingRunShown: Binding<Bool> {
+        Binding(get: { leavingRun != nil }, set: { if !$0 { leavingRun = nil } })
+    }
+
+    /// Finish, Normal view or ‹ › in focus mode. With a run on the inline timer it asks first, because the
+    /// timer goes with its drill.
+    private func leaveFocusDrill(_ to: FocusLeave.Destination) {
+        if let seconds = focusTimer.runSeconds {
+            leavingRun = FocusLeave(to: to, seconds: seconds)
+        } else {
+            follow(to)
+        }
+    }
+
+    private func follow(_ to: FocusLeave.Destination) {
+        switch to {
+        case .finish:             finishTapped()
+        case .normalView(let id): withAnimation { page = .exercise(id); focusOn = false }
+        case .step(let id):       withAnimation { page = .exercise(id) }
+        }
+    }
+
+    /// The hero in focus mode. A simple timed drill gets the hold timer INLINE — the ring is the screen, with
+    /// no cover to open; a rest or a met plan, and every other discipline, show the pager's own hero.
+    @ViewBuilder
+    private func focusHero(_ ex: SessionExercise) -> some View {
+        if HoldTimer.usesHoldTimer(ex), !(restRunning && restExerciseID == ex.id),
+           QuickSessionPager.planState(for: ex)?.isComplete != true {
+            VStack(spacing: 16) {
+                Text(holdSetLabel(ex))
+                    .snappetLabel()
+                    .accessibilityIdentifier("focus.setLabel")
+                HoldTimerPanel(targetSec: HoldTimer.targetSeconds(for: ex, setIndex: ex.completedSetCount),
+                               ringSize: RestRing.focusSize, control: focusTimer) { seconds, speakCue in
+                    if let seconds { logHold(seconds, speakCue: speakCue, exerciseID: ex.id) }
+                }
+                // A fresh timer for each set of each drill.
+                .id("focus-hold-\(ex.id)-\(ex.sets.count)")
+            }
+            .frame(maxWidth: .infinity)
+        } else {
+            VStack(alignment: .leading, spacing: 16) {
+                pageHero(ex)
+            }
+        }
+    }
+
+    /// Enter focus mode from the pager's nav, on the page's drill (or the first unfinished one).
+    private func enterFocus() {
+        guard let ex = focusExercise else { return }
+        withAnimation {
+            page = .exercise(ex.id)
+            focusOn = true
+        }
+        Haptics.tap()
+    }
+
+    /// Move focus to the next unfinished drill once the one in focus has met its plan and no rest runs.
+    private func focusAdvance() {
+        guard focusOn, let current = focusExercise,
+              let next = RoutineFocus.advanceTarget(from: current.id, in: session.exercises,
+                                                    restRunning: restRunning,
+                                                    recordBusy: !recordBusy.isEmpty) else { return }
+        withAnimation { page = .exercise(next) }
+    }
+
+    /// A rest count-down that has reached zero while focus mode is on.
+    private var focusRestOver: Bool {
+        RoutineFocus.endsRestNow(focusOn: focusOn, restRunning: restRunning,
+                                 reachedZero: restTimer.reading.reachedZero, recordBusy: !recordBusy.isEmpty)
+    }
+
+    /// The rest ran out in focus mode: clear it, move on if this drill is done, and say what starts now.
+    private func focusRestEnded() {
+        // Back from a locked phone the rest may have ended minutes ago; then nothing is said.
+        var restTarget: TimeInterval?
+        if case .countDown(let target) = restTimer.mode { restTarget = target }
+        let fresh = HoldTimer.speaksCue(reachedTarget: true, elapsed: restTimer.reading.elapsed, target: restTarget)
+        dismissRest()   // also advances focus
+        guard fresh, spokenTimerCues, let ex = focusExercise, QuickSessionPager.isUnfinished(ex) else { return }
+        let planned = QuickSessionPager.plannedCount(for: ex)
+        app.spokenCues.speak(TimerCue.restOverLine(drillName: focusName(ex),
+                                                   set: planned == nil ? nil : ex.completedSetCount + 1,
+                                                   of: planned))
+    }
+
+    // MARK: - Order & sets (prompt 343)
+
+    /// The quick edit for the running session: reorder its exercises and change their planned set counts, and
+    /// (by default, when it was started from a routine) make the same edit to that saved routine.
+    private var quickEditSheet: some View {
+        RoutineQuickEditSheet(
+            title: "Order & sets",
+            rows: RoutineQuickEdit.rows(forSession: session.exercises) { focusName($0) },
+            routineName: routineForSession()?.name) { rows, alsoRoutine in
+                // Read now, not when the sheet opened: a count-down can log a set while it is up.
+                let before = session.exercises
+                session.exercises = RoutineQuickEdit.apply(rows, toSession: before)
+                if alsoRoutine, let routine = routineForSession() {
+                    routine.exercises = RoutineQuickEdit.apply(sessionRows: rows, session: before,
+                                                               toRoutine: routine.exercises)
+                    routine.updatedAt = .now
+                    // Editing a starter makes it a user routine (the routine editor's rule).
+                    if routine.isStarter { routine.isStarter = false }
+                }
+                persist()
+                pushLiveActivity()
+            }
+    }
+
+    // MARK: - Full-screen hold timer (prompt 342)
+
+    /// The cover for one timed set of `target`'s exercise: its name, "Set 2 of 3", the count-down target (or
+    /// none, for a count-up) and what the voice will say comes next.
+    @ViewBuilder
+    private func holdTimerCover(_ target: HoldTimerTarget) -> some View {
+        if let ex = session.exercises.first(where: { $0.id == target.exerciseID }) {
+            HoldTimerCover(
+                exerciseName: resolver.name(for: ex.exerciseId, override: ex.displayName),
+                setLabel: holdSetLabel(ex),
+                targetSec: HoldTimer.targetSeconds(for: ex, setIndex: ex.completedSetCount),
+                nextUp: holdNextUpCaption(ex),
+                onLog: { seconds, speakCue in
+                    logHold(seconds, speakCue: speakCue, exerciseID: target.exerciseID)
+                })
+        }
+    }
+
+    /// "Set 2 of 4", plus "· Build · 0:20 of 0:30" on a ramped block (prompt 344).
+    private func holdSetLabel(_ ex: SessionExercise) -> String {
+        let label = heroSetLabel(done: ex.completedSetCount,
+                                 planned: QuickSessionPager.planState(for: ex)?.planned,
+                                 noun: QuickSessionPager.effortNoun(for: ex))
+        guard let ramp = HoldTimer.rampHint(for: ex, setIndex: ex.completedSetCount) else { return label }
+        return "\(label) · \(ramp)"
+    }
+
+    /// "Next up: …" for the set about to be timed — what follows once it is logged.
+    private func holdNextUpCaption(_ ex: SessionExercise) -> String? {
+        var after = session.exercises
+        guard let idx = after.firstIndex(where: { $0.id == ex.id }) else { return nil }
+        after[idx].sets.append(SetLog(completedAt: .now))
+        return TimerCue.caption(TimerCue.nextUp(afterLogOn: ex.id, in: after) {
+            resolver.name(for: $0.exerciseId, override: $0.displayName)
+        })
+    }
+
+    /// Log a set timed on the hold timer through the one `appendLog` funnel, then — when the count-down ran
+    /// out and the cue is on — say "Time's up" and what is next.
+    private func logHold(_ seconds: TimeInterval, speakCue: Bool, exerciseID: UUID) {
+        appendLog(SetLog(durationSec: seconds), toExerciseID: exerciseID)
+        guard speakCue, spokenTimerCues else { return }
+        let next = TimerCue.nextUp(afterLogOn: exerciseID, in: session.exercises) {
+            resolver.name(for: $0.exerciseId, override: $0.displayName)
+        }
+        app.spokenCues.speak(TimerCue.timeUpLine(next))
+    }
+
+    /// A set the camera timed while filming it (prompt 350): its clips are filed to the exercise first, so the
+    /// set claims them (`claimFilmedClips`), then it logs like any timed set, and "Time's up" is said now that
+    /// the recording has ended.
+    private func logTimedRecording(_ result: RecordedSetTimer.Result, exerciseID id: UUID) {
+        if let queued = pageClips[id], !queued.isEmpty {
+            pageClips[id] = []
+            attachRecordedClips(queued, toExerciseID: id, setIndex: nil)
+        }
+        logHold(result.seconds, speakCue: result.speakCue, exerciseID: id)
+    }
+
     // MARK: - Remembered rest timer (Phase 7)
 
     /// The rest-timer context for an exercise — climbs key by `ClimbType`, timed by category, lifting one
@@ -2651,6 +2987,7 @@ struct FreeformPlayerView: View {
         restRunning = false
         restContext = nil
         restExerciseID = nil
+        focusAdvance()   // focus mode: the rest is over (ran out or skipped), on to what's next
     }
 
     // MARK: - Keep a mid-run protocol adjustment (prompt 143)
@@ -3110,6 +3447,24 @@ private struct IntervalRunTarget: Identifiable {
     let spec: TimedExerciseSpec
     let name: String
     var id: UUID { exerciseID }
+}
+
+/// What the person tapped in focus mode while the inline timer was running, and the seconds on its clock.
+private struct FocusLeave {
+    enum Destination {
+        case finish
+        case normalView(UUID)
+        case step(UUID)
+    }
+    let to: Destination
+    let seconds: TimeInterval
+}
+
+/// Which simple timed exercise the full-screen hold timer is open for (prompt 342). `id` is per
+/// presentation, so timing the same exercise again presents the cover afresh.
+private struct HoldTimerTarget: Identifiable {
+    let id = UUID()
+    let exerciseID: UUID
 }
 
 /// Which climb a timed attempt is being logged into (drives the `TimedAttemptCover`). Carries the

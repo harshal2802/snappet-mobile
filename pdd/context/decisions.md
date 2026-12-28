@@ -14949,3 +14949,185 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
   Check App Store Connect before uploading again: a second upload of the same number is refused.
 - **Not done:** the alpha bundle has no Google OAuth client of its own, so Google sign-in in the TestFlight
   build is untested. Public Beta was not submitted.
+
+## 2026-12-22 — Timed sets get a full-screen timer, pause, and a spoken "Time's up" (prompt 342)
+
+- **Why:** the owner's asks from timed table tennis ball-bounce drills: say when the timer ends and what is
+  next (a voice, not a beep), show the timer full screen, and add pause.
+- **Decision 1, a count-down that runs out ends the set by itself.** It logs exactly the target, speaks and
+  closes. The cue names what is next, so the set must be over when it is said; a ticker that notices zero
+  200 ms late must not log 30.2 s. Stop & log before zero logs the time held; under half a second logs nothing.
+  - **Rejected:** keep counting past zero until Stop (the old sheet's behaviour): with both hands busy nobody
+    taps Stop, and "next up" would be said while this set is still open.
+- **Decision 2, the cue is a spoken line** (`AVSpeechSynthesizer`, no asset, no permission), only when a
+  count-down ran out, on `.playback` / `.voicePrompt` / `.duckOthers` for the length of the line: heard with
+  the ring switch on silent, music lowered, not stopped. A setting (Workout Settings → Timers), on by default.
+- **Decision 3, the half-height log sheet stays** as "Add set" (Timer | Manual). The full-screen timer is the
+  main button ("Start timer"). Seven UI test classes drive `freeform.addSet` into that sheet and Manual entry
+  lives there; removing it was not the ask.
+- **Decision 4, the block's own hold target reaches the session.** `SessionExercise.targetDurationSec`
+  (additive Optional) is set by `RoutineSessionBuilder`; before, "Hold 30" on a block with an open count-up
+  spec counted up.
+- **Structured protocols are untouched** (they already run full screen with Pause, and use tones).
+- **Not verified here:** written without a Swift toolchain; see the PR for what CI built and ran. How the voice
+  sounds, and ducking over real music, need a phone.
+
+## 2026-12-22 — Routine focus mode is a second shell over the one player; Order & sets edits in one list (prompt 343)
+
+- **Why:** the owner's asks: a full-screen focus mode while a routine plays that hides the tabs, with a way back
+  to the normal view; and an edit mode to change a routine's order and set counts in the original routine.
+- **Decision 1, a shell, not a player.** `FreeformPlayerView.playerShell` shows `RoutineFocusShell` or the pager
+  over the same session, the same `appendLog` and the same sheets and covers. Prompt 119 retired the separate
+  guided player because two players drifted; this does not bring one back.
+  - **Rejected:** a `fullScreenCover` over the pager (every cover the heroes open would have to be re-hosted on
+    it, and a cover presenting a cover is the dismiss-then-present race the file already works around).
+- **Decision 2, focus is the default for a routine,** not for a Quick Session (it starts empty). Workout Settings
+  → Routines turns it off. A UI-test launch starts with it off; `-uiTestRoutineFocus` opts in.
+- **Decision 3, focus mode runs the block's prescribed rest** with the dock's auto-rest switch off, never after
+  the routine's last set; a rest that runs out ends itself and focus moves on. Outside focus mode nothing changed.
+- **Decision 4, no auto-start of the next set.** Start stays a tap: a timer that starts by itself logs sets
+  nobody did. Open: offer it as a setting if the owner wants hands-free drills.
+- **Decision 5, Order & sets uses ↑ ↓ and − / + buttons,** not a forced edit mode with drag handles (a row's
+  other controls are unreliable in edit mode, and buttons are testable). From a running session the saved routine
+  takes the same edit by default, with the switch shown; blocks pair with session exercises by exercise and name,
+  in order.
+- **Not verified here:** written without a Swift toolchain; see the PR for what CI built and ran.
+
+## 2026-12-22 — Progressive sets: the app suggests the next step and asks; a ramp builds sets to the target (prompt 344)
+
+- **Why:** the owner's asks: "30 s today → challenge 35–40 s next time", "for weights help plan toward the max",
+  "suggest the bump" (not automatic), "ramp the sets (warm-up first, then try to touch the max) and ask if they
+  want to go up next time". Simple start agreed in the same talk: target hit → small bump; missed → hold.
+- **Decision 1, suggest and ask on the finish screen; write the routine only on a tap.** "Go to 0:35" / "0:40" /
+  "Keep 0:30". No answer changes nothing.
+  - **Rejected:** bumping the routine by itself (the owner said not automatic); asking at the start of the next
+    session (the moment the set was just done is when the person knows whether it felt right).
+- **Decision 2, the steps.** A hold: +5 s under a minute (stretch +10), +10 s under three minutes, +15 s beyond.
+  A weight: one of the person's own ± steps.
+- **Decision 3, what "met" means.** Without a ramp, every planned set reached the target (weight at the target
+  for the block's reps when it names a number). With a ramp, the top set did.
+- **Decision 4, the ramp is a switch on the block** (`rampSets`, additive Optional on `RoutineExercise` and
+  `SessionExercise`): 2 sets 70 / 100 %, 3 sets 60 / 80 / 100, 4 sets 50 / 70 / 85 / 100, more in even steps from
+  50 %; weights on the ± step grid, holds in 5 s steps. "Plan toward the max" is this ramp plus the best ever
+  logged shown beside a suggested weight; no 1RM model.
+- **Only a simple timed block with a hold and a strength block with a weight are judged.** The ramp is not in a
+  routine's QR code.
+- **Not verified here:** written without a Swift toolchain; see the PR for what CI built and ran.
+
+## 2026-12-22 — A note after each session: dictated on the device, one text per session, shared as plain text (prompt 345)
+
+- **Why:** the owner asked for end-of-session feedback "recorded by voice and turned into text, kept per routine
+  over time, shareable with the AI later".
+- **Decision 1, one text per session** (`WorkoutSession.feedbackText`, additive Optional, mirrored in the backup
+  row). A routine's notes are its sessions' notes, newest first (`SessionFeedback.entries`).
+  - **Rejected:** a new `@Model` for notes (a new backup row and schema entry for what is one string per
+    session); keeping the audio (a new kind of stored data nobody asked for).
+- **Decision 2, speech is recognized on the device or not at all** (`requiresOnDeviceRecognition`). Where the
+  device or the language has no on-device model, the card says so and the note is typed. The app's promise that
+  nothing leaves the device is kept; server recognition is not a fallback.
+- **Decision 3, "shareable with the AI" is the system share sheet with plain text** (`SessionFeedback.exportText`)
+  from the routine's page. The app does not send notes anywhere itself.
+- **Swift 6:** the recognizer and the microphone tap call back on their own queues, so they live in
+  `DictationPipeline` (not on the main actor); `SpeechDictation` is the main-actor face.
+- **Not verified here:** dictation needs a microphone and the on-device model; CI has neither. Typing, storage,
+  the routine's list and the share text are covered by unit and UI tests.
+
+## 2026-12-24 — Routine play upgrades: what an independent review changed (prompts 342–345)
+
+- **Leaving a drill with its inline timer running asks first** (Log it / Don't log it / Keep timing). In focus mode
+  Finish, Normal view and ‹ › stay on screen beside the timer, and used to drop the run; with nothing logged yet,
+  Finish even discarded the session. `HoldTimerControl` is the player's handle on the inline panel.
+- **A late "Time's up" is not said.** The app only notices zero while it is on screen; more than 3 s late the voice
+  stays quiet. **Not done:** a notification at zero for a locked phone (it needs its own permission ask).
+- **`SharedAudioSession`** owns the audio session for the cue and for dictation: off the main thread, newest owner
+  wins, only the owner gives it back, and the earlier settings are restored.
+- **Dictation:** Stop lets the recognizer write the last words (up to 1.5 s); a recognizer that starts over after a
+  pause no longer replaces the earlier sentences (`SessionFeedback.Transcript`); a call or leaving the app ends
+  the take.
+- **"Also update the routine"** writes only the set counts changed in the sheet. **Dance / other** blocks count down
+  from their target like timed ones. The routine page loads only the sessions that have a note.
+
+## 2026-12-24 — A ready-made "Phone test" routine in debug builds (prompt 346)
+
+- **Why:** the phone checklist made the owner set a routine up by hand and repeat checks the simulator UI tests
+  already make ("figure out why it's asking the step it can automatically do").
+- **`PhoneTestRoutine`** (all of it `#if DEBUG`): four blocks, one per phone check. Seeded from
+  `WorkoutTrackerModule.seedStarters()`, **once per install**, as a plain routine with a fixed id.
+- **A debug build runs on the owner's real store** (same bundle id), so the routine is theirs from then on: a
+  deleted copy does not come back, no other routine is read for anything but the "already there" check, and none
+  is changed. Never on a test launch or under the unit-test host (UI tests expect a starter in the first row).
+- **Seeded, not a debug menu:** a menu entry would be one more hand step.
+- **The checklist is phone-only now:** by ear, on screen, by voice, what was kept. What a simulator test covers is
+  listed under "Covered automatically" instead of being asked for.
+
+## 2026-12-25 — Three fixes from the first phone test of routine play (prompts 347–349)
+
+The owner ran the 16-step phone checklist on 2026-12-24/25 (all steps passed) and asked for three things.
+
+- **The rest ring in focus mode is the hold timer's size (347).** "Why does the rest timer ring look smaller than
+  the rest of the exercises": focus mode reused the pager's 150 pt rest ring next to its own 260 pt hold ring, so
+  the ring shrank at every rest. `RestHeroView` takes a `ringSize`; `RestRing` (pure) gives 260 pt in focus and
+  150 pt on the pager, with the stroke and digits in the hold timer's proportions. The pager's ring is unchanged.
+- **Record a set without leaving focus mode (348).** Focus mode had no camera; filming meant Normal view and
+  back. The pager's own `RecordClipButton` now sits under the hero (one builder, `recordButton`, for both
+  shells), so a filmed set logs through the same path. A racket drill gets none: its hero has its own camera
+  controls.
+- **Record waits while the inline timer has a run (348).** The camera's "Stop & log" logs a set as long as the
+  clip, and the inline timer logs its own at zero and speaks over the recording: two sets for one effort. The
+  button says "The timer is running. Stop it first…" instead of opening (`RoutineFocus.recordBlockedNotice`).
+  Not stopped for them, and not discarded for them: both would be a surprise.
+- **The timer voice can be chosen (349).** Workout Settings → Timers → Voice, Speed, Play a sample. The list is
+  the phone's own voices for its language (the lines are English text, so another language's voice would
+  mispronounce them), the most natural first. Enhanced and Premium voices are downloads only the person can make
+  in the iPhone's Settings; the app lists them once they are there. The real Siri voice is not available to apps.
+- **Speed is three plain choices** (Slower / Normal / Faster), not a slider: a rate number means nothing to the
+  person, and the sample button says what each sounds like.
+- **A saved voice that is gone falls back silently** to the phone's default, and the saved value is kept so the
+  voice is used again if it is downloaded again.
+
+## 2026-12-25 — Record while timing: the camera runs the set's timer (prompt 350)
+
+- **Why:** prompt 348's Record kept filming and timing apart ("Stop it first"). The owner: "i like record while
+  timing and stop once timer is off", asked what a count-up does and whether it can be configured, then "yes
+  build it this way".
+- **On a timed drill Record a set times the set on the camera** (`RecordedSetTimer`, pure). The timer starts
+  when the recording starts (after the hands-free delay) and shows over the preview. A count-down stops the
+  recording at zero and logs one set at the target with the clip; a count-up logs the seconds on the clock when
+  stopped. A ramped block uses the target of the set being filmed.
+- **One set per effort, logged when the recording ends.** Never at zero with the camera still running: the clip
+  would have to be tied to a set already logged, and focus mode would move on under the camera.
+- **No voice while the camera records.** The cue takes the audio session as `.playback`, which would break the
+  recording's sound. "Time's up" is said after the recording has ended, and only if zero was a moment ago.
+- **Two plain switches, both on by default.** The camera tray's "Stop recording when the timer ends" (off: the
+  camera goes on past zero with a green frame, a green timer and a caption, and stopping logs the whole time
+  recorded, so a set is never shorter than its clip: the owner, 2026-12-28. The first version logged the target.
+  No haptic: iOS silences haptics while an app
+  records sound, found on the phone 2026-12-28) and Workout Settings →
+  Timers → "Record a set times it" (off: a plain clip whose length is the set's time, as before).
+- **`CameraSettings.stopAtZero` is optional** (`nil` ⇒ on): the settings are stored as JSON with synthesized
+  `Codable`, and a new required key would reset everything the owner had remembered.
+- **The shutter ends a timed set**, as Stop & log does, and Stop & log is always shown for one.
+- **Record still waits while the inline timer has a run** (348). Record is the way to start a filmed, timed set.
+
+
+## 2026-12-28 — What an independent review of prompts 346–350 found
+
+A separate reviewer read `640ad006..270a7b4e`. No blocker; two should-fix and four minor. All six are fixed.
+
+- **No spoken cue while a camera is open.** In focus mode a rest could run out under the camera and "Rest over"
+  would be spoken into the recording (the cue takes the audio session as `.playback`). Two guards:
+  `SpokenCueService.setQuiet(_:for:)`, held by `SnappetCameraView` from appear until it hands back (a line asked
+  for meanwhile is dropped, not queued), and `RoutineFocus.endsRestNow`, which leaves a run-out rest alone until
+  the record button is no longer busy.
+- **Focus mode stays on the drill while its record button is busy** (camera open, or its clip or log still
+  landing: `RecordClipButton.onBusyChange` → `FreeformPlayerView.recordBusy`). Moving on destroyed the button
+  and its pending Stop & log. Focus moves on when the button is free.
+- **A recording that ends without a file no longer locks the camera.** `CameraController.onMovieFailed` finishes a
+  pending Stop & log (the set is logged without a clip), so the shutter and Done work again.
+- **Record is blocked from the first instant of an inline-timer run** (`HoldTimerControl.hasRun`), not from half
+  a second in.
+- **A timed recording under half a second logs nothing**: the clip ends and the camera stays open. Stop & log is
+  disabled on a timed drill until a recording is on.
+- **"Time's up" only for a set that ended at zero.** Stopped by hand two seconds past zero, the set is logged at
+  its own length and gets no voice.
+- **Left as it is:** a "Couldn't save the clip" notice shown after a drill's last set goes when focus moves on.

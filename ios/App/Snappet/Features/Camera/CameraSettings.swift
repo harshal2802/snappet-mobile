@@ -42,6 +42,10 @@ struct CameraSettings: Codable, Equatable, Sendable {
     var grid: Bool = false
     /// End the clip when the set / attempt is logged (prompt 191).
     var stopOnLog: Bool = true
+    /// End the clip when a timed set's count-down runs out (prompt 350). Optional so settings remembered before
+    /// it existed still decode; `nil` ⇒ on. Read `stopsAtZero`.
+    var stopAtZero: Bool?
+    var stopsAtZero: Bool { stopAtZero ?? true }
     /// Open next time with these settings (else the defaults above).
     var remember: Bool = true
 
@@ -214,6 +218,8 @@ struct CameraContext: Equatable {
     var logLabel: String?
     /// Sets logged on the target so far; `nil` when the host can't observe it.
     var loggedCount: Int?
+    /// A timed drill (prompt 350): the camera times the set while it records. `nil` ⇒ a plain clip.
+    var setTimer: RecordedSetTimer.Plan?
 
     var label: String { [title, detail].compactMap { $0 }.joined(separator: " · ") }
 }

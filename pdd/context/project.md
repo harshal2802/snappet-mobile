@@ -909,6 +909,51 @@ empty routine says so and lands on the dashboard; tapping the workout Live Activ
 `Shared/RacketWatchFreshness.swift` (`WorkoutBrokenLinksTests`); UI `WorkoutBrokenLinksUITests`. **Device-pending:** the
 Watch behaviour and a real Live Activity tap.
 
+🟡 **Timed sets: a full-screen timer, pause, and a spoken "Time's up" (2026-12-22, prompt 342).** A simple timed
+exercise's page has **Start timer**: a full-screen ring timer with Pause / Resume and Stop & log. A count-down that
+runs out logs the set and a voice says "Time's up. Next up, …" (Workout Settings → Timers; on by default). A routine
+block's hold target now reaches the session. "Add set" keeps the half-height sheet for typing a time. Pure:
+`HoldTimer.swift`, `TimerCue.swift` (`HoldTimerTests`, `TimerCueTests`); `Services/SpokenCueService.swift`;
+`HoldTimerCover.swift`. **Device-pending:** the voice over real music, and the timer with the phone locked.
+
+🟡 **Routine focus mode, and Order & sets (2026-12-22, prompt 343).** A routine opens in **focus mode**: one drill
+fills the screen (its ring timer inline for a timed drill), with no rail of exercise tabs, dock, shelf or ledger;
+"Normal view" returns to the pager and the nav's focus button goes back. Focus mode runs the prescribed rests and
+moves to the next drill by itself (Workout Settings → Routines; on by default). **Order & sets** — one list with
+↑ ↓ and − / + — on a routine's detail and in a running session (which also updates the saved routine by default).
+Pure: `RoutineFocus.swift`, `RoutineQuickEdit.swift` (`RoutineFocusTests`, `RoutineQuickEditTests`); UI
+`WorkoutRoutineFocusUITests`. **Device-pending:** a whole routine played hands-off on a phone.
+
+🟡 **Progressive sets (2026-12-22, prompt 344).** A routine block can **ramp** its sets to the target (warm-up →
+build → top set: 4 sets to 40 lb seed 20 / 30 / 35 / 40; a ramped hold counts down from its share). After a routine
+session the finish screen's **Next time** card suggests the next step for each target that was met ("Go to 0:35" /
+"0:40" / "Keep 0:30"; a weight goes up one ± step) and lists the ones that stay; only a tap changes the routine.
+Pure: `SetProgression.swift` (`SetProgressionTests`); `NextTimeCard.swift`. **Device-pending:** a real session.
+
+🟡 **A note after each session (2026-12-22, prompt 345).** The finish screen asks **How did it go?**: tap
+**Record** and talk (speech becomes text on the device; no audio is kept) or type. The note is kept with the session
+(`WorkoutSession.feedbackText`, in backups), shown on the session's detail, and listed per routine under **Session
+notes** on the routine's page, where **Share** gives all of them as plain text (for an AI assistant, Notes, a
+message). Pure: `SessionFeedback.swift`; `Services/SpeechDictation.swift`. **Device-pending:** dictation itself.
+
+🟡 **Record while timing (2026-12-25, prompt 350).** On a timed drill **Record a set** runs the set's timer on
+the camera: the count-down (or count-up) starts with the recording and shows over the preview; at zero the
+recording stops, one set is logged with its clip, and the voice speaks after (`RecordedSetTimer`). Switches: the
+camera tray's "Stop recording when the timer ends" and Workout Settings → Timers → "Record a set times it".
+Unit-tested and driven on the simulator's stand-in camera; a real recording has not been checked on a phone.
+
+🟡 **Three fixes from the first phone test (2026-12-25, prompts 347–349).** In focus mode the rest ring is the
+size of the hold timer's (`RestRing`), and every drill but a racket one has **Record a set** under it (the
+pager's `RecordClipButton`; it waits while the inline timer has a run). Workout Settings → Timers has **Voice**,
+**Speed** and **Play a sample** for the spoken line (`CueVoice`, applied by `SpokenCueService`). Unit-tested;
+not yet heard or filmed on a phone.
+
+🟡 **A ready-made test routine in debug builds (2026-12-24, prompt 346).** A debug build adds a routine called
+**Phone test** to the owner's routines, once per install (`PhoneTestRoutine`, all `#if DEBUG`; never in a release
+build, never on a test launch). It is set up for the phone checklist
+(`docs/testing/routine-play-upgrades-checklist.md`), which now asks only for what a phone can tell. It changes no
+other routine, and a deleted copy stays deleted.
+
 ## License
 
 TBD.

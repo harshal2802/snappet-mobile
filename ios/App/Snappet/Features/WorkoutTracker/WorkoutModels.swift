@@ -262,6 +262,11 @@ struct RoutineExercise: Codable, Hashable, Identifiable, Sendable {
     /// `TimedExerciseCategory.rawValue`; `nil` ⇒ `.other` (default).
     var timedCategory: String?
 
+    /// Ramp the sets up to the target (prompt 344): the first set is a warm-up, the last one tries to touch
+    /// the target weight / hold (`SetProgression.rampFractions`). `nil` ⇒ every set at the target, as before.
+    /// Additive Optional, set only in the routine editor: a block that never turned it on keeps its bytes.
+    var rampSets: Bool?
+
     /// The block's discipline (E4). Falls back to `.strength` for legacy/pre-E4 routine exercises — the
     /// same identity-preserving fallback `SessionExercise.discipline` uses for legacy data.
     var discipline: WorkoutDiscipline {
@@ -445,6 +450,13 @@ struct SessionExercise: Codable, Hashable, Identifiable, Sendable {
     var timedSpecData: Data?
     /// `TimedExerciseCategory.rawValue`; `nil` ⇒ `.other` (legacy/default).
     var timedCategory: String?
+    /// The routine block's hold target in seconds (prompt 342), carried from `RoutineExercise.targetDurationSec`
+    /// so the full-screen timer counts down from what the routine editor says, even for an open count-up
+    /// spec. `nil` ⇒ no target beyond the spec's own (`HoldTimer.targetSeconds`). Additive Optional.
+    var targetDurationSec: Double?
+    /// The routine block ramps its sets up to the target (prompt 344), carried from `RoutineExercise.rampSets`.
+    /// `nil` ⇒ every set at the target. Additive Optional.
+    var rampSets: Bool?
 
     // MARK: - Racket metadata (prompt 203). A `.racket` entity IS a match or a drill; its `sets` are the
     // games/sets (match) or blocks (drill) logged underneath it. All additive Optionals (the climb-fields
@@ -684,6 +696,12 @@ final class WorkoutSession {
     /// "Health" rather than naming the wrong device.
     var importSourceName: String = ""
     var importSourceProductType: String = ""
+
+    /// What the person said about the session when it ended (prompt 345): typed or dictated on the finish
+    /// screen, kept with the session, and read back per routine on the routine's page (`SessionFeedback`).
+    /// `nil` when nothing was said. Additive Optional → SwiftData lightweight migration; mirrored in
+    /// `SnappetBackup.WorkoutSessionRow`.
+    var feedbackText: String?
 
     init(id: UUID = UUID(), routineID: UUID? = nil, routineName: String,
          startedAt: Date = .now, completedAt: Date? = nil, exercises: [SessionExercise] = [],

@@ -16,6 +16,8 @@ struct SnappetCameraView: View {
     var tagging: Binding<Bool>? = nil
     /// Stop the clip, close the camera and log the set / stop the attempt — one tap.
     var onStopAndLog: (() -> Void)? = nil
+    /// A timed set ended on the camera (prompt 350): what to log. Called just before `onStopAndLog`'s close.
+    var onTimedSet: ((RecordedSetTimer.Result) -> Void)? = nil
 
     @Environment(AppModel.self) private var app
 
@@ -32,6 +34,12 @@ struct SnappetCameraView: View {
     @State private var idleTimerWas = false
     /// "Stop & log" is waiting for the clip to finish before closing.
     @State private var pendingLog = false
+    /// The green frame shown for a moment when a timed set's count-down runs out (prompt 350).
+    @State private var zeroFlash = false
+    private let quietReason = "camera"
+
+    /// The set timer, while the camera is in a mode that records video.
+    private var setTimer: RecordedSetTimer.Plan? { settings.mode.recordsVideo ? context?.setTimer : nil }
 
     private struct FocusMark: Equatable {
         let point: CGPoint
@@ -60,6 +68,7 @@ struct SnappetCameraView: View {
                                 .accessibilityIdentifier("camera.hr")
                         }
                     }
+                    if let plan = setTimer { setTimerDisplay(plan) }
                     Spacer()
                 }
                 .padding(10)
@@ -73,6 +82,10 @@ struct SnappetCameraView: View {
                     VStack { Spacer(); tray }.transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if flash { Color.white.opacity(0.7).allowsHitTesting(false) }
+                if zeroFlash {
+                    Rectangle().strokeBorder(SnappetColor.perfFresh, lineWidth: 12).allowsHitTesting(false)
+                        .transition(.opacity)
+                }
             }
             .clipped()
             bottomBar
@@ -87,7 +100,12 @@ struct SnappetCameraView: View {
                 onVideo(url, start)
                 if pendingLog { finishStopAndLog() }
             }
+            // A recording that ended without a file (review, 2026-12-28): nothing comes on `onMovie`, so a
+            // pending Stop & log would wait for ever and lock the shutter. The set is logged without a clip.
+            camera.onMovieFailed = { if pendingLog { finishStopAndLog() } }
             camera.onPhoto = { data, at in captured += 1; onPhoto(data, at) }
+            // No spoken cue while the camera is open: it would take the sound from the recording.
+            app.spokenCues.setQuiet(true, for: quietReason)
             camera.start(with: settings)
             settings = CameraLogic.resolve(settings, camera.capabilities)
             camera.apply(settings)
@@ -97,14 +115,61 @@ struct SnappetCameraView: View {
         .onDisappear {
             countdownTask?.cancel()
             camera.stop()
+            app.spokenCues.setQuiet(false, for: quietReason)
             UIApplication.shared.isIdleTimerDisabled = idleTimerWas
         }
         // A set logged elsewhere (the watch) ends the clip, with "Stop when I log the set" on.
         .onChange(of: context?.loggedCount) { old, new in
             if let old, let new, new > old, settings.stopOnLog, camera.isRecording { camera.stopRecording() }
         }
+        // Record while timing (prompt 350): the set's count-down starts with the recording and ends it at zero.
+        .task(id: camera.recordingStartedAt) { await watchSetTimer() }
         .animation(.easeOut(duration: 0.2), value: showTray)
         .animation(.easeOut(duration: 0.2), value: camera.isRecording)
+    }
+
+    // MARK: - Set timer (prompt 350)
+
+    /// The timed set's digits over the preview: the target before the recording, then the time left (or run).
+    private func setTimerDisplay(_ plan: RecordedSetTimer.Plan) -> some View {
+        TimelineView(.periodic(from: camera.recordingStartedAt ?? .now, by: 0.2)) { ctx in
+            let elapsed = camera.recordingStartedAt.map { max(0, ctx.date.timeIntervalSince($0)) }
+            // Past zero the timer is green: the sign that the set is done while the camera goes on.
+            let over = elapsed.map { RecordedSetTimer.reachedZero(elapsed: $0, plan: plan) } ?? false
+            VStack(spacing: 2) {
+                Text(RecordedSetTimer.digits(elapsed: elapsed, plan: plan, stopsAtZero: settings.stopsAtZero))
+                    .font(.system(size: 64, weight: .light)).monospacedDigit()
+                    .accessibilityIdentifier("camera.setTimer")
+                Text(RecordedSetTimer.caption(elapsed: elapsed, plan: plan, stopsAtZero: settings.stopsAtZero))
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("camera.setTimer.caption")
+            }
+            .foregroundStyle(over ? SnappetColor.perfFresh : .white)
+            .padding(.horizontal, 18).padding(.vertical, 8)
+            .background(.black.opacity(over ? 0.7 : 0.45), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.top, 6)
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// Sleeps until this recording's count-down runs out, then ends the set (or, with "Stop recording when the
+    /// timer ends" off, marks it and lets the camera go on). Restarted for each recording.
+    private func watchSetTimer() async {
+        zeroFlash = false
+        guard let start = camera.recordingStartedAt, let plan = setTimer, plan.countsDown,
+              let target = plan.targetSec else { return }
+        let wait = target - Date().timeIntervalSince(start)
+        if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+        guard !Task.isCancelled, camera.isRecording, camera.recordingStartedAt == start else { return }
+        if RecordedSetTimer.stopsRecordingAtZero(plan: plan, setting: settings.stopsAtZero) {
+            stopAndLog()
+            return
+        }
+        // The camera goes on. Zero is shown, not felt: iOS silences haptics while an app records sound, and
+        // allowing them would put the buzz in the clip. A green frame for a moment, and the timer stays green.
+        withAnimation(.easeOut(duration: 0.15)) { zeroFlash = true }
+        try? await Task.sleep(for: .seconds(0.8))
+        withAnimation(.easeIn(duration: 0.3)) { zeroFlash = false }
     }
 
     // MARK: - Top
@@ -296,6 +361,13 @@ struct SnappetCameraView: View {
                     }
                 }
             }
+            if setTimer?.countsDown == true {
+                trayRow("Stop recording when the timer ends") {
+                    Toggle("", isOn: Binding(get: { settings.stopsAtZero },
+                                             set: { var s = settings; s.stopAtZero = $0; update(s) }))
+                        .labelsHidden().accessibilityIdentifier("camera.tray.stopAtZero")
+                }
+            }
             if context != nil && settings.mode.recordsVideo {
                 trayRow("Stop when I log the set") {
                     Toggle("", isOn: Binding(get: { settings.stopOnLog }, set: { var s = settings; s.stopOnLog = $0; update(s) }))
@@ -387,13 +459,16 @@ struct SnappetCameraView: View {
                     .opacity(camera.isRecording ? 0 : 1)
                     .disabled(camera.isRecording)
                     .accessibilityIdentifier("camera.done")
-                if let label = context?.logLabel, settings.stopOnLog, onStopAndLog != nil, settings.mode.recordsVideo {
+                // A timed set (prompt 350) always has it: ending the recording is ending the set.
+                if let label = context?.logLabel, settings.stopOnLog || setTimer != nil, onStopAndLog != nil,
+                   settings.mode.recordsVideo {
                     Button { stopAndLog() } label: {
                         Text(label).font(.subheadline.weight(.bold)).foregroundStyle(.black)
                             .padding(.horizontal, 16).padding(.vertical, 8)
                             .background(SnappetColor.workout, in: Capsule())
                     }
-                    .disabled(pendingLog)
+                    // A timed set is logged from a recording: before one starts there is nothing to log.
+                    .disabled(pendingLog || (setTimer != nil && !camera.isRecording))
                     .accessibilityIdentifier("camera.stopAndLog")
                 }
             }
@@ -474,7 +549,11 @@ struct SnappetCameraView: View {
             withAnimation(.easeOut(duration: 0.08)) { flash = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { withAnimation { flash = false } }
         case .video, .slomo:
-            if camera.isRecording {
+            if camera.isRecording, setTimer != nil, onStopAndLog != nil {
+                // A timed set (prompt 350): the shutter ends the set, as Stop & log does.
+                stopAndLog()
+                Haptics.tap()
+            } else if camera.isRecording {
                 camera.stopRecording()
                 Haptics.tap()
             } else if countdownLeft != nil {
@@ -537,6 +616,16 @@ struct SnappetCameraView: View {
     /// End the clip (waiting for it to land), close, and let the host log the set / stop the attempt.
     private func stopAndLog() {
         cancelCountdown()
+        guard !pendingLog else { return }
+        // A timed set (prompt 350): hand up what the timer read at this moment, before the clip lands.
+        if let plan = setTimer, camera.isRecording, let start = camera.recordingStartedAt {
+            guard let result = RecordedSetTimer.result(elapsed: Date().timeIntervalSince(start), plan: plan) else {
+                // Under half a second is a slip, not a set: end the clip, log nothing, stay on the camera.
+                camera.stopRecording()
+                return
+            }
+            onTimedSet?(result)
+        }
         pendingLog = true
         if camera.isRecording {
             camera.stopRecording()
@@ -549,12 +638,15 @@ struct SnappetCameraView: View {
     private func finishStopAndLog() {
         pendingLog = false
         camera.stop()
+        // Before the host logs: its "Time's up" comes now that the recording has ended.
+        app.spokenCues.setQuiet(false, for: quietReason)
         onStopAndLog?()
     }
 
     private func close() {
         cancelCountdown()
         camera.stop()
+        app.spokenCues.setQuiet(false, for: quietReason)
         onClose()
     }
 }

@@ -60,6 +60,10 @@ enum RoutineSessionBuilder {
             se.kindRaw = discipline.defaultSetKind.rawValue
         }
 
+        // Ramp the sets up to the target (prompt 344). `nil` stays `nil`, so a block that never turned it
+        // on yields the same bytes as before.
+        se.rampSets = re.rampSets
+
         // Carry the per-discipline prescription metadata so the live card / player can prefill + render it.
         switch discipline {
         case .climb:
@@ -69,7 +73,12 @@ enum RoutineSessionBuilder {
         case .timed:
             se.timedSpecData = re.timedSpecData
             se.timedCategory = re.timedCategory
-        case .run, .dance, .other, .strength, .racket:
+            // The block's own hold target (prompt 342): the full-screen timer counts down from it.
+            se.targetDurationSec = re.targetDurationSec
+        case .dance, .other:
+            // The same timer runs these, so their target counts down too (and "Next time" judges the same number).
+            se.targetDurationSec = re.targetDurationSec
+        case .run, .strength, .racket:
             break
         }
         return se

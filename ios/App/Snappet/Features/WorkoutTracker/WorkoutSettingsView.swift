@@ -16,6 +16,30 @@ struct WorkoutSettingsView: View {
     @AppStorage(KeepScreenAwakeMode.storageKey) private var keepAwakeRaw = KeepScreenAwakeMode.defaultMode.rawValue
     /// How long a gym climb lives before the setters reset it (prompt 185) — read by `ActivityIdentity`.
     @AppStorage(ActivityIdentity.resetDaysKey) private var climbResetDays = ActivityIdentity.defaultResetDays
+    /// "Time's up. Next up, …" spoken when a count-down ends (prompt 342) — read by the session player.
+    @AppStorage(TimerCue.enabledKey) private var spokenTimerCues = true
+    /// Which voice says it and how fast (prompt 349) — read by `SpokenCueService` as each line is spoken.
+    @AppStorage(CueVoice.voiceKey) private var cueVoiceID = CueVoice.systemDefaultID
+    @AppStorage(CueVoice.speedKey) private var cueSpeedRaw = CueVoice.Speed.normal.rawValue
+    /// On a timed drill, Record a set runs the set's timer on the camera (prompt 350) — read by the player.
+    @AppStorage(RecordedSetTimer.enabledKey) private var recordTimesSet = true
+    /// The phone's voices for its language, listed off the main actor when the screen opens.
+    @State private var cueVoices: [CueVoice.Option] = []
+    /// A routine opens in focus mode — one drill at a time (prompt 343) — read by the session player.
+    @AppStorage(RoutineFocus.autoKey) private var routineFocusAuto = true
+
+    /// What "Record a set times it" does, in whichever state it is.
+    private var recordFooter: String {
+        recordTimesSet
+            ? "On a timed drill, Record a set starts the set's timer with the recording and shows it on the camera. At zero the recording stops and the set is logged with its clip. The camera's settings can keep it recording past zero."
+            : "Record a set makes a plain clip, and the clip's length is the set's time."
+    }
+
+    /// The picker shows "System default" while the saved voice is not on the phone; the saved value is kept.
+    private var cueVoiceSelection: Binding<String> {
+        Binding(get: { CueVoice.selection(saved: cueVoiceID, available: cueVoices) },
+                set: { cueVoiceID = $0 })
+    }
 
     var body: some View {
         Form {
@@ -39,6 +63,50 @@ struct WorkoutSettingsView: View {
             }
             // The controller reads the stored mode at launch; push later changes to it live.
             .onChange(of: keepAwakeRaw) { _, raw in app.screenAwake.mode = KeepScreenAwakeMode.resolve(raw) }
+
+            Section {
+                Toggle("Open routines in focus mode", isOn: $routineFocusAuto)
+                    .accessibilityIdentifier("settings.routineFocus")
+            } header: {
+                Text("Routines")
+            } footer: {
+                Text("A routine starts on one drill at a time, without the exercise tabs. “Normal view” brings them back, and the target button in the top bar returns to focus.")
+            }
+
+            Section {
+                Toggle("Speak when a timer ends", isOn: $spokenTimerCues)
+                    .accessibilityIdentifier("settings.spokenTimerCues")
+                if spokenTimerCues {
+                    Picker("Voice", selection: cueVoiceSelection) {
+                        Text("System default").tag(CueVoice.systemDefaultID)
+                        ForEach(cueVoices) { voice in
+                            Text(CueVoice.title(voice) { Locale.current.localizedString(forIdentifier: $0) })
+                                .tag(voice.id)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                    .accessibilityIdentifier("settings.cueVoice")
+                    Picker("Speed", selection: $cueSpeedRaw) {
+                        ForEach(CueVoice.Speed.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                    .accessibilityIdentifier("settings.cueSpeed")
+                    Button("Play a sample") { app.spokenCues.speak(CueVoice.sampleLine) }
+                        .accessibilityIdentifier("settings.cueSample")
+                }
+                Toggle("Record a set times it", isOn: $recordTimesSet)
+                    .accessibilityIdentifier("settings.recordTimesSet")
+            } header: {
+                Text("Timers")
+            } footer: {
+                Text(spokenTimerCues
+                     ? "When a count-down ends, a voice says “Time's up” and what comes next. It plays with the ring switch on silent and lowers your music while it speaks. More natural voices (Enhanced, Premium) are downloads in the iPhone's Settings app, under Accessibility; once downloaded they are listed here.\n\n" + recordFooter
+                     : "When a count-down ends, a voice says “Time's up” and what comes next. It plays with the ring switch on silent and lowers your music while it speaks." + "\n\n" + recordFooter)
+            }
+            .task {
+                let language = SpokenCueService.phoneLanguage
+                let installed = await Task.detached { SpokenCueService.installedVoices() }.value
+                cueVoices = CueVoice.options(from: installed, preferredLanguage: language)
+            }
 
             Section {
                 Button {
