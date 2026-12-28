@@ -15140,7 +15140,9 @@ A separate reviewer read `49c27d8c` alone. Five of the six fixes hold; "focus mo
   view that presents it an `onDisappear`; on a drill whose plan was met, focus mode then moved on and took the
   camera, or a clip still being saved and its set, with it. The player clears `recordBusy` when focus mode ends,
   and only focus mode's button is waited for.
-- **Finish, Normal view and ‹ › wait for a filmed set that is still being saved** (`leaveWhenLanded`), then go.
+- **Every way out of a drill in focus mode waits for a filmed set that is still being saved** (`leaveWhenLanded`),
+  then goes: Finish, Normal view, ‹ ›, the plan-complete card's "Next", and an exercise added by a Shortcut. A
+  filmed climb asks how it went first.
 - **A timed recording ended by the phone (a call) can still be logged:** Stop & log is on again for a clip that
   waits (`RecordedSetTimer.canLog`) and logs its length. The clip of a slip under half a second does not count.
 - **Left as it is:** a slip's clip still goes to Photos and is offered to the next set; a still and a clip saved at

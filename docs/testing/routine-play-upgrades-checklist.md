@@ -140,13 +140,16 @@ Asked for during step 20 (prompt 350): on a timed drill, Record a set runs the s
 These came after the phone test, from two reviews on Dec 28. Start **Phone test** again.
 
 28. On Cat stretch tap **Start** and let it finish, so its one set is done. Tap **‹** to go back to it, then tap
-    **Record a set** and film about five seconds, then **Stop & log set**.
-    - [ ] The camera stays open until you stop it, and the set is logged with its clip.
-29. On World's Greatest Stretch let set 1 finish. During the 10-second rest tap **Record a set** and record until
+    **Record a set** and film about 20 seconds, then **Stop & log set**. While the button reads "Saving clip…"
+    tap **Next: World's Greatest Stretch**.
+    - [ ] The camera stays open until you stop it.
+    - [ ] The screen moves on a moment after the tap, and the filmed set is on Cat stretch with its clip.
+29. Check that the camera's **Stop recording when the timer ends** is on (step 25 turned it off). On World's
+    Greatest Stretch let set 1 finish. During the 10-second rest tap **Record a set** and record until
     the camera closes by itself.
     - [ ] Play the clip afterwards: no "Rest over" in it, and its sound is intact.
-30. On Hamstring stretch tap **Record a set**, record, and tap **Stop & log set** after about five seconds. While
-    the button reads "Saving clip…" tap **Finish**.
+30. On Hamstring stretch tap **Record a set**, record, and tap **Stop & log set** after about 20 seconds. While
+    the button reads "Saving clip…" tap **Finish**. (If it was too quick to see, that is fine: skip this one.)
     - [ ] The finish screen opens a moment later, and the filmed set is in the session with its clip.
 
 ## Afterwards

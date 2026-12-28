@@ -222,9 +222,10 @@ struct FreeformPlayerView: View {
                 .onChange(of: recordBusy.isEmpty) { _, free in
                     if free { recordingLanded() }
                 }
-                // A record button that went with focus mode can't report itself free.
-                .onChange(of: focusOn) { _, on in
-                    if !on { recordBusy = []; leaveWhenLanded = nil }
+                // A record button that went with its drill, or with focus mode, can't report itself free.
+                .onChange(of: focusOn ? focusExercise?.id : nil) { _, shown in
+                    recordBusy = recordBusy.filter { $0 == shown }
+                    if shown == nil { leaveWhenLanded = nil }
                 }
         }
     }
@@ -625,7 +626,11 @@ struct FreeformPlayerView: View {
             if old == 0, new > 0 { app.liveWorkout.retypeIfFresh(session) }
             // Auto-advance the pager to a newly added exercise so its hero is immediately loggable.
             if new > old, let last = session.exercises.last {
-                withAnimation { page = .exercise(last.id) }
+                if focusOn, !recordBusy.isEmpty {
+                    leaveWhenLanded = .step(last.id)   // added by a Shortcut while a set is being filmed
+                } else {
+                    withAnimation { page = .exercise(last.id) }
+                }
             }
             // Removing the exercise whose page we're on strands the tag — fall back to overview.
             if case .exercise(let id) = page, !session.exercises.contains(where: { $0.id == id }) {
@@ -1478,7 +1483,14 @@ struct FreeformPlayerView: View {
             sublabel: heroSummaryLine(ex),
             nextTitle: nextName.map { "Next: \($0) →" } ?? "Finish workout",
             onNext: {
-                if let nextID { withAnimation { page = .exercise(nextID) } } else { finishTapped() }
+                // In focus mode by the same way out as ‹ › and Finish: a filmed set may still be being saved.
+                if focusOn {
+                    leaveFocusDrill(nextID.map { FocusLeave.Destination.step($0) } ?? .finish)
+                } else if let nextID {
+                    withAnimation { page = .exercise(nextID) }
+                } else {
+                    finishTapped()
+                }
             },
             onExtraSet: { setPlan(ex.id, (ex.plannedSets ?? plan.done) + 1) })
     }
@@ -2795,7 +2807,8 @@ struct FreeformPlayerView: View {
     private func recordingLanded() {
         if let to = leaveWhenLanded {
             leaveWhenLanded = nil
-            follow(to)
+            // A filmed climb asks how it went first; the person leaves after answering.
+            if recordedAttemptFor == nil { leaveFocusDrill(to) }
         } else {
             focusAdvance()
         }
@@ -2865,8 +2878,9 @@ struct FreeformPlayerView: View {
         var restTarget: TimeInterval?
         if case .countDown(let target) = restTimer.mode { restTarget = target }
         let fresh = HoldTimer.speaksCue(reachedTarget: true, elapsed: restTimer.reading.elapsed, target: restTarget)
+        let leaving = leaveWhenLanded != nil
         dismissRest()   // also advances focus
-        guard fresh, spokenTimerCues, let ex = focusExercise, QuickSessionPager.isUnfinished(ex) else { return }
+        guard fresh, !leaving, !showingSummary, spokenTimerCues, let ex = focusExercise, QuickSessionPager.isUnfinished(ex) else { return }
         let planned = QuickSessionPager.plannedCount(for: ex)
         app.spokenCues.speak(TimerCue.restOverLine(drillName: focusName(ex),
                                                    set: planned == nil ? nil : ex.completedSetCount + 1,
