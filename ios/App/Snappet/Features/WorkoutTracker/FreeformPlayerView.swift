@@ -129,6 +129,9 @@ struct FreeformPlayerView: View {
     /// The exercises whose record button has its camera open, or a clip or a log still landing. Focus mode
     /// neither ends a rest nor moves on meanwhile (review, 2026-12-28).
     @State private var recordBusy: Set<UUID> = []
+    /// Finish, Normal view or ‹ › tapped in focus mode while a filmed set was still being saved: done once the
+    /// set is logged, because leaving takes the record button, and the log it holds, away.
+    @State private var leaveWhenLanded: FocusLeave.Destination?
     // MARK: Routine focus mode + quick edit (prompt 343)
     /// The player shows ONE drill (no rail, dock, shelf or ledger) instead of the pager. Set on appear for a
     /// routine (`RoutineFocus.opensInFocus`), by the nav's focus button, and cleared by "Normal view".
@@ -217,7 +220,11 @@ struct FreeformPlayerView: View {
                 }
                 // The recording is done: focus may move on now, if the drill's plan was met under the camera.
                 .onChange(of: recordBusy.isEmpty) { _, free in
-                    if free { focusAdvance() }
+                    if free { recordingLanded() }
+                }
+                // A record button that went with focus mode can't report itself free.
+                .onChange(of: focusOn) { _, on in
+                    if !on { recordBusy = []; leaveWhenLanded = nil }
                 }
         }
     }
@@ -1135,6 +1142,8 @@ struct FreeformPlayerView: View {
             blockedNotice: blockedNotice,
             timedLogAction: { logTimedRecording($0, exerciseID: ex.id) },
             onBusyChange: { busy in
+                // Only focus mode moves by itself, so only its button is waited for.
+                guard focusOn else { return }
                 if busy { recordBusy.insert(ex.id) } else { recordBusy.remove(ex.id) }
             })
     }
@@ -2769,12 +2778,26 @@ struct FreeformPlayerView: View {
     }
 
     /// Finish, Normal view or ‹ › in focus mode. With a run on the inline timer it asks first, because the
-    /// timer goes with its drill.
+    /// timer goes with its drill. With a filmed set still being saved it waits for the set (the button reads
+    /// "Saving clip…" meanwhile).
     private func leaveFocusDrill(_ to: FocusLeave.Destination) {
-        if let seconds = focusTimer.runSeconds {
+        if !recordBusy.isEmpty {
+            leaveWhenLanded = to
+        } else if let seconds = focusTimer.runSeconds {
             leavingRun = FocusLeave(to: to, seconds: seconds)
         } else {
             follow(to)
+        }
+    }
+
+    /// The camera has closed and its clip and set have landed: go where the person asked to go meanwhile, or
+    /// move on if the drill's plan was met.
+    private func recordingLanded() {
+        if let to = leaveWhenLanded {
+            leaveWhenLanded = nil
+            follow(to)
+        } else {
+            focusAdvance()
         }
     }
 

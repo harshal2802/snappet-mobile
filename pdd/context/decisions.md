@@ -15131,3 +15131,18 @@ A separate reviewer read `640ad006..270a7b4e`. No blocker; two should-fix and fo
 - **"Time's up" only for a set that ended at zero.** Stopped by hand two seconds past zero, the set is logged at
   its own length and gets no voice.
 - **Left as it is:** a "Couldn't save the clip" notice shown after a drill's last set goes when focus moves on.
+
+## 2026-12-28 — What a review of those six fixes found
+
+A separate reviewer read `49c27d8c` alone. Five of the six fixes hold; "focus mode stays on the drill" did not.
+
+- **The record button no longer reports itself free from `onDisappear`.** The camera's own cover can send the
+  view that presents it an `onDisappear`; on a drill whose plan was met, focus mode then moved on and took the
+  camera, or a clip still being saved and its set, with it. The player clears `recordBusy` when focus mode ends,
+  and only focus mode's button is waited for.
+- **Finish, Normal view and ‹ › wait for a filmed set that is still being saved** (`leaveWhenLanded`), then go.
+- **A timed recording ended by the phone (a call) can still be logged:** Stop & log is on again for a clip that
+  waits (`RecordedSetTimer.canLog`) and logs its length. The clip of a slip under half a second does not count.
+- **Left as it is:** a slip's clip still goes to Photos and is offered to the next set; a still and a clip saved at
+  the same moment share one "saving" flag, so the set can log before its clip; a recording that ends without a
+  file while nothing is pending says nothing.

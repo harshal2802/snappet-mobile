@@ -42,7 +42,7 @@ struct RecordClipButton: View {
     /// `logAction` (which logs the clip's length).
     var timedLogAction: ((RecordedSetTimer.Result) -> Void)?
     /// Told when the camera opens, and again when it has closed AND its clip and log have landed. Focus mode
-    /// stays on the drill, and keeps the voice quiet, in between.
+    /// stays on the drill in between: this view holds the pending log, so it must not go away before then.
     var onBusyChange: ((Bool) -> Void)?
 
     @State private var showingRecorder = false
@@ -117,8 +117,10 @@ struct RecordClipButton: View {
                               onTimedSet: timedLogAction == nil ? nil : { pendingTimed = $0 })
         }
         .onChange(of: savingClip) { _, saving in if !saving { runPendingLog() } }
+        // Not from `onDisappear`: the camera's own cover can send this view one, and "free" while the camera is
+        // open moves focus mode on and takes the camera away (review of 49c27d8c). The host forgets the button
+        // when it leaves focus mode.
         .onChange(of: busy) { _, busy in onBusyChange?(busy) }
-        .onDisappear { onBusyChange?(false) }
     }
 
     /// The camera is open, or it has closed and its clip or its log has not landed yet.

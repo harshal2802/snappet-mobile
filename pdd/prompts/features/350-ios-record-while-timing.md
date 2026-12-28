@@ -84,6 +84,9 @@ On a timed drill, **Record a set** times the set on the camera:
 - **After the review (2026-12-28):** no spoken cue while a camera is open, and focus mode neither ends a rest
   nor moves on while the record button is busy; a recording that ends without a file finishes a pending Stop &
   log; under half a second logs nothing; "Time's up" only for a set that ended at zero. See `decisions.md`.
+- **After the review of those fixes (2026-12-28):** the record button is busy until its clip and set have landed,
+  also under its own camera; leaving the drill meanwhile waits for them; a clip ended by a phone call can still
+  be logged.
 
 ## Output
 

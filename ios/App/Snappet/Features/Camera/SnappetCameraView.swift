@@ -34,6 +34,10 @@ struct SnappetCameraView: View {
     @State private var idleTimerWas = false
     /// "Stop & log" is waiting for the clip to finish before closing.
     @State private var pendingLog = false
+    /// A clip ended without Stop & log (a phone call, say) and is not logged yet: Stop & log can still log it.
+    @State private var clipWaiting = false
+    /// The recording being ended was under half a second: its clip is not a set.
+    @State private var endingSlip = false
     /// The green frame shown for a moment when a timed set's count-down runs out (prompt 350).
     @State private var zeroFlash = false
     private let quietReason = "camera"
@@ -98,11 +102,15 @@ struct SnappetCameraView: View {
             camera.onMovie = { url, start in
                 captured += 1
                 onVideo(url, start)
-                if pendingLog { finishStopAndLog() }
+                if pendingLog { finishStopAndLog() } else { clipWaiting = !endingSlip }
+                endingSlip = false
             }
             // A recording that ended without a file (review, 2026-12-28): nothing comes on `onMovie`, so a
             // pending Stop & log would wait for ever and lock the shutter. The set is logged without a clip.
-            camera.onMovieFailed = { if pendingLog { finishStopAndLog() } }
+            camera.onMovieFailed = {
+                endingSlip = false
+                if pendingLog { finishStopAndLog() }
+            }
             camera.onPhoto = { data, at in captured += 1; onPhoto(data, at) }
             // No spoken cue while the camera is open: it would take the sound from the recording.
             app.spokenCues.setQuiet(true, for: quietReason)
@@ -467,8 +475,9 @@ struct SnappetCameraView: View {
                             .padding(.horizontal, 16).padding(.vertical, 8)
                             .background(SnappetColor.workout, in: Capsule())
                     }
-                    // A timed set is logged from a recording: before one starts there is nothing to log.
-                    .disabled(pendingLog || (setTimer != nil && !camera.isRecording))
+                    // A timed set is logged from a recording: before there is one there is nothing to log.
+                    .disabled(pendingLog || !RecordedSetTimer.canLog(plan: setTimer, isRecording: camera.isRecording,
+                                                                     clipWaiting: clipWaiting))
                     .accessibilityIdentifier("camera.stopAndLog")
                 }
             }
@@ -616,11 +625,12 @@ struct SnappetCameraView: View {
     /// End the clip (waiting for it to land), close, and let the host log the set / stop the attempt.
     private func stopAndLog() {
         cancelCountdown()
-        guard !pendingLog else { return }
+        guard !pendingLog, !endingSlip else { return }
         // A timed set (prompt 350): hand up what the timer read at this moment, before the clip lands.
         if let plan = setTimer, camera.isRecording, let start = camera.recordingStartedAt {
             guard let result = RecordedSetTimer.result(elapsed: Date().timeIntervalSince(start), plan: plan) else {
                 // Under half a second is a slip, not a set: end the clip, log nothing, stay on the camera.
+                endingSlip = !camera.fake
                 camera.stopRecording()
                 return
             }

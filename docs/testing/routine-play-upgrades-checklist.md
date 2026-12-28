@@ -135,6 +135,20 @@ Asked for during step 20 (prompt 350): on a timed drill, Record a set runs the s
     - [ ] The camera shows **0:00** and "Counts up when you record"; recording counts up; **Stop & log set**
           logs the seconds on the clock. Discard the session.
 
+## 8. The last fixes (2 minutes)
+
+These came after the phone test, from two reviews on Dec 28. Start **Phone test** again.
+
+28. On Cat stretch tap **Start** and let it finish, so its one set is done. Tap **‹** to go back to it, then tap
+    **Record a set** and film about five seconds, then **Stop & log set**.
+    - [ ] The camera stays open until you stop it, and the set is logged with its clip.
+29. On World's Greatest Stretch let set 1 finish. During the 10-second rest tap **Record a set** and record until
+    the camera closes by itself.
+    - [ ] Play the clip afterwards: no "Rest over" in it, and its sound is intact.
+30. On Hamstring stretch tap **Record a set**, record, and tap **Stop & log set** after about five seconds. While
+    the button reads "Saving clip…" tap **Finish**.
+    - [ ] The finish screen opens a moment later, and the filmed set is in the session with its clip.
+
 ## Afterwards
 
 - The test session is in your History like any workout, and its goblet squat sets count as lifts. Delete the
@@ -202,11 +216,15 @@ zero while the phone is locked (that needs a notification).
 A second independent review on Dec 28 read prompts 346–350 (the Phone test routine, the three fixes and record
 while timing). It found no blocker, two issues worth fixing and four minor ones; all six are fixed. The two that
 mattered: "Rest over" could be spoken into a recording when a rest ran out under the camera, and a recording
-that failed to save could leave the camera unable to stop. Neither fix has been tried on a phone.
+that failed to save could leave the camera unable to stop. Neither fix has been tried on a phone (section 8).
 
 On a Mac simulator, Dec 28, with the review fixes: the whole unit suite passed (4,271 tests, 12 skipped by
 design), and so did all 16 UI tests of the four classes on these screens (focus mode and record while timing,
 the session note, the camera, timed sets). The same tests also passed on the commit before the fixes.
+
+A third review on Dec 28 read those six fixes. Five hold. One did not: focus mode could still move on while the
+camera was open or a clip was being saved, which could lose the filmed set. It is fixed, with a simulator test for
+filming on a finished drill (section 8 is its phone check).
 
 ## What no test can do
 

@@ -70,6 +70,12 @@ enum RecordedSetTimer {
         plan.countsDown && setting
     }
 
+    /// Whether "Stop & log" can log something now. A plain clip always could; a timed set needs a recording, or a
+    /// clip that ended by itself (a phone call) and still waits: that one logs the clip's length.
+    static func canLog(plan: Plan?, isRecording: Bool, clipWaiting: Bool) -> Bool {
+        plan == nil || isRecording || clipWaiting
+    }
+
     /// A recording that ends within this long after zero ended AT zero: the camera's own stop, or a tap as the
     /// count-down ran out. The set is then exactly the target, not "0:20.3".
     static let atZeroSlackSec: TimeInterval = 1

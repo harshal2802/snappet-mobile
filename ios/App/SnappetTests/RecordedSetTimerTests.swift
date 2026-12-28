@@ -138,6 +138,14 @@ final class RecordedSetTimerTests: XCTestCase {
         XCTAssertNil(RecordedSetTimer.result(elapsed: 0.3, plan: up))
     }
 
+    func testATimedSetIsLoggedFromARecordingOrAClipThatEndedByItself() {
+        XCTAssertFalse(RecordedSetTimer.canLog(plan: down, isRecording: false, clipWaiting: false), "nothing filmed yet")
+        XCTAssertTrue(RecordedSetTimer.canLog(plan: down, isRecording: true, clipWaiting: false))
+        XCTAssertTrue(RecordedSetTimer.canLog(plan: down, isRecording: false, clipWaiting: true),
+                      "a call ended the recording: the set can still be logged")
+        XCTAssertTrue(RecordedSetTimer.canLog(plan: nil, isRecording: false, clipWaiting: false), "a plain clip")
+    }
+
     // MARK: - The camera's switch
 
     func testStopAtZeroIsOnUntilTurnedOff() {
