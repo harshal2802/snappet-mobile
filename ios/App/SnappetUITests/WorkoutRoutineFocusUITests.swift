@@ -258,6 +258,54 @@ final class WorkoutRoutineFocusUITests: XCTestCase {
         XCTAssertEqual(rows.firstMatch.label, "1:00", "a count-down that ran out logs its target")
     }
 
+    /// Filming an extra set on a drill whose plan is met: focus mode must stay on the drill until the camera
+    /// has closed and the set is logged. Moving on would take the camera away with the drill.
+    func testRecordingOnAFinishedDrillKeepsTheCameraOpenAndLogsTheSet() {
+        app.launchArguments += ["-uiTestRoutineFocus", "-uiTestFakeCamera"]
+        app.launchOnTestStore()
+        openWorkoutTracker()
+        openFirstRoutineDetail()
+        let exit = app.buttons["focus.exit"]
+        XCTAssertTrue(app.tap(app.buttons["Start Workout"], until: exit, timeout: 10),
+                      "a routine should open in focus mode")
+
+        // Meet the first drill's plan (one set); focus moves on, and ‹ goes back to it.
+        let stop = app.buttons["holdTimer.stop"]
+        XCTAssertTrue(app.tap(app.buttons["holdTimer.start"], until: stop, timeout: 8), "Start should begin the run")
+        XCTAssertTrue(app.staticTexts["holdTimer.time"].waitUntil(NSPredicate(format: "label != '1:00'")))
+        stop.tap()
+        let position = app.staticTexts["focus.position"]
+        XCTAssertTrue(position.waitUntil(NSPredicate(format: "label BEGINSWITH 'Drill 2 of '")), position.label)
+        app.buttons["focus.prev"].tap()
+        XCTAssertTrue(position.waitUntil(NSPredicate(format: "label BEGINSWITH 'Drill 1 of '")), position.label)
+
+        let record = app.buttons["focus.record"]
+        app.scrollIntoView(record)
+        let shutter = app.buttons["camera.shutter"]
+        XCTAssertTrue(app.tap(record, until: shutter, timeout: 10), "Record should open the camera")
+        XCTAssertFalse(shutter.waitUntil(NSPredicate(format: "exists == false"), timeout: 4),
+                       "the camera stays open on a finished drill")
+        snap("01-camera-on-a-finished-drill")
+
+        shutter.tap()
+        let digits = app.staticTexts["camera.setTimer"]
+        XCTAssertTrue(digits.waitUntil(NSPredicate(format: "label != '1:00'"), timeout: 8), "the count-down runs")
+        app.buttons["camera.stopAndLog"].tap()
+        XCTAssertTrue(shutter.waitUntil(NSPredicate(format: "exists == false"), timeout: 10),
+                      "Stop & log should close the camera")
+
+        // Focus moves on once the set is logged; both sets are on the first drill.
+        XCTAssertTrue(position.waitUntil(NSPredicate(format: "label BEGINSWITH 'Drill 2 of '")), position.label)
+        app.buttons["focus.prev"].tap()
+        XCTAssertTrue(position.waitUntil(NSPredicate(format: "label BEGINSWITH 'Drill 1 of '")), position.label)
+        exit.tap()
+        XCTAssertTrue(app.buttons["freeform.addExercise"].waitForExistence(timeout: 8), "Normal view")
+        let rows = app.staticTexts.matching(identifier: "freeform.setRow")
+        app.scrollIntoView(rows.firstMatch)
+        XCTAssertTrue(rows.element(boundBy: 1).waitForExistence(timeout: 8), "the filmed set should be logged")
+        XCTAssertEqual(rows.count, 2, "one timed set and one filmed set")
+    }
+
     func testATestLaunchWithoutTheFocusArgumentOpensARoutineOnThePager() {
         app.launchOnTestStore()
         openWorkoutTracker()
