@@ -15059,3 +15059,52 @@ simulator, the first time in a launch (the tour of prompt 336 noted it).
 - **Seeded, not a debug menu:** a menu entry would be one more hand step.
 - **The checklist is phone-only now:** by ear, on screen, by voice, what was kept. What a simulator test covers is
   listed under "Covered automatically" instead of being asked for.
+
+## 2026-12-25 — Three fixes from the first phone test of routine play (prompts 347–349)
+
+The owner ran the 16-step phone checklist on 2026-12-24/25 (all steps passed) and asked for three things.
+
+- **The rest ring in focus mode is the hold timer's size (347).** "Why does the rest timer ring look smaller than
+  the rest of the exercises": focus mode reused the pager's 150 pt rest ring next to its own 260 pt hold ring, so
+  the ring shrank at every rest. `RestHeroView` takes a `ringSize`; `RestRing` (pure) gives 260 pt in focus and
+  150 pt on the pager, with the stroke and digits in the hold timer's proportions. The pager's ring is unchanged.
+- **Record a set without leaving focus mode (348).** Focus mode had no camera; filming meant Normal view and
+  back. The pager's own `RecordClipButton` now sits under the hero (one builder, `recordButton`, for both
+  shells), so a filmed set logs through the same path. A racket drill gets none: its hero has its own camera
+  controls.
+- **Record waits while the inline timer has a run (348).** The camera's "Stop & log" logs a set as long as the
+  clip, and the inline timer logs its own at zero and speaks over the recording: two sets for one effort. The
+  button says "The timer is running. Stop it first…" instead of opening (`RoutineFocus.recordBlockedNotice`).
+  Not stopped for them, and not discarded for them: both would be a surprise.
+- **The timer voice can be chosen (349).** Workout Settings → Timers → Voice, Speed, Play a sample. The list is
+  the phone's own voices for its language (the lines are English text, so another language's voice would
+  mispronounce them), the most natural first. Enhanced and Premium voices are downloads only the person can make
+  in the iPhone's Settings; the app lists them once they are there. The real Siri voice is not available to apps.
+- **Speed is three plain choices** (Slower / Normal / Faster), not a slider: a rate number means nothing to the
+  person, and the sample button says what each sounds like.
+- **A saved voice that is gone falls back silently** to the phone's default, and the saved value is kept so the
+  voice is used again if it is downloaded again.
+
+## 2026-12-25 — Record while timing: the camera runs the set's timer (prompt 350)
+
+- **Why:** prompt 348's Record kept filming and timing apart ("Stop it first"). The owner: "i like record while
+  timing and stop once timer is off", asked what a count-up does and whether it can be configured, then "yes
+  build it this way".
+- **On a timed drill Record a set times the set on the camera** (`RecordedSetTimer`, pure). The timer starts
+  when the recording starts (after the hands-free delay) and shows over the preview. A count-down stops the
+  recording at zero and logs one set at the target with the clip; a count-up logs the seconds on the clock when
+  stopped. A ramped block uses the target of the set being filmed.
+- **One set per effort, logged when the recording ends.** Never at zero with the camera still running: the clip
+  would have to be tied to a set already logged, and focus mode would move on under the camera.
+- **No voice while the camera records.** The cue takes the audio session as `.playback`, which would break the
+  recording's sound. "Time's up" is said after the recording has ended, and only if zero was a moment ago.
+- **Two plain switches, both on by default.** The camera tray's "Stop recording when the timer ends" (off: the
+  camera goes on past zero with a green frame, a green timer and a caption, and stopping logs the whole time
+  recorded, so a set is never shorter than its clip: the owner, 2026-12-28. The first version logged the target.
+  No haptic: iOS silences haptics while an app
+  records sound, found on the phone 2026-12-28) and Workout Settings →
+  Timers → "Record a set times it" (off: a plain clip whose length is the set's time, as before).
+- **`CameraSettings.stopAtZero` is optional** (`nil` ⇒ on): the settings are stored as JSON with synthesized
+  `Codable`, and a new required key would reset everything the owner had remembered.
+- **The shutter ends a timed set**, as Stop & log does, and Stop & log is always shown for one.
+- **Record still waits while the inline timer has a run** (348). Record is the way to start a filmed, timed set.

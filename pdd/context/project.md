@@ -936,6 +936,18 @@ Pure: `SetProgression.swift` (`SetProgressionTests`); `NextTimeCard.swift`. **De
 notes** on the routine's page, where **Share** gives all of them as plain text (for an AI assistant, Notes, a
 message). Pure: `SessionFeedback.swift`; `Services/SpeechDictation.swift`. **Device-pending:** dictation itself.
 
+🟡 **Record while timing (2026-12-25, prompt 350).** On a timed drill **Record a set** runs the set's timer on
+the camera: the count-down (or count-up) starts with the recording and shows over the preview; at zero the
+recording stops, one set is logged with its clip, and the voice speaks after (`RecordedSetTimer`). Switches: the
+camera tray's "Stop recording when the timer ends" and Workout Settings → Timers → "Record a set times it".
+Unit-tested and driven on the simulator's stand-in camera; a real recording has not been checked on a phone.
+
+🟡 **Three fixes from the first phone test (2026-12-25, prompts 347–349).** In focus mode the rest ring is the
+size of the hold timer's (`RestRing`), and every drill but a racket one has **Record a set** under it (the
+pager's `RecordClipButton`; it waits while the inline timer has a run). Workout Settings → Timers has **Voice**,
+**Speed** and **Play a sample** for the spoken line (`CueVoice`, applied by `SpokenCueService`). Unit-tested;
+not yet heard or filmed on a phone.
+
 🟡 **A ready-made test routine in debug builds (2026-12-24, prompt 346).** A debug build adds a routine called
 **Phone test** to the owner's routines, once per install (`PhoneTestRoutine`, all `#if DEBUG`; never in a release
 build, never on a test launch). It is set up for the phone checklist

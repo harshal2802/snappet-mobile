@@ -10,7 +10,9 @@ import AVFoundation
 /// volume while it speaks instead of stopping. `SharedAudioSession` sets it up off the main thread and puts
 /// it back when the line ends, unless dictation has taken it over by then.
 ///
-/// What to say is decided by the pure `TimerCue`; this type only speaks it. Owned by `AppModel`.
+/// What to say is decided by the pure `TimerCue`, and in which voice and how fast by the pure `CueVoice`
+/// (prompt 349: the person's choice in Workout Settings, read as each line is spoken); this type only speaks
+/// it. Owned by `AppModel`.
 @MainActor
 final class SpokenCueService: NSObject, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
@@ -49,8 +51,43 @@ final class SpokenCueService: NSObject, AVSpeechSynthesizerDelegate {
             return
         }
         pending += 1
-        synthesizer.speak(AVSpeechUtterance(string: text))
+        synthesizer.speak(Self.utterance(text, choice: CueVoice.Choice.load()))
     }
+
+    // MARK: - Voice and speed (prompt 349)
+
+    /// The line as the person chose to hear it. A chosen voice that is no longer on the phone falls back to
+    /// the phone's default voice.
+    nonisolated static func utterance(_ text: String, choice: CueVoice.Choice) -> AVSpeechUtterance {
+        let utterance = AVSpeechUtterance(string: text)
+        if let id = choice.voiceID, let voice = AVSpeechSynthesisVoice(identifier: id) {
+            utterance.voice = voice
+        }
+        utterance.rate = CueVoice.rate(choice.speed, defaultRate: AVSpeechUtteranceDefaultSpeechRate,
+                                       minimum: AVSpeechUtteranceMinimumSpeechRate,
+                                       maximum: AVSpeechUtteranceMaximumSpeechRate)
+        return utterance
+    }
+
+    /// The voices on this phone, in plain values. Novelty voices (bells, whispers) are left out: a timer line
+    /// should be understood. Listing the voices can take a moment the first time, so call it off the main actor.
+    nonisolated static func installedVoices() -> [CueVoice.Option] {
+        AVSpeechSynthesisVoice.speechVoices()
+            .filter { !$0.voiceTraits.contains(.isNoveltyVoice) && !$0.voiceTraits.contains(.isPersonalVoice) }
+            .map { voice in
+                let quality: CueVoice.Quality
+                switch voice.quality {
+                case .premium:  quality = .premium
+                case .enhanced: quality = .enhanced
+                default:        quality = .standard
+                }
+                return CueVoice.Option(id: voice.identifier, name: voice.name, language: voice.language,
+                                       quality: quality)
+            }
+    }
+
+    /// The phone's speech language ("en-US"): the voices offered are the ones that speak it.
+    nonisolated static var phoneLanguage: String { AVSpeechSynthesisVoice.currentLanguageCode() }
 
     private func lineEnded() {
         pending = max(0, pending - 1)

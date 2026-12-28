@@ -69,4 +69,43 @@ enum RoutineFocus {
     static func thenID(after id: UUID, in exercises: [SessionExercise]) -> UUID? {
         QuickSessionPager.nextIncomplete(after: id, in: exercises)
     }
+
+    // MARK: - Recording in focus mode (prompt 348)
+
+    /// Whether the drill in focus gets the "Record a set" button under its hero. A racket match or drill does
+    /// not: its hero carries its own camera controls, as on the pager.
+    static func showsRecord(for ex: SessionExercise) -> Bool {
+        ex.discipline != .racket
+    }
+
+    /// Why the camera may not open right now, as the line shown over the button; `nil` ⇒ open it.
+    ///
+    /// The camera's "Stop & log" logs a set as long as the clip. With a run already on the inline timer that
+    /// would be two sets for one effort (the timer logs its own at zero, and says so over the recording), so
+    /// the run is ended first, by the person.
+    static func recordBlockedNotice(timerRunSeconds: TimeInterval?) -> String? {
+        timerRunSeconds == nil ? nil
+            : "The timer is running. Stop it first: a recording times the set by itself."
+    }
+}
+
+/// The size of the rest count-down's ring (prompt 347). On the pager it is a small ring among the page's
+/// other parts; in focus mode the ring is the screen, so it is drawn as large as the hold timer's and a rest
+/// starting or ending does not make the ring jump in size.
+enum RestRing {
+    static let pagerSize: CGFloat = 150
+    /// The inline hold timer's diameter in focus mode, and so the rest ring's there.
+    static let focusSize: CGFloat = 260
+
+    static func size(focusOn: Bool) -> CGFloat { focusOn ? focusSize : pagerSize }
+
+    /// 8 pt at the pager's size, growing with the ring to the hold timer's 14 pt at the focus size.
+    static func stroke(forSize size: CGFloat) -> CGFloat {
+        (8 * size / pagerSize).rounded()
+    }
+
+    /// 38 pt at the pager's size; a larger ring uses the hold timer's proportion of its diameter.
+    static func digitSize(forSize size: CGFloat) -> CGFloat {
+        size <= pagerSize ? 38 : size * 0.26
+    }
 }

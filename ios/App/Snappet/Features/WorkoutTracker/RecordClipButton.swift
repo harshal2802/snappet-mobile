@@ -35,8 +35,16 @@ struct RecordClipButton: View {
     /// The host's "log it now" (STOP & LOG a timed set / STOP an attempt), run once the camera has closed and the
     /// clip has been saved — so the clip is in `recordedClips` when the host commits.
     var logAction: (() -> Void)?
+    /// Asked on each tap, before the camera opens: a line to show instead of opening it (focus mode, while its
+    /// inline timer runs: prompt 348). `nil` from the closure, or no closure ⇒ open the camera.
+    var blockedNotice: (() -> String?)?
+    /// A timed drill (prompt 350): the camera timed the set, and this logs what its timer read, in place of
+    /// `logAction` (which logs the clip's length).
+    var timedLogAction: ((RecordedSetTimer.Result) -> Void)?
 
     @State private var showingRecorder = false
+    /// What the camera's set timer read when the set ended; logged once the clip has landed.
+    @State private var pendingTimed: RecordedSetTimer.Result?
     @State private var noticeText: String?
     /// Tag captures to this set / attempt (the camera's chip → "Don't tag" saves to Photos only).
     @State private var tagClips = true
@@ -48,8 +56,12 @@ struct RecordClipButton: View {
     /// Explicit init so the memberwise initializer isn't lowered to `private` by the `private` stored
     /// members (the codebase pattern for views with `@State private var` — `TimedSetCover`, `SetMediaStrip`).
     init(recordedClips: Binding<[RecordedClip]>, savingClip: Binding<Bool>, idPrefix: String, attachNoun: String,
-         title: String = "Record a clip", context: CameraContext? = nil, logAction: (() -> Void)? = nil) {
+         title: String = "Record a clip", context: CameraContext? = nil, logAction: (() -> Void)? = nil,
+         blockedNotice: (() -> String?)? = nil,
+         timedLogAction: ((RecordedSetTimer.Result) -> Void)? = nil) {
         self.title = title
+        self.blockedNotice = blockedNotice
+        self.timedLogAction = timedLogAction
         self._recordedClips = recordedClips
         self._savingClip = savingClip
         self.idPrefix = idPrefix
@@ -96,7 +108,8 @@ struct RecordClipButton: View {
                               onStopAndLog: logAction == nil ? nil : {
                                   pendingLog = true
                                   showingRecorder = false
-                              })
+                              },
+                              onTimedSet: timedLogAction == nil ? nil : { pendingTimed = $0 })
         }
         .onChange(of: savingClip) { _, saving in if !saving { runPendingLog() } }
     }
@@ -107,6 +120,10 @@ struct RecordClipButton: View {
     /// Camera access is asked for before presenting, so the camera never opens onto a black, unauthorized session.
     private func present() {
         noticeText = nil
+        if let blocked = blockedNotice?() {
+            noticeText = blocked
+            return
+        }
         guard CameraController.isAvailable else {
             noticeText = "Camera isn't available on this device."
             return
@@ -117,6 +134,7 @@ struct RecordClipButton: View {
                 return
             }
             tagClips = true
+            pendingTimed = nil
             showingRecorder = true
         }
     }
@@ -146,7 +164,12 @@ struct RecordClipButton: View {
     private func runPendingLog() {
         guard pendingLog, !showingRecorder, !savingClip else { return }
         pendingLog = false
-        logAction?()
+        if let timed = pendingTimed, let timedLogAction {
+            pendingTimed = nil
+            timedLogAction(timed)
+        } else {
+            logAction?()
+        }
     }
 
     /// A still from the camera — saved and queued like a clip (it attaches to the set as a photo).

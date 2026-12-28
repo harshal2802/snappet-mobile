@@ -124,6 +124,8 @@ struct FreeformPlayerView: View {
     @State private var holdTimerFor: HoldTimerTarget?
     /// Workout Settings → "Speak when a timer ends" (prompt 342). On unless switched off.
     @AppStorage(TimerCue.enabledKey) private var spokenTimerCues = true
+    /// "Record a set times it" (prompt 350): on a timed drill the camera runs the set's timer.
+    @AppStorage(RecordedSetTimer.enabledKey) private var recordTimesSet = true
     // MARK: Routine focus mode + quick edit (prompt 343)
     /// The player shows ONE drill (no rail, dock, shelf or ledger) instead of the pager. Set on appear for a
     /// routine (`RoutineFocus.opensInFocus`), by the nav's focus button, and cleared by "Normal view".
@@ -1090,22 +1092,11 @@ struct FreeformPlayerView: View {
                 // Recording IS the effort (prompt 195): "Record a set / an attempt" → the camera's "Stop & log set" /
                 // "Stop attempt" logs it with the clip (a climb asks how it went). Done without logging leaves the clip
                 // on the exercise for its next logged set (prompt 191); a set logged meanwhile (the watch) ends it.
-                let noun = QuickSessionPager.effortNoun(for: ex)
                 if ex.discipline == .racket {
                     // Prompt 244: a match / drill set to record everything (or not to film) has its own control.
                     racketRecordingControl(ex)
                 } else {
-                RecordClipButton(recordedClips: Binding(get: { pageClips[ex.id] ?? [] },
-                                                        set: { pageClips[ex.id] = $0 }),
-                                 savingClip: $savingPageClip,
-                                 idPrefix: "freeform.page",
-                                 attachNoun: noun,
-                                 title: QuickSessionPager.recordTitle(for: ex),
-                                 context: CameraContext(title: resolver.name(for: ex.exerciseId, override: ex.displayName),
-                                                        detail: "\(noun) \(ex.sets.count + 1)",
-                                                        logLabel: ex.discipline == .climb ? "Stop attempt" : "Stop & log \(noun)",
-                                                        loggedCount: ex.sets.count),
-                                 logAction: { logRecordedEffort(exerciseID: ex.id) })
+                recordButton(ex, idPrefix: "freeform.page")
                 }
                 ghostLedger(ex)
             }
@@ -1113,6 +1104,29 @@ struct FreeformPlayerView: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
+    }
+
+    /// "Record a set / an attempt / a leg": the camera whose "Stop & log" logs the effort with its clip. One
+    /// button for the pager's page and for focus mode (prompt 348), so both film and log the same way; they
+    /// share the per-exercise clip queue. `blockedNotice` is focus mode's "the timer is running".
+    private func recordButton(_ ex: SessionExercise, idPrefix: String,
+                              blockedNotice: (() -> String?)? = nil) -> some View {
+        let noun = QuickSessionPager.effortNoun(for: ex)
+        return RecordClipButton(
+            recordedClips: Binding(get: { pageClips[ex.id] ?? [] }, set: { pageClips[ex.id] = $0 }),
+            savingClip: $savingPageClip,
+            idPrefix: idPrefix,
+            attachNoun: noun,
+            title: QuickSessionPager.recordTitle(for: ex),
+            context: CameraContext(title: resolver.name(for: ex.exerciseId, override: ex.displayName),
+                                   detail: "\(noun) \(ex.sets.count + 1)",
+                                   logLabel: ex.discipline == .climb ? "Stop attempt" : "Stop & log \(noun)",
+                                   loggedCount: ex.sets.count,
+                                   // A timed drill: the camera times the set while it records (prompt 350).
+                                   setTimer: RecordedSetTimer.plan(for: ex, enabled: recordTimesSet)),
+            logAction: { logRecordedEffort(exerciseID: ex.id) },
+            blockedNotice: blockedNotice,
+            timedLogAction: { logTimedRecording($0, exerciseID: ex.id) })
     }
 
     private func moveTargetsLabel(_ ex: SessionExercise) -> String {
@@ -1475,6 +1489,8 @@ struct FreeformPlayerView: View {
             total: restTotalSec,
             done: restTimer.reading.reachedZero,
             nextUpText: nextUp,
+            // Focus mode: the rest ring is the size of the hold timer's, so the screen does not jump (prompt 347).
+            ringSize: RestRing.size(focusOn: focusOn),
             onMinus: { adjustRest(by: -RestTimerDefaults.stepSeconds) },
             onPlus: { adjustRest(by: RestTimerDefaults.stepSeconds) },
             onSkip: { dismissRest() })
@@ -2715,7 +2731,17 @@ struct FreeformPlayerView: View {
             onFinish: { leaveFocusDrill(.finish) },
             onEdit: { quickEditing = true },
             onStep: { id in leaveFocusDrill(.step(id)) },
-            hero: { focusHero(ex) })
+            hero: {
+                focusHero(ex)
+                // Film a set without leaving focus mode (prompt 348). The same button as the pager's page.
+                if RoutineFocus.showsRecord(for: ex) {
+                    recordButton(ex, idPrefix: "focus") {
+                        RoutineFocus.recordBlockedNotice(timerRunSeconds: focusTimer.runSeconds)
+                    }
+                    // A fresh button per drill: a notice or a queued-clip line never carries to the next one.
+                    .id("focus-record-\(ex.id)")
+                }
+            })
             .overlay(alignment: .top) { milestoneBanner }
             .confirmationDialog("The timer is still running", isPresented: leavingRunShown,
                                 titleVisibility: .visible, presenting: leavingRun) { leave in
@@ -2761,7 +2787,7 @@ struct FreeformPlayerView: View {
                     .snappetLabel()
                     .accessibilityIdentifier("focus.setLabel")
                 HoldTimerPanel(targetSec: HoldTimer.targetSeconds(for: ex, setIndex: ex.completedSetCount),
-                               ringSize: 260, control: focusTimer) { seconds, speakCue in
+                               ringSize: RestRing.focusSize, control: focusTimer) { seconds, speakCue in
                     if let seconds { logHold(seconds, speakCue: speakCue, exerciseID: ex.id) }
                 }
                 // A fresh timer for each set of each drill.
@@ -2880,6 +2906,17 @@ struct FreeformPlayerView: View {
             resolver.name(for: $0.exerciseId, override: $0.displayName)
         }
         app.spokenCues.speak(TimerCue.timeUpLine(next))
+    }
+
+    /// A set the camera timed while filming it (prompt 350): its clips are filed to the exercise first, so the
+    /// set claims them (`claimFilmedClips`), then it logs like any timed set, and "Time's up" is said now that
+    /// the recording has ended.
+    private func logTimedRecording(_ result: RecordedSetTimer.Result, exerciseID id: UUID) {
+        if let queued = pageClips[id], !queued.isEmpty {
+            pageClips[id] = []
+            attachRecordedClips(queued, toExerciseID: id, setIndex: nil)
+        }
+        logHold(result.seconds, speakCue: result.speakCue, exerciseID: id)
     }
 
     // MARK: - Remembered rest timer (Phase 7)

@@ -139,4 +139,41 @@ final class RoutineFocusTests: XCTestCase {
         XCTAssertEqual(RoutineFocus.thenID(after: a.id, in: [a, b, c]), c.id)
         XCTAssertNil(RoutineFocus.thenID(after: a.id, in: [a, b]))
     }
+
+    // MARK: - Recording in focus mode (prompt 348)
+
+    func testEveryDisciplineButRacketGetsTheRecordButton() {
+        XCTAssertTrue(RoutineFocus.showsRecord(for: drill("Plank", planned: 2)))
+        XCTAssertTrue(RoutineFocus.showsRecord(for: climb()))
+        var match = drill("Match", planned: 1)
+        match.disciplineRaw = WorkoutDiscipline.racket.rawValue
+        XCTAssertEqual(match.discipline, .racket)
+        XCTAssertFalse(RoutineFocus.showsRecord(for: match), "a racket hero has its own camera controls")
+    }
+
+    func testRecordWaitsWhileTheInlineTimerHasARun() {
+        XCTAssertNil(RoutineFocus.recordBlockedNotice(timerRunSeconds: nil), "no run: the camera opens")
+        let notice = RoutineFocus.recordBlockedNotice(timerRunSeconds: 4)
+        XCTAssertEqual(notice, "The timer is running. Stop it first: a recording times the set by itself.")
+        XCTAssertNotNil(RoutineFocus.recordBlockedNotice(timerRunSeconds: 0), "a paused run at 0:00 still counts")
+    }
+
+    // MARK: - The rest ring's size (prompt 347)
+
+    func testTheRestRingIsThePagersSizeOnThePagerAndTheHoldTimersInFocus() {
+        XCTAssertEqual(RestRing.size(focusOn: false), 150)
+        XCTAssertEqual(RestRing.size(focusOn: true), RestRing.focusSize)
+        XCTAssertEqual(RestRing.focusSize, 260)
+    }
+
+    func testThePagersRingKeepsItsStrokeAndDigits() {
+        XCTAssertEqual(RestRing.stroke(forSize: RestRing.pagerSize), 8)
+        XCTAssertEqual(RestRing.digitSize(forSize: RestRing.pagerSize), 38)
+    }
+
+    func testTheFocusRingMatchesTheHoldTimersStrokeAndDigits() {
+        // HoldTimerPanel draws a 14 pt stroke and digits at 0.26 of the diameter.
+        XCTAssertEqual(RestRing.stroke(forSize: RestRing.focusSize), 14)
+        XCTAssertEqual(RestRing.digitSize(forSize: RestRing.focusSize), 260 * 0.26, accuracy: 0.001)
+    }
 }

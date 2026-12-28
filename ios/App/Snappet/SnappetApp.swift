@@ -143,6 +143,11 @@ struct SnappetApp: App {
                 defaults.set(false, forKey: RoutineFocus.autoKey)
             }
             defaults.removeObject(forKey: TimerCue.enabledKey)
+            // …and so do its voice and speed (prompt 349).
+            defaults.removeObject(forKey: CueVoice.voiceKey)
+            defaults.removeObject(forKey: CueVoice.speedKey)
+            // …and "Record a set times it" (prompt 350).
+            defaults.removeObject(forKey: RecordedSetTimer.enabledKey)
         }
         #if DEBUG
         // `-uiTestRequestPhotosAccess` (prompt 322 follow-up): ask for Photos access at launch, so

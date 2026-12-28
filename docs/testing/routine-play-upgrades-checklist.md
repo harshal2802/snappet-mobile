@@ -87,6 +87,54 @@ none of your routines. A TestFlight build never adds it.
 
 That is the whole test.
 
+## 6. Three fixes from the first phone test (3 minutes)
+
+The 16 steps above were run on a phone on Dec 24–25 and all passed. Three things were asked for then
+(prompts 347–349). These five steps check them.
+
+17. Gear → under *Timers*, with **Speak when a timer ends** on:
+    - [ ] **Voice**, **Speed** and **Play a sample** are there.
+    - [ ] **Play a sample** says "Time's up. Next up, Cat stretch."
+18. Tap **Voice**, pick another voice, go back, **Play a sample**. Set **Speed** to Faster, **Play a sample**.
+    - [ ] The sample is in the voice you picked, and faster. Leave it on the voice and speed you like.
+    - [ ] The list has "System default" on top, then the most natural voices first. (Enhanced and Premium
+          voices appear only after you download them in the iPhone's Settings, under Accessibility.)
+19. **Phone test** → **Start Workout**. Run Cat stretch to zero, then start World's Greatest Stretch and let
+    set 1 finish.
+    - [ ] The timer's line is in the voice you picked.
+    - [ ] The rest ring is as large as the timer's ring: the ring does not shrink when the rest starts.
+20. On set 2, tap **Start**, then tap **Record a set** under the timer.
+    - [ ] It reads "The timer is running. Stop it first: a recording times the set by itself." and the camera
+          does not open. Tap **Stop & log**.
+
+## 7. Record while timing (4 minutes)
+
+Asked for during step 20 (prompt 350): on a timed drill, Record a set runs the set's timer on the camera.
+
+21. On **Hamstring stretch** (0:30) tap **Record a set**. Don't record yet.
+    - [ ] The camera shows **0:30** with "Starts when you record".
+22. Tap the red button and wait for zero without touching anything.
+    - [ ] The time counts down on the camera, with "of 0:30".
+    - [ ] At zero the recording stops and the camera closes by itself.
+    - [ ] Then the voice says "Time's up. Next up, Goblet squat." and one set of 0:30 is logged.
+23. Finish the workout (log or skip the squats), then open the session from **History** and play the clip on
+    Hamstring stretch.
+    - [ ] The clip is on that set, about 30 seconds long, with its sound, and the voice is **not** in it.
+24. Start **Phone test** again. On Cat stretch tap **Record a set**, record, and at about 0:05 tap
+    **Stop & log set**.
+    - [ ] One set of about 5 seconds is logged, with the clip, and there is no voice.
+25. On World's Greatest Stretch tap **Record a set**, open the camera's settings tray and turn
+    **Stop recording when the timer ends** off. Record and wait past zero.
+    - [ ] At zero a green frame flashes, the timer turns green and counts up ("Past 0:15. Stop to log the set"), and the camera
+          keeps recording. There is no voice.
+    - [ ] Tap the red button a few seconds later: the set logged is as long as the clip (about 0:20 if you
+          stopped five seconds past zero), not 0:15. Turn the switch back on if you prefer it.
+26. Gear → **Record a set times it** off. On a timed drill tap **Record a set**.
+    - [ ] The camera has no timer on it, and Stop & log logs the clip's length, as before. Turn it back on.
+27. A count-up: Quick Session → **Timed exercise** → **Free hold** → **Record a set**.
+    - [ ] The camera shows **0:00** and "Counts up when you record"; recording counts up; **Stop & log set**
+          logs the seconds on the clock. Discard the session.
+
 ## Afterwards
 
 - The test session is in your History like any workout, and its goblet squat sets count as lifts. Delete the
@@ -133,6 +181,17 @@ Unit tests check the rules behind what you look at on the phone:
 Results, Dec 24, on commit `ea4143e` (the features with the review fixes): 4,220 unit tests pass, 12 skipped
 by design; 52 UI tests on these screens pass. Across the whole UI suite 311 tests pass and none fail; seven
 of its eight groups ran on Dec 23, on the commit before the review fixes.
+
+The three fixes in section 6 and record while timing in section 7 (prompts 347–350) came after all of these
+runs. A simulator UI test drives section 7 with a stand-in camera that records nothing (the count-up logging one
+set, and the count-down closing the camera at zero); a real recording, its sound and the voice are yours.
+On a Mac simulator, Dec 26: the whole unit suite passed (4,266 tests, 12 skipped by design) and the two
+record-while-timing UI tests passed. Two small changes came after that run, from the phone check on Dec 28 (the
+green cue at zero in place of a vibration, and a recording past zero logging its whole length): for those only
+the 46 timer and camera-settings unit tests were re-run, and they pass. The other six focus-mode UI tests last
+ran before the two new UI tests were corrected. No test listens to the voice or films a clip.
+
+Sections 6 and 7 were run on a phone on Dec 25–28 and passed, with those two changes made along the way.
 
 The commit that adds Phone test came after those runs. Its build and tests were started on GitHub on Dec 24
 and had not finished when this was written.

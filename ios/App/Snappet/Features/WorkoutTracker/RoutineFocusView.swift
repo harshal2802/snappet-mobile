@@ -4,6 +4,7 @@ import SwiftUI
 /// its name, and its hero (the inline hold timer, the strength card, the rest ring, …) — with no rail of
 /// exercise tabs, no dock, no media shelf and no ledger. "Normal view" hands back to the pager to adjust
 /// things; ‹ › step between drills; "Order & sets" opens the quick edit.
+/// Under the hero the player adds the pager's "Record a set" button (prompt 348), so a set can be filmed here.
 ///
 /// The hero is the player's own (`FreeformPlayerView.focusHero`), so every discipline logs exactly as it does
 /// on the pager and through the same funnel. This view is chrome only; which drill is in focus and when focus
