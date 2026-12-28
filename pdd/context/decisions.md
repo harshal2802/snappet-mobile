@@ -15134,12 +15134,14 @@ A separate reviewer read `640ad006..270a7b4e`. No blocker; two should-fix and fo
 
 ## 2026-12-28 — What a review of those six fixes found
 
-A separate reviewer read `49c27d8c` alone. Five of the six fixes hold; "focus mode stays on the drill" did not.
+A separate reviewer read `49c27d8c` alone. Five of the six fixes hold; "focus mode stays on the drill" covered
+focus moving by itself, not the person leaving while the clip was being saved. Found by reading, not seen on a phone.
 
-- **The record button no longer reports itself free from `onDisappear`.** The camera's own cover can send the
-  view that presents it an `onDisappear`; on a drill whose plan was met, focus mode then moved on and took the
-  camera, or a clip still being saved and its set, with it. The player clears `recordBusy` when focus mode ends,
-  and only focus mode's button is waited for.
+- **The record button no longer reports itself free from `onDisappear`.** The reviewer expected the camera's own
+  cover to send its presenter one, which would move focus on under the camera. A UI test written before the fix
+  (`testRecordingOnAFinishedDrillKeepsTheCameraOpenAndLogsTheSet`) passed on the old code, so **the simulator does
+  not do this**; it is kept as a guard, since other covers in this app have sent one on a device. The player
+  clears `recordBusy` when the drill or focus mode goes, and only focus mode's button is waited for.
 - **Every way out of a drill in focus mode waits for a filmed set that is still being saved** (`leaveWhenLanded`),
   then goes: Finish, Normal view, ‹ ›, the plan-complete card's "Next", and an exercise added by a Shortcut. A
   filmed climb asks how it went first.

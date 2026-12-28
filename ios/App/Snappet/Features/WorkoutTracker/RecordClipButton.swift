@@ -117,9 +117,9 @@ struct RecordClipButton: View {
                               onTimedSet: timedLogAction == nil ? nil : { pendingTimed = $0 })
         }
         .onChange(of: savingClip) { _, saving in if !saving { runPendingLog() } }
-        // Not from `onDisappear`: the camera's own cover can send this view one, and "free" while the camera is
-        // open moves focus mode on and takes the camera away (review of 49c27d8c). The host forgets the button
-        // when it leaves focus mode.
+        // Not from `onDisappear`: a full-screen cover can send its presenter one (seen on a device with others, not
+        // with this one), and "free" while the camera is open would move focus mode on. The host forgets the
+        // button when its drill leaves the screen.
         .onChange(of: busy) { _, busy in onBusyChange?(busy) }
     }
 

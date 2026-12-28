@@ -225,9 +225,9 @@ On a Mac simulator, Dec 28, with the review fixes: the whole unit suite passed (
 design), and so did all 16 UI tests of the four classes on these screens (focus mode and record while timing,
 the session note, the camera, timed sets). The same tests also passed on the commit before the fixes.
 
-A third review on Dec 28 read those six fixes. Five hold. One did not: focus mode could still move on while the
-camera was open or a clip was being saved, which could lose the filmed set. It is fixed, with a simulator test for
-filming on a finished drill (section 8 is its phone check).
+A third review on Dec 28 read those six fixes. Five hold. One had a gap: tapping Next, Finish, Normal view or ‹ ›
+in focus mode while a clip was still being saved could lose the filmed set. It is fixed, and the fix had its own
+review. No simulator test can cover it, because the stand-in camera saves no clip: section 8 is its check.
 
 ## What no test can do
 
