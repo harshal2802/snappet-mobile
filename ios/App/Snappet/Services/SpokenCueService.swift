@@ -26,10 +26,27 @@ final class SpokenCueService: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer.delegate = self
     }
 
+    /// Who has asked for silence (the camera, while it is open). A line asked for meanwhile is dropped, not
+    /// queued: speaking takes the audio session as `.playback`, which would break a recording's sound, and a
+    /// timer line said late is wrong.
+    private var quietFor = Set<String>()
+
+    /// Keep quiet while `reason` holds (`true`), or let lines be spoken again (`false`).
+    func setQuiet(_ quiet: Bool, for reason: String) {
+        if quiet {
+            quietFor.insert(reason)
+            stop()
+        } else {
+            quietFor.remove(reason)
+        }
+    }
+
+    var isQuiet: Bool { !quietFor.isEmpty }
+
     /// Say `line` now. A line still being spoken is cut off: the newest cue is the one that matters.
     func speak(_ line: String) {
         let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, quietFor.isEmpty else { return }
         latest += 1
         let mine = latest
         if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }

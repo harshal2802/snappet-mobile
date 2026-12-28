@@ -120,4 +120,20 @@ final class CueVoiceTests: XCTestCase {
     func testTheSampleIsARealTimerLine() {
         XCTAssertEqual(CueVoice.sampleLine, "Time's up. Next up, Cat stretch.")
     }
+
+    // MARK: - Quiet while the camera is open (review of prompts 346-350)
+
+    @MainActor
+    func testTheServiceIsQuietWhileAnyoneAsksAndSpeaksAgainWhenAllHaveLetGo() {
+        let service = SpokenCueService()
+        XCTAssertFalse(service.isQuiet)
+        service.setQuiet(true, for: "camera")
+        service.setQuiet(true, for: "other")
+        service.setQuiet(false, for: "camera")
+        XCTAssertTrue(service.isQuiet, "one reason still holds")
+        service.setQuiet(false, for: "other")
+        XCTAssertFalse(service.isQuiet)
+        service.setQuiet(false, for: "never-asked")
+        XCTAssertFalse(service.isQuiet)
+    }
 }

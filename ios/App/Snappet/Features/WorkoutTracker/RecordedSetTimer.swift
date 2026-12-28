@@ -77,14 +77,14 @@ enum RecordedSetTimer {
     /// What the set logs when the recording ends after `elapsed` seconds; `nil` ⇒ nothing worth logging (under
     /// half a second). A count-down that ended at zero logs exactly its target. A camera that went on recording
     /// past zero logs the whole time recorded, so the set and its clip are the same length (the owner,
-    /// 2026-12-28: a 20 s video on a set that said 15 s read as wrong). "Time's up" is said only if zero was a
-    /// moment ago (`HoldTimer.speaksCue`).
+    /// 2026-12-28: a 20 s video on a set that said 15 s read as wrong). "Time's up" is said only for a set that
+    /// ended at zero: one stopped by hand, even two seconds past it, is logged at its own length and gets no
+    /// voice (review, 2026-12-28).
     static func result(elapsed: TimeInterval, plan: Plan) -> Result? {
         let reached = reachedZero(elapsed: elapsed, plan: plan)
         let endedAtZero = reached && elapsed - (plan.targetSec ?? 0) <= atZeroSlackSec
         guard let seconds = HoldTimer.loggedSeconds(elapsed: elapsed, target: plan.targetSec,
                                                     reachedTarget: endedAtZero) else { return nil }
-        return Result(seconds: seconds,
-                      speakCue: HoldTimer.speaksCue(reachedTarget: reached, elapsed: elapsed, target: plan.targetSec))
+        return Result(seconds: seconds, speakCue: endedAtZero)
     }
 }

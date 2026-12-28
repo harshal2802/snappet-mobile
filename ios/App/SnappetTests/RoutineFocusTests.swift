@@ -152,10 +152,24 @@ final class RoutineFocusTests: XCTestCase {
     }
 
     func testRecordWaitsWhileTheInlineTimerHasARun() {
-        XCTAssertNil(RoutineFocus.recordBlockedNotice(timerRunSeconds: nil), "no run: the camera opens")
-        let notice = RoutineFocus.recordBlockedNotice(timerRunSeconds: 4)
-        XCTAssertEqual(notice, "The timer is running. Stop it first: a recording times the set by itself.")
-        XCTAssertNotNil(RoutineFocus.recordBlockedNotice(timerRunSeconds: 0), "a paused run at 0:00 still counts")
+        XCTAssertNil(RoutineFocus.recordBlockedNotice(timerHasRun: false), "no run: the camera opens")
+        XCTAssertEqual(RoutineFocus.recordBlockedNotice(timerHasRun: true),
+                       "The timer is running. Stop it first: a recording times the set by itself.")
+    }
+
+    func testARestThatRanOutIsNotEndedUnderAnOpenCamera() {
+        XCTAssertTrue(RoutineFocus.endsRestNow(focusOn: true, restRunning: true, reachedZero: true, recordBusy: false))
+        XCTAssertFalse(RoutineFocus.endsRestNow(focusOn: true, restRunning: true, reachedZero: true, recordBusy: true),
+                       "Rest over would be spoken into the recording")
+        XCTAssertFalse(RoutineFocus.endsRestNow(focusOn: true, restRunning: true, reachedZero: false, recordBusy: false))
+        XCTAssertFalse(RoutineFocus.endsRestNow(focusOn: false, restRunning: true, reachedZero: true, recordBusy: false))
+        XCTAssertFalse(RoutineFocus.endsRestNow(focusOn: true, restRunning: false, reachedZero: true, recordBusy: false))
+    }
+
+    func testFocusDoesNotMoveOnUnderAnOpenCamera() {
+        let a = drill("A", planned: 1, done: 1), b = drill("B", planned: 1)
+        XCTAssertEqual(RoutineFocus.advanceTarget(from: a.id, in: [a, b], restRunning: false), b.id)
+        XCTAssertNil(RoutineFocus.advanceTarget(from: a.id, in: [a, b], restRunning: false, recordBusy: true))
     }
 
     // MARK: - The rest ring's size (prompt 347)

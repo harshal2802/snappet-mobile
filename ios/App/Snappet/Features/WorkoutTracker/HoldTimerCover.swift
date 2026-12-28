@@ -209,6 +209,13 @@ final class HoldTimerControl {
         return HoldTimer.loggedSeconds(elapsed: elapsed, target: nil, reachedTarget: false)
     }
 
+    /// A run is on or paused, however short. `runSeconds` is `nil` in a run's first half second (nothing worth
+    /// logging yet), so "is the timer in use" is asked here.
+    var hasRun: Bool {
+        guard let timer else { return false }
+        return timer.isRunning || timer.accumulated > 0
+    }
+
     /// Stop & log the run, if there is one.
     func stopAndLog() {
         guard runSeconds != nil else { return }

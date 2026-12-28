@@ -15108,3 +15108,26 @@ The owner ran the 16-step phone checklist on 2026-12-24/25 (all steps passed) an
   `Codable`, and a new required key would reset everything the owner had remembered.
 - **The shutter ends a timed set**, as Stop & log does, and Stop & log is always shown for one.
 - **Record still waits while the inline timer has a run** (348). Record is the way to start a filmed, timed set.
+
+
+## 2026-12-28 — What an independent review of prompts 346–350 found
+
+A separate reviewer read `640ad006..270a7b4e`. No blocker; two should-fix and four minor. All six are fixed.
+
+- **No spoken cue while a camera is open.** In focus mode a rest could run out under the camera and "Rest over"
+  would be spoken into the recording (the cue takes the audio session as `.playback`). Two guards:
+  `SpokenCueService.setQuiet(_:for:)`, held by `SnappetCameraView` from appear until it hands back (a line asked
+  for meanwhile is dropped, not queued), and `RoutineFocus.endsRestNow`, which leaves a run-out rest alone until
+  the record button is no longer busy.
+- **Focus mode stays on the drill while its record button is busy** (camera open, or its clip or log still
+  landing: `RecordClipButton.onBusyChange` → `FreeformPlayerView.recordBusy`). Moving on destroyed the button
+  and its pending Stop & log. Focus moves on when the button is free.
+- **A recording that ends without a file no longer locks the camera.** `CameraController.onMovieFailed` finishes a
+  pending Stop & log (the set is logged without a clip), so the shutter and Done work again.
+- **Record is blocked from the first instant of an inline-timer run** (`HoldTimerControl.hasRun`), not from half
+  a second in.
+- **A timed recording under half a second logs nothing**: the clip ends and the camera stays open. Stop & log is
+  disabled on a timed drill until a recording is on.
+- **"Time's up" only for a set that ended at zero.** Stopped by hand two seconds past zero, the set is logged at
+  its own length and gets no voice.
+- **Left as it is:** a "Couldn't save the clip" notice shown after a drill's last set goes when focus moves on.

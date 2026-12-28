@@ -197,7 +197,16 @@ The commit that adds Phone test came after those runs. Its build and tests were 
 and had not finished when this was written.
 
 An independent code review on Dec 24 found 9 issues and no blocker; eight are fixed. Open: nothing is said at
-zero while the phone is locked (that needs a notification). The Phone test commit was not part of that review.
+zero while the phone is locked (that needs a notification).
+
+A second independent review on Dec 28 read prompts 346–350 (the Phone test routine, the three fixes and record
+while timing). It found no blocker, two issues worth fixing and four minor ones; all six are fixed. The two that
+mattered: "Rest over" could be spoken into a recording when a rest ran out under the camera, and a recording
+that failed to save could leave the camera unable to stop. Neither fix has been tried on a phone.
+
+On a Mac simulator, Dec 28, with the review fixes: the whole unit suite passed (4,271 tests, 12 skipped by
+design), and so did all 16 UI tests of the four classes on these screens (focus mode and record while timing,
+the session note, the camera, timed sets). The same tests also passed on the commit before the fixes.
 
 ## What no test can do
 

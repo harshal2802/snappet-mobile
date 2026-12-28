@@ -48,8 +48,10 @@ enum RoutineFocus {
     /// Where focus moves by itself: once the drill in focus has met its plan and no rest is running, to the
     /// next unfinished drill. `nil` ⇒ stay (sets left, a rest running, no plan to meet, or nothing left —
     /// the last drill then shows "Plan complete" with Finish).
-    static func advanceTarget(from id: UUID, in exercises: [SessionExercise], restRunning: Bool) -> UUID? {
-        guard !restRunning, let ex = exercises.first(where: { $0.id == id }),
+    static func advanceTarget(from id: UUID, in exercises: [SessionExercise], restRunning: Bool,
+                              recordBusy: Bool = false) -> UUID? {
+        // Not under an open camera: the record button, and the set it is about to log, belong to this drill.
+        guard !restRunning, !recordBusy, let ex = exercises.first(where: { $0.id == id }),
               QuickSessionPager.planState(for: ex)?.isComplete == true else { return nil }
         return QuickSessionPager.nextIncomplete(after: id, in: exercises)
     }
@@ -83,9 +85,16 @@ enum RoutineFocus {
     /// The camera's "Stop & log" logs a set as long as the clip. With a run already on the inline timer that
     /// would be two sets for one effort (the timer logs its own at zero, and says so over the recording), so
     /// the run is ended first, by the person.
-    static func recordBlockedNotice(timerRunSeconds: TimeInterval?) -> String? {
-        timerRunSeconds == nil ? nil
-            : "The timer is running. Stop it first: a recording times the set by itself."
+    static func recordBlockedNotice(timerHasRun: Bool) -> String? {
+        timerHasRun ? "The timer is running. Stop it first: a recording times the set by itself." : nil
+    }
+
+    /// Whether a rest that has run out in focus mode is ended now. Not while a recording is open or its set is
+    /// still being logged (`recordBusy`): ending the rest speaks "Rest over", which would take the sound from
+    /// the recording, and can move focus, which would take the camera's screen away under it. It is ended
+    /// when the recording is done.
+    static func endsRestNow(focusOn: Bool, restRunning: Bool, reachedZero: Bool, recordBusy: Bool) -> Bool {
+        focusOn && restRunning && reachedZero && !recordBusy
     }
 }
 

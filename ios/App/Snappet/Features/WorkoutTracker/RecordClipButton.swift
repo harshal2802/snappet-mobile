@@ -41,6 +41,9 @@ struct RecordClipButton: View {
     /// A timed drill (prompt 350): the camera timed the set, and this logs what its timer read, in place of
     /// `logAction` (which logs the clip's length).
     var timedLogAction: ((RecordedSetTimer.Result) -> Void)?
+    /// Told when the camera opens, and again when it has closed AND its clip and log have landed. Focus mode
+    /// stays on the drill, and keeps the voice quiet, in between.
+    var onBusyChange: ((Bool) -> Void)?
 
     @State private var showingRecorder = false
     /// What the camera's set timer read when the set ended; logged once the clip has landed.
@@ -58,8 +61,10 @@ struct RecordClipButton: View {
     init(recordedClips: Binding<[RecordedClip]>, savingClip: Binding<Bool>, idPrefix: String, attachNoun: String,
          title: String = "Record a clip", context: CameraContext? = nil, logAction: (() -> Void)? = nil,
          blockedNotice: (() -> String?)? = nil,
-         timedLogAction: ((RecordedSetTimer.Result) -> Void)? = nil) {
+         timedLogAction: ((RecordedSetTimer.Result) -> Void)? = nil,
+         onBusyChange: ((Bool) -> Void)? = nil) {
         self.title = title
+        self.onBusyChange = onBusyChange
         self.blockedNotice = blockedNotice
         self.timedLogAction = timedLogAction
         self._recordedClips = recordedClips
@@ -112,7 +117,12 @@ struct RecordClipButton: View {
                               onTimedSet: timedLogAction == nil ? nil : { pendingTimed = $0 })
         }
         .onChange(of: savingClip) { _, saving in if !saving { runPendingLog() } }
+        .onChange(of: busy) { _, busy in onBusyChange?(busy) }
+        .onDisappear { onBusyChange?(false) }
     }
+
+    /// The camera is open, or it has closed and its clip or its log has not landed yet.
+    private var busy: Bool { showingRecorder || pendingLog || savingClip }
 
     /// Authorize then present the camera — or surface a notice when there's no camera (the Simulator) or
     /// access is declined, so the affordance never silently does nothing or crashes.

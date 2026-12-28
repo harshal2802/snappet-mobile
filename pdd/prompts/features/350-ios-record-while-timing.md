@@ -81,6 +81,9 @@ On a timed drill, **Record a set** times the set on the camera:
 - **`stopAtZero` is optional in the stored settings** so the owner's remembered camera settings survive.
 - **Record still waits while the inline timer has a run** (348): two timers for one set. Record is now the
   way to start a filmed, timed set.
+- **After the review (2026-12-28):** no spoken cue while a camera is open, and focus mode neither ends a rest
+  nor moves on while the record button is busy; a recording that ends without a file finishes a pending Stop &
+  log; under half a second logs nothing; "Time's up" only for a set that ended at zero. See `decisions.md`.
 
 ## Output
 

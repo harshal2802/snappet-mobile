@@ -64,6 +64,8 @@ final class CameraController: NSObject {
 
     /// A finished video (temp file) and when it started; a still (HEIC/JPEG data) and when it was taken.
     var onMovie: ((URL, Date) -> Void)?
+    /// A recording ended without a usable file (an interruption, a write error): nothing will come on `onMovie`.
+    var onMovieFailed: (() -> Void)?
     var onPhoto: ((Data, Date) -> Void)?
 
     private var device: AVCaptureDevice?
@@ -333,6 +335,7 @@ extension CameraController: AVCaptureFileOutputRecordingDelegate {
                 onMovie(url, started)   // the receiver deletes the file once it is saved (prompt 332)
             } else {
                 try? FileManager.default.removeItem(at: url)   // nobody will read it
+                if !finished { self.onMovieFailed?() }
             }
         }
     }

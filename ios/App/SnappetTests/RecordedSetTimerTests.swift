@@ -117,8 +117,15 @@ final class RecordedSetTimerTests: XCTestCase {
     }
 
     func testEndingWithinASecondOfZeroIsEndingAtZero() {
-        XCTAssertEqual(RecordedSetTimer.result(elapsed: 20.9, plan: down)?.seconds, 20)
+        XCTAssertEqual(RecordedSetTimer.result(elapsed: 20.9, plan: down),
+                       RecordedSetTimer.Result(seconds: 20, speakCue: true))
         XCTAssertEqual(RecordedSetTimer.result(elapsed: 21.5, plan: down)?.seconds, 21.5)
+    }
+
+    func testASetStoppedByHandJustPastZeroIsItsOwnLengthAndGetsNoVoice() {
+        // Two seconds past a 0:20 count-down: logged as 0:22, so "Time's up" would contradict it.
+        XCTAssertEqual(RecordedSetTimer.result(elapsed: 22, plan: down),
+                       RecordedSetTimer.Result(seconds: 22, speakCue: false))
     }
 
     func testACountUpLogsTheTimeRunAndNeverSpeaks() {

@@ -126,6 +126,9 @@ struct FreeformPlayerView: View {
     @AppStorage(TimerCue.enabledKey) private var spokenTimerCues = true
     /// "Record a set times it" (prompt 350): on a timed drill the camera runs the set's timer.
     @AppStorage(RecordedSetTimer.enabledKey) private var recordTimesSet = true
+    /// The exercises whose record button has its camera open, or a clip or a log still landing. Focus mode
+    /// neither ends a rest nor moves on meanwhile (review, 2026-12-28).
+    @State private var recordBusy: Set<UUID> = []
     // MARK: Routine focus mode + quick edit (prompt 343)
     /// The player shows ONE drill (no rail, dock, shelf or ledger) instead of the pager. Set on appear for a
     /// routine (`RoutineFocus.opensInFocus`), by the nav's focus button, and cleared by "Normal view".
@@ -211,6 +214,10 @@ struct FreeformPlayerView: View {
                 // A rest that runs out in focus mode ends by itself and focus moves on (prompt 343).
                 .onChange(of: focusRestOver) { _, over in
                     if over { focusRestEnded() }
+                }
+                // The recording is done: focus may move on now, if the drill's plan was met under the camera.
+                .onChange(of: recordBusy.isEmpty) { _, free in
+                    if free { focusAdvance() }
                 }
         }
     }
@@ -1126,7 +1133,10 @@ struct FreeformPlayerView: View {
                                    setTimer: RecordedSetTimer.plan(for: ex, enabled: recordTimesSet)),
             logAction: { logRecordedEffort(exerciseID: ex.id) },
             blockedNotice: blockedNotice,
-            timedLogAction: { logTimedRecording($0, exerciseID: ex.id) })
+            timedLogAction: { logTimedRecording($0, exerciseID: ex.id) },
+            onBusyChange: { busy in
+                if busy { recordBusy.insert(ex.id) } else { recordBusy.remove(ex.id) }
+            })
     }
 
     private func moveTargetsLabel(_ ex: SessionExercise) -> String {
@@ -2736,7 +2746,7 @@ struct FreeformPlayerView: View {
                 // Film a set without leaving focus mode (prompt 348). The same button as the pager's page.
                 if RoutineFocus.showsRecord(for: ex) {
                     recordButton(ex, idPrefix: "focus") {
-                        RoutineFocus.recordBlockedNotice(timerRunSeconds: focusTimer.runSeconds)
+                        RoutineFocus.recordBlockedNotice(timerHasRun: focusTimer.hasRun)
                     }
                     // A fresh button per drill: a notice or a queued-clip line never carries to the next one.
                     .id("focus-record-\(ex.id)")
@@ -2815,12 +2825,16 @@ struct FreeformPlayerView: View {
     private func focusAdvance() {
         guard focusOn, let current = focusExercise,
               let next = RoutineFocus.advanceTarget(from: current.id, in: session.exercises,
-                                                    restRunning: restRunning) else { return }
+                                                    restRunning: restRunning,
+                                                    recordBusy: !recordBusy.isEmpty) else { return }
         withAnimation { page = .exercise(next) }
     }
 
     /// A rest count-down that has reached zero while focus mode is on.
-    private var focusRestOver: Bool { focusOn && restRunning && restTimer.reading.reachedZero }
+    private var focusRestOver: Bool {
+        RoutineFocus.endsRestNow(focusOn: focusOn, restRunning: restRunning,
+                                 reachedZero: restTimer.reading.reachedZero, recordBusy: !recordBusy.isEmpty)
+    }
 
     /// The rest ran out in focus mode: clear it, move on if this drill is done, and say what starts now.
     private func focusRestEnded() {
