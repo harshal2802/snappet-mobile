@@ -71,8 +71,10 @@ final class HeartRateOwnershipUITests: XCTestCase {
         let gear = app.buttons["workout.settings"]
         XCTAssertTrue(gear.waitForExistence(timeout: 8), "the Settings gear should be in the toolbar")
         gear.tap()
+        // The Timers section above it grew (prompts 349–350), so on a short screen the row starts below the fold.
         let open = app.buttons["openHeartRateSource"]
-        XCTAssertTrue(open.waitForExistence(timeout: 6))
+        app.scrollIntoView(open)
+        XCTAssertTrue(open.isHittable, "Settings should offer the heart-rate source")
         // The row is a plain-style button around a LabeledContent: only its text takes a tap (the empty middle,
         // where XCUITest taps by default, does nothing), so tap over the "Heart-rate source" label.
         let marker = app.buttons["hrSourceAppleWatch"]
